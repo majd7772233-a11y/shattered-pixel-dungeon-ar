@@ -3,7 +3,7 @@
 **Status: IN PROGRESS - implementation and local automated checks are advancing; parent Phase 18 remains OPEN.**
 
 **Repository checkpoint:** `majd7772233-a11y/shattered-pixel-dungeon-ar`, permitted branch `multiplayer-framework-core-14118577486727081892`.
-**Latest committed source head:** `f5dc2da043b0b1a18587cea2b23d6eff2e3edcaf` (Phase 18-B WIP; parent `d4bec2d3218bfbb67e66e03a04d1f03f499da68e`). The three-client real-WebSocketPair target-lock test and its documentation are uncommitted on top of this head. The branch is one commit ahead of origin; no push, exact-head CI, PR, merge or deployment is claimed.
+**Committed implementation/test heads:** Phase 18-B source WIP `f5dc2da043b0b1a18587cea2b23d6eff2e3edcaf` (parent `d4bec2d3218bfbb67e66e03a04d1f03f499da68e`); real three-client WebSocketPair target-lock regression plus evidence docs `85d66634018e4add0fb805a9b66e2b4226a61f44`. Both commits remain local and unpushed; no exact-head CI, PR, merge or deployment is claimed.
 
 ## Scope carried from the roadmap
 
