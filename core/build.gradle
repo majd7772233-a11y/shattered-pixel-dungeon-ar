@@ -2,6 +2,19 @@ apply plugin: 'java-library'
 
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 java.sourceCompatibility = java.targetCompatibility = appJavaCompatibility
+sourceSets {
+    // Real SPD headless bootstrap mutates process-global GDX/SPD singletons; isolate it from core tests.
+    headlessTest {
+        java.srcDir 'src/headlessTest/java'
+        compileClasspath += sourceSets.main.output + configurations.testRuntimeClasspath
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+configurations {
+    headlessTestImplementation.extendsFrom testImplementation
+    headlessTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
 
 dependencies {
     api project(':SPD-classes')
@@ -11,7 +24,16 @@ dependencies {
     testRuntimeOnly "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
 }
 
-// Keep complete failure traces in CI output for headless native-engine integration tests.
+
+tasks.register('headlessTest', Test) {
+    description = 'Runs original SPD engine floor-generation probes in an isolated test JVM.'
+    group = 'verification'
+    testClassesDirs = sourceSets.headlessTest.output.classesDirs
+    classpath = sourceSets.headlessTest.runtimeClasspath
+    maxParallelForks = 1
+    shouldRunAfter test
+}
+// Keep complete failure traces in CI output for core and isolated headless tests.
 tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
     testLogging {
         events "failed"

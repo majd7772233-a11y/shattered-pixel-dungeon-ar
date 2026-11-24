@@ -350,13 +350,52 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(JSON.stringify(survivorMessages)).not.toContain(respawn.respawnId);
     });
   });
-  it("accepts a complete Deathmatch REVIVE ACTION through a real DO socket and persists PLAYER_REVIVED once", async () => {
+  it("accepts and atomically consumes a Deathmatch REVIVE grant through an actual WebSocketPair client", async () => {
     const playerId = "phase18-real-do-revive-player";
     const requestId = "phase18-real-do-revive-request-001";
     const respawnId = "8f6d75a1-23b8-4d26-bb8a-8a9a0f100001";
-    const session = { playerId, sessionToken: "phase18-real-do-revive-session" };
-    const roomId = env.MATCH_ROOM.idFromName("phase18-real-sqlite-deathmatch-revive-action");
+    const roomName = "phase18-real-sqlite-deathmatch-revive-action";
+    const roomId = env.MATCH_ROOM.idFromName(roomName);
     const stub = env.MATCH_ROOM.get(roomId);
+    const response = await stub.fetch(new Request(
+      "https://match.test/room/" + roomName + "/websocket?lifecycle=1&playerId=" + encodeURIComponent(playerId),
+      { headers: { Upgrade: "websocket" } }
+    ));
+    expect(response.status).toBe(101);
+    const socket = response.webSocket;
+    expect(socket).toBeTruthy();
+    socket.accept();
+    const inboxMessages = [];
+    const inboxWaiters = [];
+    socket.addEventListener("message", event => {
+      let message;
+      try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+      inboxMessages.push(message);
+      for (let index = inboxWaiters.length - 1; index >= 0; index--) {
+        const waiter = inboxWaiters[index];
+        if (!waiter.predicate(message)) continue;
+        clearTimeout(waiter.timeout);
+        inboxWaiters.splice(index, 1);
+        waiter.resolve(message);
+      }
+    });
+    const waitForMessage = (predicate, description, afterIndex = 0) => {
+      const existing = inboxMessages.slice(afterIndex).find(predicate);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve, reject) => {
+        const waiter = { predicate, resolve, reject, timeout: null };
+        waiter.timeout = setTimeout(() => {
+          const index = inboxWaiters.indexOf(waiter);
+          if (index >= 0) inboxWaiters.splice(index, 1);
+          reject(new Error("Timed out waiting for " + description));
+        }, 5000);
+        inboxWaiters.push(waiter);
+      });
+    };
+    const welcome = await waitForMessage(message => message.messageType === "SESSION", "real REVIVE session");
+    const session = JSON.parse(welcome.payloadJson);
+    expect(session.playerId).toBe(playerId);
+    expect(session.sessionToken).toBeTruthy();
     const deadHero = {
       hp: 0, ht: 20, pos: 9, shielding: 0, cooldown: 7,
       combatBundle: JSON.stringify({
@@ -429,11 +468,6 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         action: "REVIVE", data: reviveData, heroStateJson: JSON.stringify(revivedHero)
       })
     });
-    const sent = [];
-    const socket = {
-      send: (value) => { sent.push(String(value)); },
-      deserializeAttachment: () => session
-    };
 
     await runInDurableObject(stub, async (instance, state) => {
       const sql = state.storage.sql;
@@ -442,7 +476,6 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       instance.currentDepth = 1;
       instance.currentSequence = 1;
       instance.worldTime = 1;
-      state.getWebSockets = () => [socket];
       sql.exec("DELETE FROM players");
       sql.exec("DELETE FROM mobs");
       sql.exec("DELETE FROM level_tiles");
@@ -452,12 +485,13 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         sql.exec("INSERT INTO level_tiles (depth,pos,terrain,passable,solid,pit,los_blocking) VALUES (?,?,?,?,?,?,?)",
           1, pos, "1", 1, 0, 0, 0);
       }
-      sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
-        playerId, session.sessionToken, 9, 0, 20, "RESPAWNING", 1
-      );
+      sql.exec("INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        playerId, session.sessionToken, 9, 0, 20, "RESPAWNING", 1);
       const pendingGrant = JSON.stringify({ respawnId, depth: 1, issuedAtSequence: 1, createdAt: Date.now() });
       const meta = [
+        ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomClosed", "0"],
+        ["roomLifecycleState", "PLAYING"], ["roomOwnerId", playerId], ["roomCapacity", "6"],
+        ["roomMember:" + playerId, JSON.stringify({ joinedAt: 1, role: "OWNER" })],
         ["gameMode", "DEATHMATCH"], ["gameStatus", "PLAYING"], ["depth", "1"],
         ["currentSequence", "1"], ["worldTime", "1"],
         ["heroState:" + playerId, JSON.stringify(deadHero)],
@@ -469,10 +503,15 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
           key, value);
       }
       sql.exec("CREATE TRIGGER phase18_fail_revive_event BEFORE INSERT ON events WHEN NEW.event_type = 'PLAYER_REVIVED' BEGIN SELECT RAISE(ABORT, 'phase18 forced revive event rollback'); END");
-      await instance.webSocketMessage(socket, envelope);
-      const rejected = sent.map((value) => JSON.parse(value));
-      expect(rejected.some((message) => message.messageType === "ERROR")).toBe(true);
-      expect(rejected.some((message) => message.messageType === "ACTION_ACCEPTED")).toBe(false);
+    });
+
+    socket.send(envelope);
+    const rollbackReply = await waitForMessage(message => message.messageType === "ERROR" && message.requestId === requestId,
+      "REVIVE rollback error over actual WebSocket");
+    expect(rollbackReply.messageType).toBe("ERROR");
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
       expect(sql.exec("SELECT hp,ht,pos,state FROM players WHERE player_id = ?", playerId).toArray()[0])
         .toMatchObject({ hp: 0, ht: 20, pos: 9, state: "RESPAWNING" });
       expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingRespawn:" + playerId).toArray()[0].value))
@@ -480,10 +519,18 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(0);
       expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(0);
       expect(instance.currentSequence).toBe(1);
-
       sql.exec("DROP TRIGGER phase18_fail_revive_event");
-      sent.length = 0;      await instance.webSocketMessage(socket, envelope);
+    });
 
+    const successMessageStart = inboxMessages.length;
+    socket.send(envelope);
+    const successReply = await waitForMessage(message => (message.messageType === "ACTION_ACCEPTED" || message.messageType === "ERROR") && message.requestId === requestId,
+      "accepted REVIVE over actual WebSocket", successMessageStart);
+    if (successReply.messageType === "ERROR") throw new Error("Actual REVIVE WebSocket rejection: " + successReply.payloadJson);
+    expect(successReply.messageType).toBe("ACTION_ACCEPTED");
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
       const player = sql.exec("SELECT hp,ht,pos,state FROM players WHERE player_id = ?", playerId).toArray()[0];
       expect(player).toMatchObject({ hp: 20, ht: 20, pos: 10, state: "ALIVE" });
       expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingRespawn:" + playerId).toArray()).toHaveLength(0);
@@ -507,26 +554,32 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       });
       expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(1);
       expect(instance.currentSequence).toBe(2);
-      expect(sent.some((value) => JSON.parse(value).messageType === "ACTION_ACCEPTED")).toBe(true);
+    });
 
-      await instance.webSocketMessage(socket, envelope);
-      expect(sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'PLAYER_REVIVED'").toArray()[0].count).toBe(1);
-      expect(instance.currentSequence).toBe(2);
-      expect(sql.exec("SELECT hp,ht,pos,state FROM players WHERE player_id = ?", playerId).toArray()[0])
-        .toMatchObject({ hp: 20, ht: 20, pos: 10, state: "ALIVE" });
-      // Two concurrently delivered request IDs contend for the same one-use private grant.
-      const competingRequestId = requestId + "-concurrent-replay";
-      const competingEnvelope = JSON.stringify({
-        protocolVersion: "1.0.0", messageType: "ACTION", requestId: competingRequestId,
-        payloadJson: JSON.stringify({
-          action: "REVIVE", data: reviveData, heroStateJson: JSON.stringify(revivedHero)
-        })
-      });
-      sent.length = 0;
-      await Promise.all([
-        instance.webSocketMessage(socket, envelope),
-        instance.webSocketMessage(socket, competingEnvelope)
-      ]);
+    const replayMessageStart = inboxMessages.length;
+    socket.send(envelope);
+    await waitForMessage(message => message.messageType === "ACTION_ACCEPTED" && message.requestId === requestId,
+      "idempotent REVIVE replay over actual WebSocket", replayMessageStart);
+
+    const competingRequestId = requestId + "-concurrent-replay";
+    const competingEnvelope = JSON.stringify({
+      protocolVersion: "1.0.0", messageType: "ACTION", requestId: competingRequestId,
+      payloadJson: JSON.stringify({ action: "REVIVE", data: reviveData, heroStateJson: JSON.stringify(revivedHero) })
+    });
+    const competingMessageStart = inboxMessages.length;
+    socket.send(envelope);
+    socket.send(competingEnvelope);
+    const [competingReplayReply, competingGrantError] = await Promise.all([
+      waitForMessage(message => message.messageType === "ACTION_ACCEPTED" && message.requestId === requestId,
+        "concurrent original REVIVE replay", competingMessageStart),
+      waitForMessage(message => message.messageType === "ERROR" && message.requestId === competingRequestId,
+        "competing fresh-request grant rejection", competingMessageStart)
+    ]);
+    expect(competingReplayReply.messageType).toBe("ACTION_ACCEPTED");
+    expect(competingGrantError.requestId).toBe(competingRequestId);
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
       expect(sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'PLAYER_REVIVED'").toArray()[0].count).toBe(1);
       expect(sql.exec("SELECT sequence,event_type FROM events ORDER BY sequence").toArray())
         .toEqual([{ sequence: 2, event_type: "PLAYER_REVIVED" }]);
@@ -536,11 +589,10 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingRespawn:" + playerId).toArray()).toHaveLength(0);
       expect(sql.exec("SELECT hp,ht,pos,state FROM players WHERE player_id = ?", playerId).toArray()[0])
         .toMatchObject({ hp: 20, ht: 20, pos: 10, state: "ALIVE" });
-      const competingReplies = sent.map(value => JSON.parse(value));
-      expect(competingReplies.some(reply => reply.messageType === "ERROR")).toBe(true);
-
     });
+    socket.close(1000, "REVIVE WebSocket integration complete");
   });
+
   it("records lethal environmental MOVE as PvP Arena spectator elimination and match end in one real DO SQLite transaction", async () => {
     const playerId = "phase18-native-move-pvp-environment-death";
     const survivorId = "phase18-native-move-pvp-survivor";
@@ -1272,6 +1324,390 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(0);
         expect(instance.currentSequence).toBe(0);
         expect(sql.exec("SELECT value FROM room_meta WHERE key='currentSequence'").toArray()[0].value).toBe("0");
+      });
+    } finally {
+      for (const connection of connections) {
+        try { connection.socket.close(1000, "test complete"); } catch (_) {}
+      }
+    }
+  });
+  it("serializes simultaneous lethal PvP authority results from four real WebSocketPair clients into one MATCH_END", async () => {
+    const roomName = "phase18b-real-websocket-lethal-result-race";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const baseUrl = "https://match.test/room/" + roomName + "/websocket";
+    const ids = {
+      attackerA: "phase18b-ws-lethal-attacker-a",
+      defenderA: "phase18b-ws-lethal-defender-a",
+      attackerB: "phase18b-ws-lethal-attacker-b",
+      defenderB: "phase18b-ws-lethal-defender-b"
+    };
+    const requestIds = {
+      a: "phase18b-ws-lethal-request-a-001",
+      b: "phase18b-ws-lethal-request-b-002"
+    };
+
+    const waitForMessage = (socket, predicate, description) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.removeEventListener("message", listener);
+        reject(new Error("Timed out waiting for " + description));
+      }, 5000);
+      const listener = event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        if (!predicate(message)) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", listener);
+        resolve(message);
+      };
+      socket.addEventListener("message", listener);
+    });
+
+    const watchSocket = socket => {
+      const messages = [];
+      const waiters = [];
+      socket.addEventListener("message", event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        messages.push(message);
+        for (let index = waiters.length - 1; index >= 0; index--) {
+          const waiter = waiters[index];
+          if (!waiter.predicate(message)) continue;
+          clearTimeout(waiter.timeout);
+          waiters.splice(index, 1);
+          waiter.resolve(message);
+        }
+      });
+      return {
+        messages,
+        waitFor(predicate, description) {
+          const existing = messages.find(predicate);
+          if (existing) return Promise.resolve(existing);
+          return new Promise((resolve, reject) => {
+            const waiter = { predicate, resolve, reject, timeout: null };
+            waiter.timeout = setTimeout(() => {
+              const index = waiters.indexOf(waiter);
+              if (index >= 0) waiters.splice(index, 1);
+              reject(new Error("Timed out waiting for " + description));
+            }, 5000);
+            waiters.push(waiter);
+          });
+        }
+      };
+    };
+
+    const connectPlayer = async playerId => {
+      const response = await stub.fetch(new Request(
+        baseUrl + "?lifecycle=1&playerId=" + encodeURIComponent(playerId),
+        { headers: { Upgrade: "websocket" } }
+      ));
+      expect(response.status).toBe(101);
+      const socket = response.webSocket;
+      expect(socket).toBeTruthy();
+      socket.accept();
+      const welcome = await waitForMessage(socket, message => message.messageType === "SESSION", "SESSION for " + playerId);
+      const session = JSON.parse(welcome.payloadJson);
+      expect(session.playerId).toBe(playerId);
+      expect(session.sessionToken).toBeTruthy();
+      return { socket, session, inbox: watchSocket(socket) };
+    };
+
+    const attackerA = await connectPlayer(ids.attackerA);
+    const defenderA = await connectPlayer(ids.defenderA);
+    const attackerB = await connectPlayer(ids.attackerB);
+    const defenderB = await connectPlayer(ids.defenderB);
+    const connections = [attackerA, defenderA, attackerB, defenderB];
+
+    try {
+      const heroFor = (pos, stableId) => ({
+        hp: 20, ht: 20, pos, shielding: 0, cooldown: 1, buffCount: 0,
+        gold: 0, alchemyEnergy: 5, ankhCount: 0, blessedAnkhCount: 0,
+        combatBundle: JSON.stringify({
+          id: stableId, time: 10, lvl: 1, exp: 0, subClass: "NONE",
+          STR: 10, HP: 20, HT: 20, pos, items: "native-inventory", buffs: [],
+          talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
+        }),
+        inventoryBundle: "native-inventory",
+        inventoryItemsJson: "[]", quickslotsJson: "[]",
+        notesBundle: "notes", questStateBundle: "quests",
+        ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
+      });
+      const heroStates = new Map([
+        [ids.attackerA, heroFor(9, 31)],
+        [ids.defenderA, heroFor(10, 32)],
+        [ids.attackerB, heroFor(12, 33)],
+        [ids.defenderB, heroFor(13, 34)]
+      ]);
+      const levelSnapshot = {
+        schemaVersion: 1, depth: 1, width: 32, height: 32, viewDistance: 8, branch: 0,
+        entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
+        levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+        heroStateJson: "{}",
+        nativeLevelMetadataBundle: "{}",
+        tiles: Array.from({ length: 1024 }, (_, pos) => ({
+          pos, terrain: 1, passable: true, solid: false, pit: false, losBlocking: false,
+          flammable: false, secret: false, avoid: false, water: false,
+          discoverable: false, openSpace: false
+        })),
+        transitions: [], heaps: [], traps: [], blobs: [], plants: [], mobs: [],
+        visitedPositions: [], mappedPositions: []
+      };
+
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        instance.gameMode = "DEATHMATCH";
+        instance.gameStatus = "PLAYING";
+        instance.currentDepth = 1;
+        instance.currentSequence = 0;
+        instance.worldTime = 0;
+        instance.matchSeed = 123456;
+
+        const attachedSessions = state.getWebSockets().map(socket => socket.deserializeAttachment());
+        expect(attachedSessions).toHaveLength(4);
+        for (const connection of connections) {
+          expect(attachedSessions).toContainEqual({
+            playerId: connection.session.playerId,
+            sessionToken: connection.session.sessionToken
+          });
+        }
+
+        sql.exec("INSERT INTO levels (depth,width,height,entrance_pos,exit_pos,seed) VALUES (?,?,?,?,?,?) ON CONFLICT(depth) DO UPDATE SET width=excluded.width,height=excluded.height,entrance_pos=excluded.entrance_pos,exit_pos=excluded.exit_pos,seed=excluded.seed",
+          1, 32, 32, 0, 1023, 123456);
+        for (const [playerId, pos, isAttacker] of [
+          [ids.attackerA, 9, true], [ids.defenderA, 10, false],
+          [ids.attackerB, 12, true], [ids.defenderB, 13, false]
+        ]) {
+          sql.exec("UPDATE players SET pos=?,hp=20,ht=20,state='ALIVE',connected=1,kills=?,deaths=0,score=? WHERE player_id=?",
+            pos, isAttacker ? 9 : 0, isAttacker ? 9 : 0, playerId);
+        }
+        sql.exec("DELETE FROM level_tiles WHERE depth=?", 1);
+        for (const tile of levelSnapshot.tiles) {
+          sql.exec("INSERT INTO level_tiles (depth,pos,terrain,passable,solid,pit,los_blocking) VALUES (?,?,?,?,?,?,?)",
+            1, tile.pos, String(tile.terrain), 1, 0, 0, 0);
+        }
+
+        const metadata = [
+          ["roomLifecycleVersion", "1"],
+          ["roomCreated", "1"],
+          ["roomClosed", "0"],
+          ["roomLifecycleState", "PLAYING"],
+          ["roomOwnerId", ids.attackerA],
+          ["roomCapacity", "6"],
+          ["gameMode", "DEATHMATCH"],
+          ["gameStatus", "PLAYING"],
+          ["depth", "1"],
+          ["worldTime", "0"],
+          ["currentSequence", "0"],
+          ["seed", "123456"],
+          ["levelPublisher", ids.defenderA],
+          ["levelPublisherTerm", "1"],
+          ["levelPublisherReadyTerm", "1"],
+          ["levelSnapshot:1", JSON.stringify(levelSnapshot)]
+        ];
+        for (const [key, value] of metadata) {
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, value);
+        }
+        for (const [index, playerId] of [
+          ids.attackerA, ids.defenderA, ids.attackerB, ids.defenderB
+        ].entries()) {
+          const role = index === 0 ? "OWNER" : "PLAYER";
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "roomMember:" + playerId, JSON.stringify({ joinedAt: index + 1, role }));
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "heroState:" + playerId, JSON.stringify(heroStates.get(playerId)));
+        }
+        expect(sql.exec("SELECT COUNT(*) AS count FROM level_tiles WHERE depth=?", 1).toArray()[0].count).toBe(1024);
+      });
+
+      const weaponBundle = JSON.stringify({ item: {
+        __className: "com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MeleeWeapon",
+        multiplayer_item_id: "phase18b-ws-lethal-shared-weapon", augment: "NONE"
+      }});
+      const attackEnvelope = (requestId, attackerId, defenderId) => {
+        const attackerStateJson = JSON.stringify(heroStates.get(attackerId));
+        const defenderStateJson = JSON.stringify(heroStates.get(defenderId));
+        return JSON.stringify({
+          protocolVersion: "1.0.0",
+          messageType: "ACTION",
+          requestId,
+          payloadJson: JSON.stringify({
+            action: "ATTACK",
+            data: {
+              targetType: "PLAYER", targetId: defenderId,
+              attackerPos: Number(heroStates.get(attackerId).pos),
+              attackerStateBefore: attackerStateJson,
+              targetHeroStateBefore: defenderStateJson,
+              attackWeaponMode: "EQUIPPED", attackWeaponBundle: weaponBundle,
+              damageMultiplier: 1, damageBonus: 0, accuracyMultiplier: 1
+            },
+            heroStateJson: attackerStateJson
+          })
+        });
+      };
+
+      attackerA.socket.send(attackEnvelope(requestIds.a, ids.attackerA, ids.defenderA));
+      attackerB.socket.send(attackEnvelope(requestIds.b, ids.attackerB, ids.defenderB));
+
+      const [delegatedA, delegatedB] = await Promise.all([
+        defenderA.inbox.waitFor(message => message.messageType === "COMBAT_REQUEST" && message.requestId === requestIds.a,
+          "COMBAT_REQUEST for the first defender"),
+        defenderB.inbox.waitFor(message => message.messageType === "COMBAT_REQUEST" && message.requestId === requestIds.b,
+          "COMBAT_REQUEST for the second defender")
+      ]);
+      expect(JSON.parse(delegatedA.payloadJson)).toMatchObject({ attackerId: ids.attackerA, targetPlayerId: ids.defenderA });
+      expect(JSON.parse(delegatedB.payloadJson)).toMatchObject({ attackerId: ids.attackerB, targetPlayerId: ids.defenderB });
+
+      const completionEnvelope = (requestId, attackerId, defenderId) => {
+        const attackerBefore = heroStates.get(attackerId);
+        const defenderBefore = heroStates.get(defenderId);
+        const defenderAfter = { ...defenderBefore, hp: 0 };
+        const buffs = "[]";
+        const data = {
+          combatRequestId: requestId,
+          attackerId,
+          attackerPos: Number(attackerBefore.pos),
+          targetType: "PLAYER",
+          targetId: defenderId,
+          targetHpBefore: 20,
+          targetHtBefore: 20,
+          targetHp: 0,
+          targetHt: 20,
+          damage: 20,
+          targetPos: Number(defenderBefore.pos),
+          targetPosAfter: Number(defenderBefore.pos),
+          targetShieldBefore: 0,
+          targetShieldAfter: 0,
+          targetHeroStateBefore: JSON.stringify(defenderBefore),
+          targetHeroStateJson: JSON.stringify(defenderAfter),
+          targetBuffsBefore: buffs,
+          targetBuffs: buffs,
+          engineResult: true,
+          engineHit: true,
+          engineRanged: false,
+          attackKind: "MELEE",
+          engineDistance: 1,
+          engineActionCost: 1,
+          combatSchemaVersion: 1,
+          combatDepth: 1,
+          secondaryMobDeltas: JSON.stringify({ complete: true, deltas: [] }),
+          attackWeaponMode: "EQUIPPED",
+          attackWeaponBundle: weaponBundle,
+          damageMultiplier: 1,
+          damageBonus: 0,
+          accuracyMultiplier: 1
+        };
+        return JSON.stringify({
+          protocolVersion: "1.0.0",
+          messageType: "ACTION",
+          requestId,
+          payloadJson: JSON.stringify({
+            action: "SYNC_PLAYER_COMBAT",
+            data,
+            heroStateJson: JSON.stringify(attackerBefore)
+          })
+        });
+      };
+
+      defenderA.socket.send(completionEnvelope(requestIds.a, ids.attackerA, ids.defenderA));
+      defenderB.socket.send(completionEnvelope(requestIds.b, ids.attackerB, ids.defenderB));
+
+      const authorityReplies = await Promise.all([
+        defenderA.inbox.waitFor(message => message.messageType === "ACTION_ACCEPTED" || message.messageType === "MATCH_END" || message.messageType === "ERROR",
+          "first defender combat result acknowledgement"),
+        defenderB.inbox.waitFor(message => message.messageType === "ACTION_ACCEPTED" || message.messageType === "MATCH_END" || message.messageType === "ERROR",
+          "second defender combat result acknowledgement")
+      ]);
+      const actionErrors = authorityReplies.filter(message => message.messageType === "ERROR");
+      const acceptedAuthorities = authorityReplies.filter(message => message.messageType === "ACTION_ACCEPTED");
+      expect(acceptedAuthorities).toHaveLength(1);
+      expect(actionErrors).toHaveLength(1);
+      expect(JSON.parse(actionErrors[0].payloadJson).error).toBe("MATCH_ALREADY_ENDED");
+
+      for (const connection of connections) {
+        const terminalEvents = connection.inbox.messages.flatMap(message => {
+          if (message.messageType !== "EVENT_BATCH") return [];
+          let events;
+          try { events = JSON.parse(message.payloadJson); } catch (_) { return []; }
+          return Array.isArray(events)
+            ? events.filter(event => event.eventType === "MATCH_END").map(event => event.action)
+            : [];
+        });
+        expect(terminalEvents).toHaveLength(1);
+        expect(terminalEvents[0]).toMatchObject({
+          gameMode: "DEATHMATCH", reason: "KILL_LIMIT_REACHED", draw: false
+        });
+      }
+
+      const errorA = defenderA.inbox.messages.find(message =>
+        message.messageType === "ERROR" && message.requestId === requestIds.a);
+      const errorB = defenderB.inbox.messages.find(message =>
+        message.messageType === "ERROR" && message.requestId === requestIds.b);
+      const accepted = [
+        { requestId: requestIds.a, attackerId: ids.attackerA, defenderId: ids.defenderA, error: errorA },
+        { requestId: requestIds.b, attackerId: ids.attackerB, defenderId: ids.defenderB, error: errorB }
+      ];
+      const winner = accepted.find(result => !result.error);
+      const loser = accepted.find(result => result.error);
+      expect(winner).toBeTruthy();
+      expect(loser).toBeTruthy();
+      expect(JSON.parse(loser.error.payloadJson).error).toBe("MATCH_ALREADY_ENDED");
+
+      const losingDefenderConnection = loser.defenderId === ids.defenderA ? defenderA : defenderB;
+      const postEndLevelDataId = "phase18b-after-end-level-data-001";
+      const postEndLevelReadyId = "phase18b-after-end-level-ready-002";
+      losingDefenderConnection.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "LEVEL_DATA", requestId: postEndLevelDataId,
+        payloadJson: JSON.stringify({ depth: 1, width: 32, height: 32, seed: 999, tiles: [], transitions: [], mobs: [] })
+      }));
+      losingDefenderConnection.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "LEVEL_READY", requestId: postEndLevelReadyId,
+        payloadJson: JSON.stringify({ depth: 1, branch: 0, seed: 999, sequence: 2, ready: true })
+      }));
+      const [levelDataError, levelReadyError] = await Promise.all([
+        losingDefenderConnection.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === postEndLevelDataId,
+          "LEVEL_DATA rejection after the terminal result"),
+        losingDefenderConnection.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === postEndLevelReadyId,
+          "LEVEL_READY rejection after the terminal result")
+      ]);
+      expect(JSON.parse(levelDataError.payloadJson).error).toBe("MATCH_ALREADY_ENDED");
+      expect(JSON.parse(levelReadyError.payloadJson).error).toBe("MATCH_ALREADY_ENDED");
+
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        expect(instance.gameStatus).toBe("ENDED");
+        expect(instance.currentSequence).toBe(2);
+        const matchEnd = sql.exec("SELECT sequence,payload FROM events WHERE event_type='MATCH_END'").toArray();
+        const attackRows = sql.exec("SELECT sequence,payload FROM events WHERE event_type='PLAYER_ATTACKED'").toArray();
+        expect(matchEnd).toHaveLength(1);
+        expect(attackRows).toHaveLength(1);
+        expect(matchEnd[0].sequence).toBe(2);
+        expect(attackRows[0].sequence).toBe(1);
+        const result = JSON.parse(matchEnd[0].payload);
+        expect(result).toMatchObject({
+          gameMode: "DEATHMATCH",
+          reason: "KILL_LIMIT_REACHED",
+          draw: false,
+          winnerId: winner.attackerId
+        });
+        expect(sql.exec("SELECT value FROM room_meta WHERE key='matchResult'").toArray()).toHaveLength(1);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key LIKE 'pendingCombat:%'").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key LIKE 'pendingCombatAttacker:%'").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key LIKE 'pendingCombatTarget:%'").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key LIKE 'pendingRespawn:%'").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key LIKE 'nativeMutationPending:%'").toArray()).toHaveLength(0);
+
+        const winnerAttacker = sql.exec("SELECT hp,state,kills,deaths,score FROM players WHERE player_id=?",
+          winner.attackerId).toArray()[0];
+        const loserAttacker = sql.exec("SELECT hp,state,kills,deaths,score FROM players WHERE player_id=?",
+          loser.attackerId).toArray()[0];
+        const winnerDefender = sql.exec("SELECT hp,state,kills,deaths,score FROM players WHERE player_id=?",
+          winner.defenderId).toArray()[0];
+        const loserDefender = sql.exec("SELECT hp,state,kills,deaths,score FROM players WHERE player_id=?",
+          loser.defenderId).toArray()[0];
+        expect(winnerAttacker).toMatchObject({ state: "ALIVE", kills: 10, deaths: 0, score: 10 });
+        expect(loserAttacker).toMatchObject({ state: "ALIVE", kills: 9, deaths: 0, score: 9 });
+        expect(winnerDefender).toMatchObject({ hp: 0, state: "RESPAWNING", deaths: 1 });
+        expect(loserDefender).toMatchObject({ hp: 20, state: "ALIVE", deaths: 0 });
       });
     } finally {
       for (const connection of connections) {

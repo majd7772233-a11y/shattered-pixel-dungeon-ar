@@ -375,6 +375,16 @@ class MemoryMatchRoomSql {
       if (row) { row.kills = Number(row.kills || 0) + 1; row.score = Number(row.score || 0) + 1; }
       return this.cursor();
     }
+    if (query.startsWith("DELETE FROM room_meta WHERE key LIKE 'pendingCombat:%'")) {
+      const prefixes = [
+        "pendingCombat:", "pendingCombatAttacker:", "pendingCombatTarget:",
+        "pendingRespawn:", "nativeMutationPending:"
+      ];
+      for (const key of Array.from(this.roomMeta.keys())) {
+        if (prefixes.some(prefix => key.startsWith(prefix))) this.roomMeta.delete(key);
+      }
+      return this.cursor();
+    }
     if (query.startsWith("DELETE FROM room_meta WHERE key = ? AND value = ?")) {
       const key = String(args[0]);
       if (this.roomMeta.get(key) === String(args[1])) this.roomMeta.delete(key);
@@ -3804,6 +3814,32 @@ describe("Phase 11-A event ordering and replay characterization", () => {
     expect(payload.events.map((event: Row) => event.sequence)).toEqual([1, 2]);
   });
 
+  it("keeps RESYNC available after MATCH_END and returns the persisted terminal Snapshot", async () => {
+    const fixture = makeReconnectFixture(2, [
+      { sequence: 1, sender_id: "publisher-player-002", event_type: "PLAYER_MOVED", payload: "{}" },
+      { sequence: 2, sender_id: "publisher-player-002", event_type: "PLAYER_MOVED", payload: "{}" }
+    ]);
+    fixture.room.gameStatus = "ENDED";
+    fixture.sql.roomMeta.set("gameStatus", "ENDED");
+    const matchResult = { gameMode: "PVP_ARENA", reason: "SCORE_LIMIT", winnerPlayerId: "publisher-player-002" };
+    fixture.sql.roomMeta.set("matchResult", JSON.stringify(matchResult));
+    const ws = { send: fixture.ws.send, deserializeAttachment: () => fixture.session };
+
+    await (fixture.room as any).webSocketMessage(ws, JSON.stringify({
+      protocolVersion: "1.0.0",
+      messageType: "RESYNC",
+      requestId: "phase18b-terminal-resync-001",
+      payloadJson: "{}"
+    }));
+
+    expect(fixture.ws.send).toHaveBeenCalledTimes(1);
+    const response = JSON.parse(String(fixture.ws.send.mock.calls[0][0]));
+    expect(response.messageType).toBe("SNAPSHOT");
+    const snapshot = JSON.parse(String(response.payloadJson));
+    expect(snapshot.sequence).toBe(2);
+    expect(snapshot.matchResult).toEqual(matchResult);
+  });
+
   it("keeps LifeLink proof history in SQLite but limits full SNAPSHOT replay to the newest 200 rows", async () => {
     const rows = Array.from({ length: 515 }, (_, index) => ({
       sequence: index + 1,
@@ -4676,6 +4712,48 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
       expect(room.worldTime).toBe(0);
     }
   });
+  it("rejects every world-mutating frame after MATCH_END while keeping read-only recovery available", async () => {
+    const playerId = "phase18b-terminal-frame-gate";
+    const { sql, room } = roomWithMembers([{ playerId, state: "ALIVE", hp: 12 }]);
+    room.gameStatus = "ENDED";
+    sql.roomMeta.set("roomLifecycleState", "ENDED");
+    sql.roomMeta.set("matchResult", JSON.stringify({ gameMode: "COOP_DUNGEON", reason: "ALL_PLAYERS_ELIMINATED" }));
+    const session = { playerId, sessionToken: "phase17b-session-" + playerId };
+    const ws = { send: vi.fn(), close: vi.fn(), deserializeAttachment: () => session };
+    const beforePlayer = { ...sql.players.get(playerId) };
+    const beforeMeta = new Map(sql.roomMeta);
+    const blocked = [
+      { messageType: "ACTION", payload: { action: "MOVE", data: { from: 9, to: 10, depth: 1 } } },
+      { messageType: "LEVEL_DATA", payload: { depth: 1, seed: 123456 } },
+      { messageType: "LEVEL_READY", payload: { ready: true, seed: 123456, sequence: 0 } },
+      { messageType: "MATCH_START", payload: { operation: "START" } }
+    ];
+    for (const [index, frame] of blocked.entries()) {
+      await room.webSocketMessage(ws as any, JSON.stringify({
+        protocolVersion: "1.0.0", messageType: frame.messageType,
+        requestId: "phase18b-terminal-mutation-" + index,
+        payloadJson: JSON.stringify(frame.payload)
+      }));
+      const response = JSON.parse(String(ws.send.mock.calls[index][0]));
+      expect(response).toMatchObject({ messageType: "ERROR", requestId: "phase18b-terminal-mutation-" + index });
+      expect(JSON.parse(response.payloadJson).error).toBe("MATCH_ALREADY_ENDED");
+    }
+    expect(sql.players.get(playerId)).toEqual(beforePlayer);
+    expect(sql.roomMeta).toEqual(beforeMeta);
+    expect(sql.events).toHaveLength(0);
+    expect(room.currentSequence).toBe(0);
+    expect(room.worldTime).toBe(0);
+    await room.webSocketMessage(ws as any, JSON.stringify({
+      protocolVersion: "1.0.0", messageType: "PING", requestId: "phase18b-terminal-ping-001", payloadJson: "{}"
+    }));
+    expect(JSON.parse(String(ws.send.mock.calls[4][0]))).toMatchObject({
+      messageType: "PING", payloadJson: JSON.stringify({ pong: true })
+    });
+    expect(sql.players.get(playerId)).toEqual(beforePlayer);
+    expect(sql.roomMeta).toEqual(beforeMeta);
+  });
+
+
   it("keeps the match open while a dead member has a valid unblessed Ankh choice pending", () => {
     const { sql, room } = roomWithMembers([
       { playerId: "phase17b-dead-ankh", state: "DEAD", hp: 0, ankhCount: 1 },
@@ -4695,6 +4773,11 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     sql.roomMeta.set("levelPublisher", "phase17b-terminal-2");
     sql.roomMeta.set("levelPublisherTerm", "4");
     sql.roomMeta.set("levelPublisherReadyTerm", "4");
+    sql.roomMeta.set("pendingCombat:phase18b-terminal-cleanup", JSON.stringify({ requestId: "phase18b-terminal-cleanup" }));
+    sql.roomMeta.set("pendingCombatAttacker:phase17b-terminal-2", "phase18b-terminal-cleanup");
+    sql.roomMeta.set("pendingCombatTarget:MOB:81", "phase18b-terminal-cleanup");
+    sql.roomMeta.set("pendingRespawn:phase17b-terminal-1", JSON.stringify({ grantId: "stale-terminal-grant" }));
+    sql.roomMeta.set("nativeMutationPending:phase17b-terminal-2", JSON.stringify({ requestId: "stale-native-mutation" }));
     const first = room.checkMatchEndCondition();
     expect(first?.messageType).toBe("EVENT_BATCH");
     expect(JSON.parse(String(first?.payloadJson))[0]).toMatchObject({
@@ -4707,6 +4790,13 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     expect(sql.roomMeta.has("levelPublisherReadyTerm")).toBe(false);
     expect(sql.roomMeta.get("levelPublisherTerm")).toBe("5");
     expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+    for (const key of [
+      "pendingCombat:phase18b-terminal-cleanup",
+      "pendingCombatAttacker:phase17b-terminal-2",
+      "pendingCombatTarget:MOB:81",
+      "pendingRespawn:phase17b-terminal-1",
+      "nativeMutationPending:phase17b-terminal-2"
+    ]) expect(sql.roomMeta.has(key)).toBe(false);
 
     expect(room.checkMatchEndCondition()).toBeNull();
     expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
@@ -4719,6 +4809,11 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     sql.roomMeta.set("levelPublisher", "phase17b-end-rollback");
     sql.roomMeta.set("levelPublisherTerm", "8");
     sql.roomMeta.set("levelPublisherReadyTerm", "8");
+    sql.roomMeta.set("pendingCombat:phase18b-terminal-rollback", JSON.stringify({ requestId: "phase18b-terminal-rollback" }));
+    sql.roomMeta.set("pendingCombatAttacker:phase17b-end-rollback", "phase18b-terminal-rollback");
+    sql.roomMeta.set("pendingCombatTarget:MOB:82", "phase18b-terminal-rollback");
+    sql.roomMeta.set("pendingRespawn:phase17b-end-rollback", JSON.stringify({ grantId: "rollback-grant" }));
+    sql.roomMeta.set("nativeMutationPending:phase17b-end-rollback", JSON.stringify({ requestId: "rollback-mutation" }));
     sql.failEventInsert = true;
 
     expect(() => room.state.storage.transactionSync(() => room.checkMatchEndCondition()))
@@ -4729,6 +4824,11 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     expect(sql.roomMeta.get("levelPublisher")).toBe("phase17b-end-rollback");
     expect(sql.roomMeta.get("levelPublisherReadyTerm")).toBe("8");
     expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(0);
+    expect(sql.roomMeta.get("pendingCombat:phase18b-terminal-rollback")).toBeTruthy();
+    expect(sql.roomMeta.get("pendingCombatAttacker:phase17b-end-rollback")).toBe("phase18b-terminal-rollback");
+    expect(sql.roomMeta.get("pendingCombatTarget:MOB:82")).toBe("phase18b-terminal-rollback");
+    expect(sql.roomMeta.get("pendingRespawn:phase17b-end-rollback")).toBeTruthy();
+    expect(sql.roomMeta.get("nativeMutationPending:phase17b-end-rollback")).toBeTruthy();
   });
   it("does not end when persisted room membership has no matching player row", () => {
     const { sql, room } = roomWithMembers([]);

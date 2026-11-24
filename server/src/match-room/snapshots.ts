@@ -504,6 +504,10 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     const previousSequence = this.currentSequence;
     const previousGameStatus = this.gameStatus;
     try {
+      // A terminal result invalidates every outstanding combat, respawn and native-mutation reservation.
+      // Keep their cleanup in the same transaction as the persisted MATCH_END so eviction cannot
+      // resurrect a request that was still pending when the match became terminal.
+      this.sql.exec("DELETE FROM room_meta WHERE key LIKE 'pendingCombat:%' OR key LIKE 'pendingCombatAttacker:%' OR key LIKE 'pendingCombatTarget:%' OR key LIKE 'pendingRespawn:%' OR key LIKE 'nativeMutationPending:%'");
       if (this.isRoomLifecycleEnabled()) {
         this.sql.exec(
           "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

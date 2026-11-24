@@ -78,6 +78,12 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
         return;
       }
 
+      if (lifecycleEnabled && this.gameStatus === "ENDED"
+          && ["ACTION", "LEVEL_DATA", "LEVEL_READY", "MATCH_START"].includes(msg.messageType)) {
+        this.sendProtocolError(ws, requestId, "MATCH_ALREADY_ENDED");
+        return;
+      }
+
       if (msg.messageType === "RECONNECT") {
         await this.handleReconnect(ws, msg, session);
         return;

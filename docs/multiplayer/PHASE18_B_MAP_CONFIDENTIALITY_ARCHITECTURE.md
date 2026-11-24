@@ -25,6 +25,12 @@ Masking snapshots only for non-publishers is also insufficient: the current publ
 
 An alternative is an explicitly omniscient trusted-host game mode, but that changes the PvP fairness promise and is not equivalent to participant-private fog of war. It must not be silently treated as a successful Phase 18-B privacy implementation.
 
+## Native headless feasibility evidence - 2026-11-24
+
+A new isolated Gradle source set `core/src/headlessTest` proves that the original SPD Java/libGDX engine can initialize without a graphics backend on the local development JVM. `NativeHeadlessGenerationIntegrationTest` starts `HeadlessApplication`, loads the real core assets, initializes the original SPD platform/message support and generates the actual 30x30 SewerLevel. It asserts the native terrain matrix, transitions, Mob roster and Hero/Mob Actor scheduler registration, then regenerates the same depth from the same seed and compares terrain plus the initial Mob roster for deterministic equality. The isolated suite passes 2/2 and is included in `.github/workflows/multiplayer-ci.yml`.
+
+This is an important feasibility proof for a future trusted JVM simulation host, but it is not that host: it does not yet provide a long-running per-room simulation process, isolated room state, authenticated Worker RPC, actor-tick orchestration, crash/recovery semantics or production deployment. It does not remove the current participant Level Publisher's access to the complete map and shared seed. The architecture gate remains BLOCKING until the non-player simulation authority and recipient-private map protocol are implemented and end-to-end tested.
+
 ## Acceptance tests required after the authority migration
 
 - Assert that participant HELLO/WELCOME/ROOM_STATE/MATCH_START/SNAPSHOT/LEVEL_DATA/RESYNC contain no shared generation seed or complete hidden map/metadata.

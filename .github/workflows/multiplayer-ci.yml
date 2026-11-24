@@ -97,4 +97,4 @@ jobs:
       - name: Enable Gradle wrapper
         run: chmod +x gradlew
       - name: Run Java unit tests and compile debug APK
-        run: ./gradlew test assembleDebug --no-daemon
+        run: ./gradlew test :core:headlessTest assembleDebug --no-daemon
