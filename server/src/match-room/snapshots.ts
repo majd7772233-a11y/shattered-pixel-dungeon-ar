@@ -4,6 +4,7 @@ import { isValidNativeHeroStateJson } from "../validators/combat-state";
 import { isValidNativeFallLanding, isValidNativeFallDestinationSnapshot, canFinalizeNativeFloorTransition } from "../validators/floor-transitions";
 import { MatchRoomCombat } from "./combat";
 import { hasPendingCoopRevival as hasPendingCoopRevivalForRoster, shouldEndCoopMatch, type CoopLifeParticipant } from "./life-state";
+import { resolveCompetitiveDeath, resolveCompetitiveMatchResult, type CompetitiveScoreRow } from "./competitive-life";
 
 export class MatchRoomSnapshots extends MatchRoomCombat {
   /** Build and enforce the one canonical full-snapshot wire representation. */
@@ -11,8 +12,10 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     senderId: string | null = null,
     depth: number = this.currentDepth,
     includeEvents: boolean = true,
-    playerOverrides?: Map<string, { heroStateJson: string; hp: number; ht: number; pos: number; state: string }>
+    playerOverrides?: Map<string, { heroStateJson: string; hp: number; ht: number; pos: number; state: string }>,
+    recipientPlayerId: string | null = null
   ): string {
+    const recipientId = recipientPlayerId || (senderId && senderId !== "SERVER" ? senderId : null);
     const connectedPlayerIds = this.connectedPlayerIds();
     // Lifecycle rooms expose player state only for durable room members, not unrelated connected sessions.
     const lifecycleVersion = this.sql.exec(
@@ -43,16 +46,65 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     const mobs = this.sql.exec(
       "SELECT mob_id,name,pos,hp,ht FROM mobs WHERE depth = ?", depth
     ).toArray();
+    const level = this.getCurrentLevelSnapshot(depth);
+    const competitiveVisibility = this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH";
+    let matchPlayers = players;
+    let matchMobs = mobs;
+    let snapshotLevel = level;
+    let snapshotEvents: any[] | undefined = includeEvents ? this.replayWindowEvents() : undefined;
+    let recipientRow: any = null;
+    let recipientPos: number | null = null;
+    if (competitiveVisibility && recipientId) {
+      recipientRow = this.sql.exec(
+        "SELECT pos FROM players WHERE player_id = ?", recipientId
+      ).toArray()[0] || null;
+      const rawPos = Number(recipientRow?.pos);
+      recipientPos = Number.isSafeInteger(rawPos) && rawPos >= 0 ? rawPos : null;
+    }
+    if (competitiveVisibility) {
+      const isVisible = (position: unknown): boolean => {
+        const pos = Number(position);
+        return recipientPos !== null && Number.isSafeInteger(pos) && pos >= 0
+          && this.isCompetitiveCellVisible(recipientPos, pos, depth);
+      };
+      // The owner's own full state is always required for local recovery. Every other
+      // participant and world actor is disclosed only when its current cell is visible.
+      matchPlayers = players.filter((player: any) =>
+        String(player.player_id) === recipientId || isVisible(player.pos));
+      matchMobs = mobs.filter((mob: any) => isVisible(mob.pos));
+      if (snapshotLevel && typeof snapshotLevel === "object") {
+        snapshotLevel = {
+          ...snapshotLevel,
+          mobs: Array.isArray(snapshotLevel.mobs)
+            ? snapshotLevel.mobs.filter((mob: any) => isVisible(mob?.pos)) : [],
+          heaps: Array.isArray(snapshotLevel.heaps)
+            ? snapshotLevel.heaps.filter((entity: any) => isVisible(entity?.pos)) : [],
+          traps: Array.isArray(snapshotLevel.traps)
+            ? snapshotLevel.traps.filter((entity: any) => isVisible(entity?.pos)) : [],
+          blobs: Array.isArray(snapshotLevel.blobs)
+            ? snapshotLevel.blobs.filter((entity: any) => isVisible(entity?.pos)) : [],
+          plants: Array.isArray(snapshotLevel.plants)
+            ? snapshotLevel.plants.filter((entity: any) => isVisible(entity?.pos)) : []
+        };
+      }
+      // Historical events cannot safely be judged using only the recipient's current FOV.
+      // The authoritative current-state snapshot is the recovery source; never replay stale
+      // coordinates or identities that may have been outside the player's earlier FOV.
+      snapshotEvents = includeEvents ? [] : undefined;
+    }
     const payload = {
       sequence: this.currentSequence,
       seed: this.matchSeed,
       depth,
       gameMode: this.gameMode,
-      players,
-      mobs,
-      ...(includeEvents ? { events: this.replayWindowEvents() } : {}),
+      players: matchPlayers,
+      mobs: matchMobs,
+      ...(includeEvents ? { events: snapshotEvents || [] } : {}),
       worldTime: this.worldTime,
-      level: this.getCurrentLevelSnapshot(depth)
+      level: snapshotLevel,
+      ...(this.readPersistedMatchResult() ? { matchResult: this.readPersistedMatchResult() } : {}),
+      ...(competitiveVisibility && recipientId && this.gameMode === "DEATHMATCH"
+        ? { ownRespawnId: this.readPendingDeathmatchRespawn(recipientId) } : {})
     };
     const message: NetworkMessage = {
       protocolVersion: "1.0.0",
@@ -66,12 +118,55 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     return serializeSnapshotWithinBudget(message);
   }
 
-  protected broadcastCurrentSnapshot(excludePlayerId: string | null = null) {
-    const message = this.buildSnapshotMessage();
+  /**
+   * Preflight the actual snapshot shape for every current recipient before a state commit.
+   * Competitive snapshots are recipient-specific; building one SERVER snapshot without a
+   * recipient would deliberately hide all dynamic actors and undercount the serialized budget.
+   */
+  protected preflightSnapshotDelivery(
+    senderId: string | null = null,
+    depth: number = this.currentDepth,
+    includeEvents: boolean = true,
+    playerOverrides?: Map<string, { heroStateJson: string; hp: number; ht: number; pos: number; state: string }>
+  ): void {
+    if (this.gameMode !== "PVP_ARENA" && this.gameMode !== "DEATHMATCH") {
+      this.buildSnapshotMessage(senderId, depth, includeEvents, playerOverrides);
+      return;
+    }
+
     for (const peer of this.state.getWebSockets()) {
-      const peerSession = peer.deserializeAttachment() as SessionData | null;
-      if (!peerSession || (excludePlayerId != null && peerSession.playerId === excludePlayerId)) continue;
-      peer.send(message);
+      let session: SessionData | null = null;
+      try { session = peer.deserializeAttachment() as SessionData | null; } catch (_) { continue; }
+      if (!session?.playerId || !session.sessionToken) continue;
+      const current = this.sql.exec(
+        "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", session.playerId
+      ).toArray()[0];
+      if (!current || String(current.session_token || "") !== String(session.sessionToken)) continue;
+      if (this.isRoomLifecycleEnabled() && !this.isRoomMember(session.playerId)) continue;
+
+      // Do not catch SNAPSHOT_TOO_LARGE here: it must abort the surrounding transaction.
+      this.buildSnapshotMessage(senderId, depth, includeEvents, playerOverrides, session.playerId);
+    }
+  }
+
+  protected broadcastCurrentSnapshot(excludePlayerId: string | null = null) {
+    for (const peer of this.state.getWebSockets()) {
+      try {
+        const peerSession = peer.deserializeAttachment() as SessionData | null;
+        if (!peerSession?.playerId || !peerSession.sessionToken
+            || (excludePlayerId != null && peerSession.playerId === excludePlayerId)) continue;
+        // A stale socket can retain the same player ID after reconnect. Never build a
+        // recipient-private snapshot (especially ownRespawnId) until its session token
+        // matches the current durable player row.
+        const currentSession = this.sql.exec(
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", peerSession.playerId
+        ).toArray()[0];
+        if (!currentSession || String(currentSession.session_token || "") !== String(peerSession.sessionToken)) continue;
+        const message = this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH"
+          ? this.buildSnapshotMessage(null, this.currentDepth, true, undefined, peerSession.playerId)
+          : this.buildSnapshotMessage();
+        peer.send(message);
+      } catch (_) {}
     }
   }
 
@@ -195,7 +290,7 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
       pos: newPos,
       state: ready.hero.hp > 0 ? "ALIVE" : "DEAD"
     }]));
-    this.buildSnapshotMessage(null, pending.depth, true, projectedPlayers);
+    this.preflightSnapshotDelivery(null, pending.depth, true, projectedPlayers);
 
     // Commit room depth and all player states together only after the destination is proven ready.
     this.currentDepth = pending.depth;
@@ -275,27 +370,126 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     };
   }
 
+  protected recordCompetitiveDeath(
+    playerId: string,
+    previousState: unknown,
+    previousHp: unknown,
+    nextHp: unknown,
+    killerId: string | null = null
+  ): { state: string; respawnId: string | null } | null {
+    const transition = resolveCompetitiveDeath(this.gameMode, previousState, Number(previousHp), Number(nextHp));
+    if (!transition) return null;
+
+    this.sql.exec("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?", playerId);
+    if (killerId && killerId !== playerId) {
+      this.sql.exec("UPDATE players SET kills = kills + 1, score = score + 1 WHERE player_id = ?", killerId);
+    }
+
+    let respawnId: string | null = null;
+    if (transition.issuesRespawn) {
+      respawnId = crypto.randomUUID();
+      this.sql.exec(
+        "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "pendingRespawn:" + playerId,
+        JSON.stringify({ respawnId, depth: this.currentDepth, issuedAtSequence: this.currentSequence + 1 })
+      );
+    }
+    return { state: transition.state, respawnId };
+  }
+
+  protected readPendingDeathmatchRespawn(playerId: string): string | null {
+    if (this.gameMode !== "DEATHMATCH" || this.gameStatus === "ENDED") return null;
+    const player = this.sql.exec(
+      "SELECT state,hp FROM players WHERE player_id = ?", playerId
+    ).toArray()[0];
+    if (!player || String(player.state) !== "RESPAWNING" || Number(player.hp) !== 0) return null;
+    const row = this.sql.exec(
+      "SELECT value FROM room_meta WHERE key = ?", "pendingRespawn:" + playerId
+    ).toArray()[0];
+    if (!row || typeof row.value !== "string") return null;
+    try {
+      const pending = JSON.parse(String(row.value));
+      return typeof pending?.respawnId === "string" && /^[0-9a-f-]{36}$/i.test(pending.respawnId)
+        && Number(pending.depth) === this.currentDepth
+        && Number.isSafeInteger(Number(pending.issuedAtSequence))
+        && Number(pending.issuedAtSequence) <= this.currentSequence ? pending.respawnId : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /** Atomically consume the private, depth-bound, one-use Deathmatch respawn grant. */
+  protected consumePendingDeathmatchRespawn(playerId: string, respawnId: unknown): boolean {
+    if (this.gameMode !== "DEATHMATCH" || typeof respawnId !== "string"
+        || !/^[0-9a-f-]{36}$/i.test(respawnId)) return false;
+    const player = this.sql.exec(
+      "SELECT state,hp FROM players WHERE player_id = ?", playerId
+    ).toArray()[0];
+    if (!player || String(player.state) !== "RESPAWNING" || Number(player.hp) !== 0) return false;
+    const key = "pendingRespawn:" + playerId;
+    const row = this.sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray()[0];
+    if (!row || typeof row.value !== "string") return false;
+    try {
+      const pending = JSON.parse(String(row.value));
+      if (pending?.respawnId !== respawnId || Number(pending.depth) !== this.currentDepth
+          || !Number.isSafeInteger(Number(pending.issuedAtSequence))
+          || Number(pending.issuedAtSequence) > this.currentSequence) return false;
+    } catch (_) { return false; }
+    this.sql.exec("DELETE FROM room_meta WHERE key = ? AND value = ?", key, String(row.value));
+    return this.sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray().length === 0;
+  }
+
+  /** Deliver a full, recipient-filtered snapshot only to the player holding the grant. */
+  protected sendCompetitiveRespawnSnapshot(playerId: string): void {
+    if (this.gameMode !== "DEATHMATCH" || this.gameStatus === "ENDED"
+        || this.readPendingDeathmatchRespawn(playerId) == null) return;
+    const player = this.sql.exec(
+      "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", playerId
+    ).toArray()[0];
+    const expectedToken = String(player?.session_token || "");
+    if (!expectedToken) return;
+    const message = this.buildSnapshotMessage(null, this.currentDepth, true, undefined, playerId);
+    for (const peer of this.state.getWebSockets()) {
+      try {
+        const attached = peer.deserializeAttachment() as SessionData | null;
+        if (attached?.playerId === playerId && attached.sessionToken === expectedToken) {
+          this.sendRoomSocketMessage(peer, message);
+        }
+      } catch (_) {}
+    }
+  }
+
+  protected readPersistedMatchResult(): Record<string, unknown> | null {
+    const row = this.sql.exec(
+      "SELECT value FROM room_meta WHERE key = ?", "matchResult"
+    ).toArray()[0];
+    if (!row || typeof row.value !== "string") return null;
+    try {
+      const result = JSON.parse(String(row.value));
+      return result && typeof result === "object" && !Array.isArray(result) ? result : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   protected checkMatchEndCondition(): NetworkMessage | null {
     if (this.gameStatus === "ENDED") return null;
     let matchEndPayload: Record<string, unknown> | null = null;
-    if (this.gameMode === "DEATHMATCH") {
-      const topKills = this.sql.exec("SELECT player_id, kills FROM players ORDER BY kills DESC LIMIT 1").toArray();
-      if (topKills.length > 0 && Number(topKills[0].kills) >= 10) {
-        matchEndPayload = {
-          reason: "KILL_LIMIT_REACHED",
-          winnerId: String(topKills[0].player_id),
-          kills: Number(topKills[0].kills)
-        };
-      }
-    } else if (this.gameMode === "PVP_ARENA") {
-      const playerCount = this.sql.exec("SELECT COUNT(*) AS total FROM players").toArray();
-      const alivePlayers = this.sql.exec("SELECT player_id FROM players WHERE state = 'ALIVE'").toArray();
-      if (Number(playerCount[0]?.total || 0) >= 2 && alivePlayers.length === 1) {
-        matchEndPayload = {
-          reason: "LAST_PLAYER_STANDING",
-          winnerId: String(alivePlayers[0].player_id)
-        };
-      }
+    if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
+      const lifecycleRoom = this.isRoomLifecycleEnabled()
+        && this.roomMetaValueForLifecycle("roomCreated") === "1";
+      const scoreRows = this.sql.exec(
+        "SELECT player_id,kills,deaths,score,state FROM players ORDER BY player_id ASC"
+      ).toArray().filter((row: any) => !lifecycleRoom || this.isRoomMember(String(row.player_id)))
+        .map((row: any): CompetitiveScoreRow => ({
+          playerId: String(row.player_id),
+          kills: Number(row.kills),
+          deaths: Number(row.deaths),
+          score: Number(row.score),
+          state: String(row.state || "UNKNOWN")
+        }));
+      const result = resolveCompetitiveMatchResult(this.gameMode, scoreRows);
+      if (result) matchEndPayload = result as unknown as Record<string, unknown>;
     } else if (this.gameMode === "COOP_DUNGEON" && this.isRoomLifecycleEnabled()
         && this.roomMetaValueForLifecycle("roomCreated") === "1") {
       const participants = this.coopLifeParticipants();
@@ -329,6 +523,12 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
         }
       }
       this.currentSequence++;
+      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
+        this.sql.exec(
+          "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          "matchResult", JSON.stringify(matchEndPayload)
+        );
+      }
       this.sql.exec(
         "INSERT INTO events (sequence, sender_id, event_type, payload) VALUES (?, ?, ?, ?)",
         this.currentSequence, "SERVER", "MATCH_END", JSON.stringify(matchEndPayload)
@@ -338,6 +538,9 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     } catch (error) {
       this.currentSequence = previousSequence;
       this.gameStatus = previousGameStatus;
+      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
+        this.sql.exec("DELETE FROM room_meta WHERE key = ?", "matchResult");
+      }
       throw error;
     }
     return {

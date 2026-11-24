@@ -41,6 +41,18 @@ export class MatchRoomActions extends MatchRoomSnapshots {
     const data = payload?.data;
     const isNativeCombatAuthorityResult = ["SYNC_MOB_STATE", "SYNC_PLAYER_COMBAT"].includes(String(payload?.action || ""))
       && typeof data?.combatRequestId === "string";
+    // The native ticket and ACTION envelope must share one request identity.
+    // Reject aliases before owner lookup, validation or transactional mutation.
+    if (isNativeCombatAuthorityResult && String(msg.requestId || "") !== data.combatRequestId) {
+      ws.send(JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "ERROR",
+        requestId: msg.requestId,
+        sequence: this.currentSequence,
+        payloadJson: JSON.stringify({ error: "REQUEST_ID_CONFLICT" })
+      }));
+      return;
+    }
 
     // All ACTIONs share one transaction: accepted world mutations, claim/reward receipts,
     // processed request identity, event row, sequence and world time either all commit or roll back.
@@ -360,7 +372,7 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         }
       }
 
-      ws.send(this.buildSnapshotMessage(null, this.currentDepth, false));
+      ws.send(this.buildSnapshotMessage(null, this.currentDepth, false, undefined, session.playerId));
       ws.send(JSON.stringify(this.levelPublisherStateMessage("RECONNECT")));
     } catch (error) {
       const errorCode = error instanceof Error && error.message === "SNAPSHOT_TOO_LARGE"
@@ -927,6 +939,8 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         const worldTimeBeforeCommit = this.worldTime;
         let transitionPendingNow: any = null;
         let publisherRecovered = false;
+        let competitiveRespawnPlayerId: string | null = null;
+        let nativeLifeStateTransition: { previousState: string; nextState: string } | null = null;
         try {
           storage.transactionSync(() => {
             this.sql.exec(`DELETE FROM level_tiles WHERE depth = ?`, depth);
@@ -963,15 +977,43 @@ export class MatchRoomActions extends MatchRoomSnapshots {
             }
             const heroStateToStore = verifiedMutationHeroStateJson || level.heroStateJson;
             if (typeof heroStateToStore === "string" && heroStateToStore.length <= 200000) {
-              this.sql.exec(`INSERT INTO room_meta (key,value) VALUES (?,?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
-                `heroState:${session.playerId}`, heroStateToStore);
+              this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                "heroState:" + session.playerId, heroStateToStore);
               let storedHero: any = null;
               try { storedHero = JSON.parse(heroStateToStore); } catch (_) {}
               if (storedHero && Number.isInteger(storedHero.hp) && Number.isInteger(storedHero.ht)
                   && Number.isInteger(storedHero.pos)) {
-                this.sql.exec("UPDATE players SET hp = ?, ht = ?, pos = ? WHERE player_id = ?",
-                  storedHero.hp, storedHero.ht, storedHero.pos, session.playerId);
+                if (isNativeWorldMutation) {
+                  const previousPlayer = this.sql.exec(
+                    "SELECT state,hp FROM players WHERE player_id = ?", session.playerId
+                  ).toArray()[0];
+                  const previousState = String(previousPlayer?.state || "ALIVE");
+                  const previousHp = Number(previousPlayer?.hp);
+                  const competitiveDeath = this.recordCompetitiveDeath(
+                    session.playerId, previousState, previousHp, Number(storedHero.hp), null
+                  );
+                  const coopNextState = this.gameMode === "COOP_DUNGEON"
+                    ? coopDeathStateFromHeroStateJson(heroStateToStore) : null;
+                  const nextState = Number(storedHero.hp) > 0 ? "ALIVE"
+                    : (coopNextState || competitiveDeath?.state || "DEAD");
+                  if (!competitiveDeath && previousState === "ALIVE" && Number(storedHero.hp) <= 0
+                      && (nextState === "DEAD" || nextState === "SPECTATOR")) {
+                    this.sql.exec("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?", session.playerId);
+                  }
+                  this.sql.exec(
+                    "UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?",
+                    storedHero.hp, storedHero.ht, storedHero.pos, nextState, session.playerId
+                  );
+                  nativeLifeStateTransition = previousState !== nextState
+                    ? { previousState, nextState } : null;
+                  if (competitiveDeath?.respawnId) competitiveRespawnPlayerId = session.playerId;
+                  if (this.gameMode === "COOP_DUNGEON" && previousState !== nextState) {
+                    this.recordCoopLifeStateChange(session.playerId, previousState, nextState);
+                  }
+                } else {
+                  this.sql.exec("UPDATE players SET hp = ?, ht = ?, pos = ? WHERE player_id = ?",
+                    storedHero.hp, storedHero.ht, storedHero.pos, session.playerId);
+                }
               }
             }
             for (const t of tiles) {
@@ -1047,6 +1089,10 @@ export class MatchRoomActions extends MatchRoomSnapshots {
           // Roll back all cross-table state and keep in-memory sequencing aligned with SQLite.
           this.currentSequence = sequenceBeforeCommit;
           this.worldTime = worldTimeBeforeCommit;
+          this.pendingCoopLifeStateReason = null;
+          this.pendingCoopPublisherAuthorityReason = null;
+          nativeLifeStateTransition = null;
+          competitiveRespawnPlayerId = null;
           const errorCode = error instanceof Error && error.message === "SNAPSHOT_TOO_LARGE"
             ? "SNAPSHOT_TOO_LARGE" : "LEVEL_DATA_COMMIT_FAILED";
           ws.send(JSON.stringify({ protocolVersion: "1.0.0", messageType: "ERROR", requestId: msg.requestId,
@@ -1069,21 +1115,57 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         if (isNativeWorldTurn || isNativeWorldMutation || initialRoomSnapshot) {
           // Broadcast the complete server-committed world to peers, not a guessed delta.
           if (initialRoomSnapshot) this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING", "roomInitialSnapshotSent", JSON.stringify({ depth: this.currentDepth, seed: this.matchSeed, sequence: this.currentSequence }));
-          const message = this.buildSnapshotMessage(session.playerId);
-          for (const peer of this.state.getWebSockets()) {
-            if (peer === ws && !initialRoomSnapshot) continue;
-            const peerSession = peer.deserializeAttachment() as SessionData | null;
-            if (!peerSession || (!initialRoomSnapshot && peerSession.playerId === session.playerId)) continue;
-            if (initialRoomSnapshot) {
-              if (!this.isRoomMember(peerSession.playerId)) continue;
-              const activeToken = this.sql.exec("SELECT session_token FROM players WHERE player_id = ?", peerSession.playerId).toArray()[0];
-              if (!activeToken || String(activeToken.session_token || "") !== String(peerSession.sessionToken || "")) continue;
-            }
-            peer.send(message);
+          this.broadcastCommittedLevelSnapshotToPeers(ws, session, initialRoomSnapshot);
+        }
+        if (nativeLifeStateTransition) {
+          const matchEndMessage = this.checkMatchEndCondition();
+          if (matchEndMessage) {
+            this.broadcast(matchEndMessage);
+            this.onMatchEndCommitted();
+          } else if (competitiveRespawnPlayerId) {
+            // The grant is durable before its UUID is disclosed to the matching live session.
+            this.sendCompetitiveRespawnSnapshot(competitiveRespawnPlayerId);
           }
+          if (!matchEndMessage && this.pendingCoopPublisherAuthorityReason) {
+            this.onPublisherAuthorityChangedCommitted(this.pendingCoopPublisherAuthorityReason);
+          } else if (!matchEndMessage && this.pendingCoopLifeStateReason) {
+            this.onCoopLifeStateChangedCommitted(this.pendingCoopLifeStateReason);
+          }
+          this.pendingCoopLifeStateReason = null;
+          this.pendingCoopPublisherAuthorityReason = null;
         }
         if (transitionPendingNow && !isNativeWorldTurn) this.tryFinalizeLevelTransition();
         return;
+  }
+
+  /**
+   * Fan out a committed native level snapshot only to the current authenticated socket
+   * for each recipient. This is required for every world-turn/mutation broadcast, not
+   * only for the first lifecycle snapshot: a replaced socket can retain the same player ID
+   * while carrying an obsolete session token and must never receive a private FOV snapshot.
+   */
+  protected broadcastCommittedLevelSnapshotToPeers(
+    sourceSocket: WebSocket,
+    sourceSession: SessionData,
+    includeSourcePlayer: boolean
+  ): void {
+    for (const peer of this.state.getWebSockets()) {
+      try {
+        if (peer === sourceSocket && !includeSourcePlayer) continue;
+        const peerSession = peer.deserializeAttachment() as SessionData | null;
+        if (!peerSession?.playerId || !peerSession.sessionToken
+            || (!includeSourcePlayer && peerSession.playerId === sourceSession.playerId)) continue;
+        if (includeSourcePlayer && !this.isRoomMember(peerSession.playerId)) continue;
+        const activeToken = this.sql.exec(
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", peerSession.playerId
+        ).toArray()[0];
+        if (!activeToken || String(activeToken.session_token || "") !== String(peerSession.sessionToken)) continue;
+        const message = this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH"
+          ? this.buildSnapshotMessage(sourceSession.playerId, this.currentDepth, true, undefined, peerSession.playerId)
+          : this.buildSnapshotMessage(sourceSession.playerId);
+        peer.send(message);
+      } catch (_) {}
+    }
   }
 
   protected async handleLevelReady(ws: WebSocket, msg: NetworkMessage, session: SessionData) {
@@ -1193,6 +1275,12 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         const ankhReviveAdmission = this.gameMode === "COOP_DUNGEON"
           && admissionAction === "REVIVE" && String(admissionPlayer?.state || "") === "DEAD"
           && hasUnblessedAnkh(admissionHero?.value);
+        const deathmatchRespawnAdmission = this.gameMode === "DEATHMATCH"
+          && admissionAction === "REVIVE"
+          && String(admissionPlayer?.state || "") === "RESPAWNING"
+          && Number(admissionPlayer?.hp) === 0
+          && typeof admissionPayload?.data?.respawnId === "string"
+          && this.readPendingDeathmatchRespawn(session.playerId) === admissionPayload.data.respawnId;
         const requiresLiveCompetitiveHero = this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH";
         const hasPositiveCompetitiveHp = Number.isSafeInteger(Number(admissionPlayer?.hp))
           && Number(admissionPlayer?.hp) > 0;
@@ -1201,12 +1289,12 @@ export class MatchRoomActions extends MatchRoomSnapshots {
           || (requiresLiveCompetitiveHero
             && (String(admissionPlayer.state) !== "ALIVE" || !hasPositiveCompetitiveHp))
         );
-        if (modeLifeGate && !ankhReviveAdmission) {
+        if (modeLifeGate && !ankhReviveAdmission && !deathmatchRespawnAdmission) {
           ws.send(JSON.stringify({ protocolVersion: "1.0.0", messageType: "ERROR", requestId: msg.requestId,
             sequence: this.currentSequence, payloadJson: JSON.stringify({ error: "PLAYER_NOT_ALIVE" }) }));
           return;
         }
-        if (!this.isLevelPublisherReady() && !ankhReviveAdmission) {
+        if (!this.isLevelPublisherReady() && !ankhReviveAdmission && !deathmatchRespawnAdmission) {
           ws.send(JSON.stringify({ protocolVersion: "1.0.0", messageType: "ERROR", requestId: msg.requestId,
             sequence: this.currentSequence, payloadJson: JSON.stringify({ error: "PUBLISHER_REBASE_REQUIRED" }) }));
           return;
@@ -1235,6 +1323,7 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         let actionOwnerId = session.playerId;
         let pendingCombatForCleanup: any = null;
         let actionStrForLock = "";
+        const competitiveRespawnRecipients = new Set<string>();
 
         try {
           const payload = typeof msg.payloadJson === "string" ? JSON.parse(msg.payloadJson) : msg.payloadJson;
@@ -1382,25 +1471,34 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                 && Math.max(Math.abs((posAfter % width) - (posBefore % width)),
                   Math.abs(Math.floor(posAfter / width) - Math.floor(posBefore / width))) <= 2));
             if (authorityValid) {
-              const newStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedState) : hpAfter > 0 ? "ALIVE" : this.gameMode === "DEATHMATCH" ? "ALIVE" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD";
+              const defenderDeath = this.recordCompetitiveDeath(
+                defenderId, defenderRow[0].state, Number(defenderRow[0].hp), hpAfter, attackerId
+              );
+              if (defenderDeath?.respawnId) competitiveRespawnRecipients.add(defenderId);
+              const newStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedState)
+                : hpAfter > 0 ? "ALIVE" : defenderDeath?.state
+                  || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
               this.sql.exec("UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?",
                 hpAfter, htAfter, posAfter, newStatus, defenderId);
-              if (hpAfter <= 0) {
-                this.sql.exec("UPDATE players SET kills = kills + 1, score = score + 1 WHERE player_id = ?", attackerId);
-                this.sql.exec("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?", defenderId);
-              }
               this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 "heroState:" + defenderId, mergedState);
               this.recordCoopLifeStateChange(defenderId, String(defenderRow[0].state), newStatus);
               const mergedAttacker = JSON.parse(mergedAttackerState as string);
-              const attackerStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedAttackerState) : Number(mergedAttacker.hp) > 0 ? "ALIVE" : this.gameMode === "DEATHMATCH" ? "ALIVE" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD";
+              const attackerDeath = this.recordCompetitiveDeath(
+                attackerId, attackerRow[0].state, Number(attackerRow[0].hp), Number(mergedAttacker.hp), defenderId
+              );
+              if (attackerDeath?.respawnId) competitiveRespawnRecipients.add(attackerId);
+              const attackerStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedAttackerState)
+                : Number(mergedAttacker.hp) > 0 ? "ALIVE" : attackerDeath?.state
+                  || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
               this.sql.exec("UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?",
                 Number(mergedAttacker.hp), Number(mergedAttacker.ht), Number(mergedAttacker.pos),
                 attackerStatus, attackerId);
               this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 "heroState:" + attackerId, mergedAttackerState as string);
               this.recordCoopLifeStateChange(attackerId, String(attackerRow[0].state), attackerStatus);
-              if (String(attackerRow[0].state) === "ALIVE" && (attackerStatus === "DEAD" || attackerStatus === "SPECTATOR")) {
+              if (!attackerDeath && this.gameMode !== "DEATHMATCH" && this.gameMode !== "PVP_ARENA"
+                  && String(attackerRow[0].state) === "ALIVE" && (attackerStatus === "DEAD" || attackerStatus === "SPECTATOR")) {
                 this.sql.exec("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?", attackerId);
               }
               // A PvP combat may trigger secondary mob effects (for example LifeLink).
@@ -1574,9 +1672,16 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                 this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                   "levelSnapshot:" + this.currentDepth, JSON.stringify(levelSnapshot));
                 const attackerAfter = JSON.parse(mergedAttackerState as string);
-                const attackerStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedAttackerState as string) : Number(attackerAfter.hp) > 0 ? "ALIVE" : this.gameMode === "DEATHMATCH" ? "ALIVE" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD";
+                const mobRetaliationPlayerId = String(authorityPending.attackerId);
+                const attackerDeath = this.recordCompetitiveDeath(
+                  mobRetaliationPlayerId, attackerRow[0].state, Number(attackerRow[0].hp), Number(attackerAfter.hp), null
+                );
+                if (attackerDeath?.respawnId) competitiveRespawnRecipients.add(mobRetaliationPlayerId);
+                const attackerStatus = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedAttackerState as string)
+                  : Number(attackerAfter.hp) > 0 ? "ALIVE" : attackerDeath?.state
+                    || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
                 this.sql.exec("UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?",
-                  Number(attackerAfter.hp), Number(attackerAfter.ht), Number(attackerAfter.pos), attackerStatus, String(authorityPending.attackerId));
+                  Number(attackerAfter.hp), Number(attackerAfter.ht), Number(attackerAfter.pos), attackerStatus, mobRetaliationPlayerId);
                 this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                   "heroState:" + String(authorityPending.attackerId), mergedAttackerState as string);
                 this.recordCoopLifeStateChange(String(authorityPending.attackerId), String(attackerRow[0].state), attackerStatus);
@@ -2170,7 +2275,13 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                     "levelSnapshot:" + this.currentDepth, JSON.stringify(poisonDeathLevelSnapshot));
                 }
                 const oldState = String(playerRow.state);
-                const newState = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(finalMergedJson) : hp > 0 ? "ALIVE" : this.gameMode === "DEATHMATCH" ? "ALIVE" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD";
+                const competitiveDeath = this.recordCompetitiveDeath(
+                  session.playerId, oldState, Number(playerRow.hp), hp, null
+                );
+                if (competitiveDeath?.respawnId) competitiveRespawnRecipients.add(session.playerId);
+                const newState = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(finalMergedJson)
+                  : hp > 0 ? "ALIVE" : competitiveDeath?.state
+                    || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
                 const storedHeroState = String(finalMergedJson);
                 this.sql.exec(`UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?`,
                   hp, ht, pos, newState, session.playerId);
@@ -2178,7 +2289,8 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                   ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
                   `heroState:${session.playerId}`, storedHeroState);
                 this.recordCoopLifeStateChange(session.playerId, oldState, newState);
-                if (oldState === "ALIVE" && (newState === "DEAD" || newState === "SPECTATOR")) {
+                if (!competitiveDeath && this.gameMode !== "DEATHMATCH" && this.gameMode !== "PVP_ARENA"
+                    && oldState === "ALIVE" && (newState === "DEAD" || newState === "SPECTATOR")) {
                   this.sql.exec(`UPDATE players SET deaths = deaths + 1 WHERE player_id = ?`, session.playerId);
                 }
                 for (const rewardId of poisonDeathRewardIds) {
@@ -2366,7 +2478,13 @@ export class MatchRoomActions extends MatchRoomSnapshots {
               && sourceMobAuthority && sourceMobStateValid;
             if (validDamage) {
               const oldState = String(playerRow.state);
-              const newState = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedDamagedHeroStateJson) : hp === 0 ? (this.gameMode === "DEATHMATCH" ? "ALIVE" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD") : "ALIVE";
+              const competitiveDeath = this.recordCompetitiveDeath(
+                damageTargetId, oldState, Number(playerRow.hp), hp, null
+              );
+              if (competitiveDeath?.respawnId) competitiveRespawnRecipients.add(damageTargetId);
+              const newState = this.gameMode === "COOP_DUNGEON" ? coopDeathStateFromHeroStateJson(mergedDamagedHeroStateJson)
+                : hp > 0 ? "ALIVE" : competitiveDeath?.state
+                  || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
               this.sql.exec(`UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?`,
                 hp, ht, targetPosAfter, newState, damageTargetId);
               this.sql.exec(`INSERT INTO room_meta (key,value) VALUES (?,?)
@@ -2403,7 +2521,8 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                   ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
                   `levelSnapshot:${this.currentDepth}`, JSON.stringify(sourceLevel));
               }
-              if (oldState !== "DEAD" && oldState !== "SPECTATOR" && (newState === "DEAD" || newState === "SPECTATOR")) {
+              if (!competitiveDeath && this.gameMode !== "DEATHMATCH" && this.gameMode !== "PVP_ARENA"
+                  && oldState === "ALIVE" && (newState === "DEAD" || newState === "SPECTATOR")) {
                 this.sql.exec(`UPDATE players SET deaths = deaths + 1 WHERE player_id = ?`, damageTargetId);
               }
               eventType = "PLAYER_DAMAGED";
@@ -2505,24 +2624,48 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                 data.heaps, levelSnapshot.heaps, posBefore, levelSize
               ) && hasOnlyNativeLostBackpackAdded(data.heaps, levelSnapshot.heaps, posBefore);
 
-            const mergedJson = (blessedRevival || unblessedRevival)
+            const deathmatchRespawn = data.revivalKind === "DEATHMATCH_RESPAWN"
+              && this.gameMode === "DEATHMATCH"
+              && commonStateValid && String(playerRow.state) === "RESPAWNING"
+              && Number(playerRow.hp) === 0 && Number(previousHeroState.hp) === 0 && hpBefore === 0
+              && hp === ht && ht === Number(playerRow.ht)
+              && Number(data.ankhCountBefore) === Number(previousHeroState.ankhCount)
+              && Number(data.ankhCountAfter) === Number(previousHeroState.ankhCount)
+              && Number(reportedHeroState?.ankhCount) === Number(previousHeroState.ankhCount)
+              && Number(data.blessedAnkhCountBefore) === Number(previousHeroState.blessedAnkhCount)
+              && Number(data.blessedAnkhCountAfter) === Number(previousHeroState.blessedAnkhCount)
+              && Number(reportedHeroState?.blessedAnkhCount) === Number(previousHeroState.blessedAnkhCount)
+              && typeof data.respawnId === "string"
+              && this.readPendingDeathmatchRespawn(session.playerId) === data.respawnId
+              && this.isValidCombatTargetPosition(pos, this.currentDepth)
+              && this.isCombatDestinationFree(pos, this.currentDepth, "PLAYER", session.playerId);
+
+            const preserveRevivalState = blessedRevival || deathmatchRespawn;
+            const mergedJson = (blessedRevival || unblessedRevival || deathmatchRespawn)
               ? mergeNativeHeroState(previousHeroRow?.value, payload.heroStateJson,
-                { hp, ht, pos, shielding: shieldAfter }, targetBuffs, blessedRevival, false, false, false)
+                { hp, ht, pos, shielding: shieldAfter }, targetBuffs, blessedRevival,
+                preserveRevivalState, preserveRevivalState, preserveRevivalState, deathmatchRespawn)
               : null;
-            const validRevival = (blessedRevival || unblessedRevival) && mergedJson != null;
+            const validRevival = (blessedRevival || unblessedRevival || deathmatchRespawn)
+              && mergedJson != null
+              && (!deathmatchRespawn || this.consumePendingDeathmatchRespawn(session.playerId, data.respawnId));
             if (validRevival) {
               const merged: any = JSON.parse(mergedJson as string);
-              merged.inventoryBundle = reportedHeroState.inventoryBundle;
-              merged.ankhCount = reportedHeroState.ankhCount;
-              merged.blessedAnkhCount = reportedHeroState.blessedAnkhCount;
-              merged.cooldown = reportedHeroState.cooldown;
+              if (!deathmatchRespawn) {
+                merged.inventoryBundle = reportedHeroState.inventoryBundle;
+                merged.ankhCount = reportedHeroState.ankhCount;
+                merged.blessedAnkhCount = reportedHeroState.blessedAnkhCount;
+                merged.cooldown = reportedHeroState.cooldown;
+              }
               const storedHeroState = JSON.stringify(merged);
               this.sql.exec(`UPDATE players SET hp = ?, ht = ?, pos = ?, state = 'ALIVE' WHERE player_id = ?`,
                 hp, ht, pos, session.playerId);
               this.sql.exec(`INSERT INTO room_meta (key,value) VALUES (?,?)
                 ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
                 `heroState:${session.playerId}`, storedHeroState);
-              this.recordCoopLifeStateChange(session.playerId, String(playerRow.state), "ALIVE");
+              if (this.gameMode === "COOP_DUNGEON") {
+                this.recordCoopLifeStateChange(session.playerId, String(playerRow.state), "ALIVE");
+              }
               if (unblessedRevival) {
                 levelSnapshot.heaps = data.heaps;
                 this.sql.exec(`INSERT INTO room_meta (key,value) VALUES (?,?)
@@ -2534,8 +2677,9 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                 playerId: session.playerId, hp, ht, pos, shielding: shieldAfter,
                 targetBuffs, heroStateJson: storedHeroState,
                 ankhCount: reportedHeroState.ankhCount,
-                blessedAnkhCount: reportedHeroState.blessedAnkhCount,
-                revivalKind: unblessedRevival ? "UNBLESSED_ANKH" : "BLESSED_ANKH",
+                blessedAnkhCount: Number(merged.blessedAnkhCount || 0),
+                revivalKind: deathmatchRespawn ? "DEATHMATCH_RESPAWN"
+                  : unblessedRevival ? "UNBLESSED_ANKH" : "BLESSED_ANKH",
                 ...(unblessedRevival ? { heaps: data.heaps } : {})
               };
               actionValid = true;
@@ -3006,16 +3150,17 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                       });
                     if (validNativeTarget) {
                       const newHp = targetHp;
-                      const newState = newHp === 0 ? (this.gameMode === "DEATHMATCH" ? "ALIVE" : "SPECTATOR") : "ALIVE";
+                      const competitiveDeath = this.recordCompetitiveDeath(
+                        String(targetId), defenderRow[0].state, Number(defenderRow[0].hp), newHp, session.playerId
+                      );
+                      if (competitiveDeath?.respawnId) competitiveRespawnRecipients.add(String(targetId));
+                      const newState = newHp > 0 ? "ALIVE" : competitiveDeath?.state
+                        || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : "SPECTATOR");
                       this.sql.exec(`UPDATE players SET hp = ?, ht = ?, state = ?, pos = ? WHERE player_id = ?`,
                         newHp, targetHt, newState, targetPosAfter, String(targetId));
                       this.sql.exec(`INSERT INTO room_meta (key,value) VALUES (?,?)
                         ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
                         `heroState:${String(targetId)}`, String(mergedTargetHeroStateJson));
-                      if (newHp === 0) {
-                        this.sql.exec(`UPDATE players SET kills = kills + 1, score = score + 1 WHERE player_id = ?`, session.playerId);
-                        this.sql.exec(`UPDATE players SET deaths = deaths + 1 WHERE player_id = ?`, String(targetId));
-                      }
                       eventType = "PLAYER_ATTACKED";
                       actionResultPayload = {
                         attackerId: session.playerId, attackerType: "PLAYER", targetId: String(targetId), targetType: "PLAYER",
@@ -3191,17 +3336,22 @@ export class MatchRoomActions extends MatchRoomSnapshots {
                       const attackerAfter = JSON.parse(String(mergedAttackerState));
                       const attackerHpAfter = Number(attackerAfter.hp);
                       const attackerHtAfter = Number(attackerAfter.ht);
+                      const attackerOldState = String(attackerRow[0].state);
+                      const attackerDeath = this.recordCompetitiveDeath(
+                        session.playerId, attackerOldState, Number(attackerRow[0].hp), attackerHpAfter, null
+                      );
+                      if (attackerDeath?.respawnId) competitiveRespawnRecipients.add(session.playerId);
                       const attackerStateAfter = this.gameMode === "COOP_DUNGEON"
                         ? coopDeathStateFromHeroStateJson(String(mergedAttackerState))
-                        : attackerHpAfter > 0 ? "ALIVE"
-                        : this.gameMode === "DEATHMATCH" ? "ALIVE"
-                          : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD";
+                        : attackerHpAfter > 0 ? "ALIVE" : attackerDeath?.state
+                          || (this.gameMode === "DEATHMATCH" ? "RESPAWNING" : this.gameMode === "PVP_ARENA" ? "SPECTATOR" : "DEAD");
                       this.sql.exec(`UPDATE players SET hp = ?, ht = ?, pos = ?, state = ? WHERE player_id = ?`,
                         attackerHpAfter, attackerHtAfter, Number(attackerAfter.pos), attackerStateAfter, session.playerId);
                       this.sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         `heroState:${session.playerId}`, String(mergedAttackerState));
                       this.recordCoopLifeStateChange(session.playerId, String(attackerRow[0].state), attackerStateAfter);
-                      if (String(attackerRow[0].state) === "ALIVE" && attackerStateAfter !== "ALIVE") {
+                      if (!attackerDeath && this.gameMode !== "DEATHMATCH" && this.gameMode !== "PVP_ARENA"
+                          && attackerOldState === "ALIVE" && attackerStateAfter !== "ALIVE") {
                         this.sql.exec("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?", session.playerId);
                       }
                       eventType = "PLAYER_ATTACKED";
@@ -3648,11 +3798,16 @@ export class MatchRoomActions extends MatchRoomSnapshots {
           if (matchEndMessage) {
             this.broadcast(matchEndMessage);
             this.onMatchEndCommitted();
-          } else if (this.pendingCoopPublisherAuthorityReason) {
+          } else {
+            for (const respawnPlayerId of competitiveRespawnRecipients) {
+              this.sendCompetitiveRespawnSnapshot(respawnPlayerId);
+            }
+          }
+          if (!matchEndMessage && this.pendingCoopPublisherAuthorityReason) {
             // Authority notification follows the committed life/event batch so the new publisher
             // rebases from a client that has already applied the death/revival event.
             this.onPublisherAuthorityChangedCommitted(this.pendingCoopPublisherAuthorityReason);
-          } else if (this.pendingCoopLifeStateReason) {
+          } else if (!matchEndMessage && this.pendingCoopLifeStateReason) {
             this.onCoopLifeStateChangedCommitted(this.pendingCoopLifeStateReason);
           }
           // Mob turns are resolved exclusively by the original Java SPD Actor scheduler.

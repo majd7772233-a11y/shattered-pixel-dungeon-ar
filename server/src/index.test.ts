@@ -6005,6 +6005,56 @@ describe("Native run-progress persistence and exactly-once reward identity", () 
     }), before)).toBe(false);
   });
 
+  it("keeps Deathmatch respawn inventory, cooldown and run progress server-owned, including legacy rows", () => {
+    const previous = JSON.parse(heroState("trusted-respawn-run-progress"));
+    previous.hp = 0;
+    previous.pos = 12;
+    delete previous.runProgressBundle;
+
+    const reported = {
+      ...previous,
+      hp: 20,
+      pos: 24,
+      cooldown: 999,
+      inventoryBundle: "forged-respawn-inventory",
+      nativeInventoryTreeVersion: 999,
+      inventoryItemsJson: "forged-inventory-index",
+      nativeItemEconomyJson: "forged-item-economy",
+      quickslotsJson: "forged-quickslots",
+      gold: 999999,
+      alchemyEnergy: 999999,
+      runProgressBundle: "forged-respawn-run-progress",
+      potionStatusBundle: "forged-potion-knowledge",
+      scrollStatusBundle: "forged-scroll-knowledge",
+      notesBundle: "forged-notes",
+      questStateBundle: "forged-quests",
+      ironKeyCount: 999,
+      crystalKeyCount: 999,
+      wornKeyCount: 999,
+      goldenKeyCount: 999
+    };
+
+    const merged = mergeNativeHeroState(JSON.stringify(previous), JSON.stringify(reported),
+      { hp: 20, ht: 20, pos: 24, shielding: 0 }, "[]", false, true, true, true, true);
+    expect(merged).not.toBeNull();
+    const saved = JSON.parse(String(merged));
+    expect(saved.hp).toBe(20);
+    expect(saved.pos).toBe(24);
+    expect(saved.cooldown).toBe(previous.cooldown);
+    expect(saved.inventoryBundle).toBe(previous.inventoryBundle);
+    expect(saved.nativeInventoryTreeVersion).toBe(previous.nativeInventoryTreeVersion);
+    expect(saved.inventoryItemsJson).toBe(previous.inventoryItemsJson);
+    expect(saved.nativeItemEconomyJson).toBe(previous.nativeItemEconomyJson);
+    expect(saved.quickslotsJson).toBe(previous.quickslotsJson);
+    expect(saved.gold).toBe(previous.gold);
+    expect(saved.alchemyEnergy).toBe(previous.alchemyEnergy);
+    for (const field of ["runProgressBundle", "potionStatusBundle", "scrollStatusBundle",
+      "notesBundle", "questStateBundle", "ironKeyCount", "crystalKeyCount",
+      "wornKeyCount", "goldenKeyCount"]) {
+      expect(saved[field]).toBe(previous[field]);
+    }
+  });
+
   it("preserves run progress during ordinary reconciliation and accepts a validated native reward state", () => {
     const before = heroState("trusted-run-progress");
     const after = heroState("native-kill-run-progress");

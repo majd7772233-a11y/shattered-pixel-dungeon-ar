@@ -29,6 +29,7 @@ class MemoryMatchRoomSql {
   mobDeletes = 0;
   rewardClaimInsertAttempts = 0;
   failEventInsert = false;
+  unexpectedQueries: string[] = [];
 
   transactionCalls = 0;
 
@@ -127,6 +128,10 @@ class MemoryMatchRoomSql {
       if (player) player.ready = 0;
       return this.cursor([]);
     }
+    if (query === "SELECT session_token FROM players WHERE player_id = ? AND connected = 1") {
+      const row = this.players.get(String(args[0]));
+      return this.cursor(row && Number(row.connected) === 1 ? [{ session_token: row.session_token }] : []);
+    }
     if (query === "SELECT session_token FROM players WHERE player_id = ?") {
       const row = this.players.get(String(args[0]));
       return this.cursor(row ? [{ session_token: row.session_token }] : []);
@@ -170,6 +175,16 @@ class MemoryMatchRoomSql {
       const value = this.roomMeta.get(String(args[0]));
       return this.cursor(value === undefined ? [] : [{ value }]);
     }
+    if (query === "SELECT state,hp FROM players WHERE player_id = ?") {
+      const row = this.players.get(String(args[0]));
+      return this.cursor(row ? [{ state: row.state, hp: row.hp }] : []);
+    }
+    if (query === "SELECT player_id,kills,deaths,score,state FROM players ORDER BY player_id ASC") {
+      return this.cursor(Array.from(this.players.values())
+        .sort((a,b) => String(a.player_id).localeCompare(String(b.player_id)))
+        .map(player => ({ player_id: player.player_id, kills: player.kills || 0,
+          deaths: player.deaths || 0, score: player.score || 0, state: player.state })));
+    }
     if (query.startsWith("SELECT player_id, sequence, result_json, request_fingerprint, authority_id, completion_fingerprint FROM processed_actions WHERE request_id = ?")) {
       const row = this.processedActions.get(String(args[0]));
       return this.cursor(row ? [row] : []);
@@ -182,11 +197,23 @@ class MemoryMatchRoomSql {
         || query.startsWith("SELECT width, height FROM levels WHERE depth = ?")) {
       return this.cursor([{ width: 32, height: 32 }]);
     }
+    if (query === "SELECT width FROM levels WHERE depth = ?") return this.cursor([{ width: 32 }]);
+    if (query === "SELECT height FROM levels WHERE depth = ?") return this.cursor([{ height: 32 }]);
+    if (query === "SELECT mob_id, hp, ht, pos FROM mobs WHERE mob_id = ? AND depth = ?") {
+      const row = this.mobs.get(Number(args[0]));
+      return this.cursor(row && Number(row.depth) === Number(args[1])
+        ? [{ mob_id: row.mob_id, hp: row.hp, ht: row.ht, pos: row.pos }] : []);
+    }
     if (query.startsWith("SELECT hp,ht,pos FROM mobs WHERE mob_id = ? AND depth = ?")
         || query.startsWith("SELECT hp, ht, pos FROM mobs WHERE mob_id = ? AND depth = ?")) {
       const row = this.mobs.get(Number(args[0]));
       return this.cursor(row && Number(row.depth) === Number(args[1])
         ? [{ hp: row.hp, ht: row.ht, pos: row.pos }] : []);
+    }
+    if (query === "SELECT pos, hp, ht FROM mobs WHERE mob_id = ? AND depth = ?") {
+      const row = this.mobs.get(Number(args[0]));
+      return this.cursor(row && Number(row.depth) === Number(args[1])
+        ? [{ pos: row.pos, hp: row.hp, ht: row.ht }] : []);
     }
     if (query.startsWith("SELECT pos FROM players WHERE player_id = ?")) {
       const row = this.players.get(String(args[0]));
@@ -204,6 +231,22 @@ class MemoryMatchRoomSql {
     }
     if (query.startsWith("SELECT solid, los_blocking FROM level_tiles WHERE depth = ? AND pos = ?")) {
       return this.cursor([]);
+    }
+    if (query.startsWith("SELECT passable, solid FROM level_tiles WHERE depth = ? AND pos = ?")) {
+      const level = JSON.parse(String(this.roomMeta.get("levelSnapshot:" + Number(args[0])) || "null"));
+      const tile = Array.isArray(level?.tiles) ? level.tiles.find((entry: Row) => Number(entry.pos) === Number(args[1])) : null;
+      return this.cursor(tile ? [{ passable: tile.passable ? 1 : 0, solid: tile.solid ? 1 : 0 }] : []);
+    }
+    if (query === "SELECT player_id FROM players WHERE state = 'ALIVE' AND pos = ? AND player_id != ?") {
+      return this.cursor(Array.from(this.players.values())
+        .filter(player => String(player.state) === "ALIVE" && Number(player.pos) === Number(args[0])
+          && String(player.player_id) !== String(args[1]))
+        .map(player => ({ player_id: player.player_id })));
+    }
+    if (query === "SELECT mob_id FROM mobs WHERE depth = ? AND hp > 0 AND pos = ?") {
+      return this.cursor(Array.from(this.mobs.values())
+        .filter(mob => Number(mob.depth) === Number(args[0]) && Number(mob.hp) > 0 && Number(mob.pos) === Number(args[1]))
+        .map(mob => ({ mob_id: mob.mob_id })));
     }
     if (query === "SELECT pos, state FROM players WHERE player_id = ?") {
       const row = this.players.get(String(args[0]));
@@ -315,9 +358,26 @@ class MemoryMatchRoomSql {
       }
       return this.cursor();
     }
+    if (query.startsWith("UPDATE players SET hp = ?, ht = ?, pos = ?, state = 'ALIVE' WHERE player_id = ?")) {
+      const row = this.players.get(String(args[3]));
+      if (row) {
+        row.hp = Number(args[0]); row.ht = Number(args[1]); row.pos = Number(args[2]); row.state = "ALIVE";
+      }
+      return this.cursor();
+    }
     if (query.startsWith("UPDATE players SET deaths = deaths + 1 WHERE player_id = ?")) {
       const row = this.players.get(String(args[0]));
       if (row) row.deaths = Number(row.deaths || 0) + 1;
+      return this.cursor();
+    }
+    if (query.startsWith("UPDATE players SET kills = kills + 1, score = score + 1 WHERE player_id = ?")) {
+      const row = this.players.get(String(args[0]));
+      if (row) { row.kills = Number(row.kills || 0) + 1; row.score = Number(row.score || 0) + 1; }
+      return this.cursor();
+    }
+    if (query.startsWith("DELETE FROM room_meta WHERE key = ? AND value = ?")) {
+      const key = String(args[0]);
+      if (this.roomMeta.get(key) === String(args[1])) this.roomMeta.delete(key);
       return this.cursor();
     }
     if (query.startsWith("DELETE FROM room_meta WHERE key = ?")) {
@@ -335,6 +395,11 @@ class MemoryMatchRoomSql {
     }
     if (query.startsWith("INSERT INTO room_meta (key, value) VALUES ('worldTime', ?)")) {
       this.roomMeta.set("worldTime", String(args[0]));
+      return this.cursor();
+    }
+    if (query.startsWith("INSERT OR IGNORE INTO room_meta (key,value) VALUES (?,?)")) {
+      const key = String(args[0]);
+      if (!this.roomMeta.has(key)) this.roomMeta.set(key, String(args[1]));
       return this.cursor();
     }
     if (query.startsWith("INSERT OR IGNORE INTO native_mob_reward_claims")) {
@@ -394,6 +459,7 @@ class MemoryMatchRoomSql {
       return this.cursor();
     }
 
+    this.unexpectedQueries.push(query + " " + JSON.stringify(args));
     throw new Error("Unexpected MatchRoom SQL in integration test: " + query + " " + JSON.stringify(args));
   }
 }
@@ -619,7 +685,7 @@ function makeSpiritArrowForwardFixture() {
     ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
   };
   const levelSnapshot = {
-    schemaVersion: 1, depth: 1, width: 32, height: 32, branch: 0,
+    schemaVersion: 1, depth: 1, width: 32, height: 32, viewDistance: 8, branch: 0,
     entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
     levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
     heroStateJson: JSON.stringify(heroBefore), nativeLevelMetadataBundle: "{}",
@@ -746,6 +812,131 @@ function makePlayerCombatRollbackFixture() {
     attackerBefore, requestId, attackData, pending };
 }
 
+function makeLethalPlayerCombatFixture(mode: "DEATHMATCH" | "PVP_ARENA") {
+  const fixture = makePlayerCombatRollbackFixture();
+  const defenderAfter = { ...fixture.defenderBefore, hp: 0 };
+  fixture.defenderAfter = defenderAfter;
+  fixture.defenderAfterJson = JSON.stringify(defenderAfter);
+  fixture.attackData.targetHp = 0;
+  fixture.attackData.damage = Number(fixture.attackData.targetHpBefore);
+  fixture.attackData.targetHeroStateJson = fixture.defenderAfterJson;
+  fixture.attackData.secondaryMobDeltas = JSON.stringify({ complete: true, deltas: [] });
+  fixture.room.gameMode = mode;
+  fixture.room.gameStatus = "PLAYING";
+  fixture.sql.roomMeta.set("gameMode", mode);
+  for (const playerId of [ATTACKER_ID, PVP_DEFENDER_ID]) {
+    const row = fixture.sql.players.get(playerId);
+    if (!row) throw new Error("Missing competitive test player: " + playerId);
+    row.kills = 0;
+    row.deaths = 0;
+    row.score = 0;
+  }
+  fixture.room.broadcastWithFOV = vi.fn();
+  fixture.room.sendCompetitiveRespawnSnapshot = vi.fn();
+  fixture.room.checkMatchEndCondition = vi.fn();
+  return fixture;
+}
+
+function makeDeathmatchRespawnActionFixture() {
+  const fixture = makeSpiritArrowForwardFixture();
+  const { sql, room, heroBefore } = fixture;
+  const player = sql.players.get(ATTACKER_ID);
+  if (!player) throw new Error("Missing Deathmatch respawn fixture player");
+
+  const deadHero = JSON.parse(JSON.stringify(heroBefore));
+  deadHero.ankhCount = 0;
+  deadHero.blessedAnkhCount = 0;
+  deadHero.cooldown = 7;
+  deadHero.inventoryBundle = "server-trusted-respawn-inventory";
+  deadHero.nativeInventoryTreeVersion = 1;
+  deadHero.inventoryItemsJson = '[{"itemId":"server-trusted-item","quantity":1}]';
+  deadHero.nativeItemEconomyJson = '[{"itemId":"server-trusted-item","nativeValue":25}]';
+  deadHero.quickslotsJson = '[{"slot":0,"itemId":"server-trusted-item"}]';
+  deadHero.gold = 50;
+  deadHero.alchemyEnergy = 4;
+  deadHero.runProgressBundle = "server-trusted-respawn-run-progress";
+  deadHero.potionStatusBundle = "server-trusted-potion-knowledge";
+  deadHero.scrollStatusBundle = "server-trusted-scroll-knowledge";
+  deadHero.notesBundle = "server-trusted-notes";
+  deadHero.questStateBundle = "server-trusted-quests";
+  deadHero.ironKeyCount = 1;
+  deadHero.crystalKeyCount = 2;
+  deadHero.wornKeyCount = 3;
+  deadHero.goldenKeyCount = 4;
+  deadHero.hp = 0;
+  const deadCombat = JSON.parse(String(deadHero.combatBundle));
+  deadCombat.HP = 0;
+  deadHero.combatBundle = JSON.stringify(deadCombat);
+  sql.roomMeta.set("heroState:" + ATTACKER_ID, JSON.stringify(deadHero));
+  player.hp = 20;
+  player.state = "ALIVE";
+  room.gameMode = "DEATHMATCH";
+  room.gameStatus = "PLAYING";
+  sql.roomMeta.set("gameMode", "DEATHMATCH");
+  sql.roomMeta.set("gameStatus", "PLAYING");
+
+  const transition = (room as any).recordCompetitiveDeath(ATTACKER_ID, "ALIVE", 20, 0, null);
+  if (!transition?.respawnId) throw new Error("Deathmatch transition did not issue a respawn grant");
+  player.hp = 0;
+  player.state = "RESPAWNING";
+  room.currentSequence = 1;
+  room.worldTime = 1;
+  sql.roomMeta.set("currentSequence", "1");
+
+  const spawnPos = 10;
+  const revivedHero = JSON.parse(JSON.stringify(deadHero));
+  revivedHero.hp = 20;
+  revivedHero.pos = spawnPos;
+  // Deliberately forge every durable/non-respawn-owned field; the accepted native
+  // respawn may update HP/position/buffs only, never inventory or run progress.
+  revivedHero.cooldown = 999;
+  revivedHero.inventoryBundle = "client-forged-respawn-inventory";
+  revivedHero.nativeInventoryTreeVersion = 999;
+  revivedHero.inventoryItemsJson = "client-forged-inventory-index";
+  revivedHero.nativeItemEconomyJson = "client-forged-item-economy";
+  revivedHero.quickslotsJson = "client-forged-quickslots";
+  revivedHero.gold = 999999;
+  revivedHero.alchemyEnergy = 999999;
+  revivedHero.runProgressBundle = "client-forged-run-progress";
+  revivedHero.potionStatusBundle = "client-forged-potion-knowledge";
+  revivedHero.scrollStatusBundle = "client-forged-scroll-knowledge";
+  revivedHero.notesBundle = "client-forged-notes";
+  revivedHero.questStateBundle = "client-forged-quests";
+  revivedHero.ironKeyCount = 999;
+  revivedHero.crystalKeyCount = 999;
+  revivedHero.wornKeyCount = 999;
+  revivedHero.goldenKeyCount = 999;
+  const revivedCombat = JSON.parse(String(revivedHero.combatBundle));
+  revivedCombat.HP = 20;
+  revivedCombat.pos = spawnPos;
+  revivedHero.combatBundle = JSON.stringify(revivedCombat);
+  const targetBuffs = JSON.stringify([{
+    serializedBundle: revivedHero.buff_0,
+    cooldown: Number(revivedHero.buffCooldown_0)
+  }]);
+  const reviveData = {
+    revivalKind: "DEATHMATCH_RESPAWN",
+    respawnId: transition.respawnId,
+    combatDepth: 1,
+    targetHpBefore: 0, targetHtBefore: 20, targetPosBefore: 9,
+    targetHp: 20, targetHt: 20, targetPosAfter: spawnPos,
+    targetShieldBefore: 0, targetShieldAfter: 0,
+    targetBuffsBefore: targetBuffs, targetBuffs,
+    ankhCountBefore: 0, ankhCountAfter: 0,
+    blessedAnkhCountBefore: 0, blessedAnkhCountAfter: 0
+  };
+  const ws = {
+    send: vi.fn(),
+    deserializeAttachment: () => ({ playerId: ATTACKER_ID, sessionToken: "attacker-session" })
+  };
+  room.state.getWebSockets = () => [ws];
+  room.buildSnapshotMessage = vi.fn(() => JSON.stringify({ messageType: "SNAPSHOT" }));
+  room.broadcastWithFOV = vi.fn();
+  room.checkMatchEndCondition = vi.fn();
+  return { ...fixture, player, transition, deadHero, revivedHero, targetBuffs, reviveData, ws,
+    session: { playerId: ATTACKER_ID, sessionToken: "attacker-session" } };
+}
+
 function makeSpiritArrowAuthorityResult(fixture: any, requestId: string, overrides: Record<string, any> = {}) {
   return {
     combatRequestId: requestId, attackerId: ATTACKER_ID, attackerPos: 9,
@@ -866,6 +1057,387 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(fixture.senderWs.send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { mode: "DEATHMATCH", expectedState: "RESPAWNING", hasRespawnGrant: true },
+    { mode: "PVP_ARENA", expectedState: "SPECTATOR", hasRespawnGrant: false }
+  ])("records lethal Mob retaliation from a delegated SpiritArrow result as one $mode death", async ({ mode, expectedState, hasRespawnGrant }) => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = mode;
+    fixture.room.gameStatus = "PLAYING";
+    fixture.sql.roomMeta.set("gameMode", mode);
+    fixture.sql.roomMeta.set("gameStatus", "PLAYING");
+    const attackerRow = fixture.sql.players.get(ATTACKER_ID);
+    if (!attackerRow) throw new Error("Missing SpiritArrow attacker fixture row");
+    attackerRow.kills = 0;
+    attackerRow.deaths = 0;
+    attackerRow.score = 0;
+    fixture.room.sendCompetitiveRespawnSnapshot = vi.fn();
+    fixture.room.checkMatchEndCondition = vi.fn();
+    const requestId = "spirit-arrow-" + mode.toLowerCase() + "-mob-retaliation-001";
+
+    await fixture.room.webSocketMessage(fixture.senderWs, JSON.stringify(actionMessage(requestId, {
+      action: "ATTACK",
+      data: fixture.attackData,
+      heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+
+    expect(fixture.authorityWs.send).toHaveBeenCalledTimes(1);
+    const attackerAfter = JSON.parse(JSON.stringify(fixture.heroBefore));
+    attackerAfter.hp = 0;
+    const combatAfter = JSON.parse(String(attackerAfter.combatBundle));
+    combatAfter.HP = 0;
+    attackerAfter.combatBundle = JSON.stringify(combatAfter);
+    const afterMobBundle = nativeMobBundle(15, 17);
+    const authorityResult = makeSpiritArrowAuthorityResult(fixture, requestId, {
+      targetMobBundleAfter: afterMobBundle
+    });
+    const resultMessage = JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_MOB_STATE",
+      data: authorityResult,
+      heroStateJson: JSON.stringify(attackerAfter)
+    }));
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, resultMessage);
+
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 0, ht: 20, pos: 9, state: expectedState, deaths: 1, kills: 0, score: 0
+    });
+    if (hasRespawnGrant) {
+      expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toEqual(expect.any(String));
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(1);
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledWith(ATTACKER_ID);
+    } else {
+      expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBeNull();
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).not.toHaveBeenCalled();
+    }
+    expect(fixture.sql.mobs.get(7)).toMatchObject({ hp: 15, ht: 20, pos: 17 });
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({
+      sequence: 1, sender_id: PUBLISHER_ID, event_type: "PLAYER_ATTACKED"
+    });
+    expect(fixture.sql.processedActions.get(requestId)).toMatchObject({
+      player_id: ATTACKER_ID, sequence: 1
+    });
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, resultMessage);
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 0, state: expectedState, deaths: 1, kills: 0, score: 0
+    });
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(hasRespawnGrant ? 1 : 0);
+  });
+
+  it.each([
+    { mode: "DEATHMATCH", expectedState: "RESPAWNING", hasRespawnGrant: true },
+    { mode: "PVP_ARENA", expectedState: "SPECTATOR", hasRespawnGrant: false }
+  ])("records a lethal publisher-authoritative Mob-to-player hit as one $mode death", async ({ mode, expectedState, hasRespawnGrant }) => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = mode;
+    fixture.room.gameStatus = "PLAYING";
+    fixture.sql.roomMeta.set("gameMode", mode);
+    fixture.sql.roomMeta.set("gameStatus", "PLAYING");
+    const playerRow = fixture.sql.players.get(ATTACKER_ID);
+    if (!playerRow) throw new Error("Missing Mob damage target fixture row");
+    playerRow.kills = 0;
+    playerRow.deaths = 0;
+    playerRow.score = 0;
+    fixture.room.hasLineOfSight = vi.fn(() => true);
+    fixture.room.sendCompetitiveRespawnSnapshot = vi.fn();
+    fixture.room.checkMatchEndCondition = vi.fn();
+    fixture.room.broadcastWithFOV = vi.fn();
+
+    const deadHero = JSON.parse(JSON.stringify(fixture.heroBefore));
+    deadHero.hp = 0;
+    const deadCombat = JSON.parse(String(deadHero.combatBundle));
+    deadCombat.HP = 0;
+    deadHero.combatBundle = JSON.stringify(deadCombat);
+    const targetBuffs = JSON.stringify([{
+      serializedBundle: fixture.heroBefore.buff_0,
+      cooldown: fixture.heroBefore.buffCooldown_0
+    }]);
+    const requestId = mode.toLowerCase() + "-mob-player-lethal-001";
+    const data = {
+      sourceType: "MOB", targetType: "PLAYER", targetPlayerId: ATTACKER_ID,
+      sourceEntityId: ENTITY_ID, sourcePos: 17, sourceAttackKind: "RANGED", sourceActionCost: 1,
+      combatSchemaVersion: 1, combatDepth: 1, engineHit: true, engineDamageResult: true,
+      targetHpBefore: 20, targetHtBefore: 20, targetHp: 0, targetHt: 20, damage: 20, effectiveDamage: 20,
+      targetPosBefore: 9, targetPosAfter: 9, targetShieldBefore: 0, targetShieldAfter: 0,
+      targetBuffsBefore: targetBuffs, targetBuffs,
+      sourceMobHpBefore: 20, sourceMobHtBefore: 20, sourceMobHpAfter: 20, sourceMobHtAfter: 20,
+      sourceMobShieldBefore: 0, sourceMobShieldAfter: 0,
+      sourceMobPosBefore: 17, sourceMobPosAfter: 17, sourceMobDamage: 0,
+      sourceMobBuffsBefore: "[]", sourceMobBuffs: "[]",
+      sourceMobBundleAfter: fixture.targetMobBundle
+    };
+    const message = JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_HERO_STATE", data, heroStateJson: JSON.stringify(deadHero)
+    }));
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, message);
+
+    expect(playerRow).toMatchObject({ hp: 0, ht: 20, pos: 9, state: expectedState, deaths: 1, kills: 0, score: 0 });
+    if (hasRespawnGrant) {
+      expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toEqual(expect.any(String));
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(1);
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledWith(ATTACKER_ID);
+    } else {
+      expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBeNull();
+      expect(fixture.room.sendCompetitiveRespawnSnapshot).not.toHaveBeenCalled();
+    }
+    expect(fixture.sql.mobs.get(7)).toMatchObject({ hp: 20, ht: 20, pos: 17 });
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({ sequence: 1, sender_id: PUBLISHER_ID, event_type: "PLAYER_DAMAGED" });
+    expect(fixture.sql.processedActions.has(requestId)).toBe(true);
+    expect(fixture.sql.unexpectedQueries).toEqual([]);
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, message);
+    expect(playerRow).toMatchObject({ hp: 0, state: expectedState, deaths: 1, kills: 0, score: 0 });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID) != null).toBe(hasRespawnGrant);
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(hasRespawnGrant ? 1 : 0);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.sql.unexpectedQueries).toEqual([]);
+  });
+
+  it.each([
+    { mode: "DEATHMATCH", expectedState: "RESPAWNING", hasRespawnGrant: true },
+    { mode: "PVP_ARENA", expectedState: "SPECTATOR", hasRespawnGrant: false }
+  ])("records lethal Mob retaliation for a direct native Level Publisher attack in $mode", ({ mode, expectedState, hasRespawnGrant }) => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = mode;
+    fixture.room.gameStatus = "PLAYING";
+    fixture.sql.roomMeta.set("gameMode", mode);
+    fixture.sql.roomMeta.set("gameStatus", "PLAYING");
+    const publisherRow = fixture.sql.players.get(PUBLISHER_ID);
+    if (!publisherRow) throw new Error("Missing direct Mob attacker row");
+    publisherRow.kills = 0;
+    publisherRow.deaths = 0;
+    publisherRow.score = 0;
+
+    const publisherBefore = JSON.parse(JSON.stringify(fixture.heroBefore));
+    publisherBefore.pos = 9;
+    const publisherCombatBefore = JSON.parse(String(publisherBefore.combatBundle));
+    publisherCombatBefore.id = 21;
+    publisherBefore.combatBundle = JSON.stringify(publisherCombatBefore);
+    fixture.sql.roomMeta.set("heroState:" + PUBLISHER_ID, JSON.stringify(publisherBefore));
+
+    const publisherAfter = JSON.parse(JSON.stringify(publisherBefore));
+    publisherAfter.hp = 0;
+    const publisherCombatAfter = JSON.parse(String(publisherAfter.combatBundle));
+    publisherCombatAfter.HP = 0;
+    publisherAfter.combatBundle = JSON.stringify(publisherCombatAfter);
+
+    const requestId = mode.toLowerCase() + "-direct-publisher-mob-retaliation-001";
+    const data = {
+      ...fixture.attackData,
+      targetType: "MOB", targetId: 42, targetEntityId: ENTITY_ID,
+      targetPos: 17, targetPosAfter: 17,
+      attackerId: PUBLISHER_ID, attackerPos: 9,
+      attackerStateBefore: JSON.stringify(publisherBefore),
+      attackWeaponMode: "EQUIPPED", attackWeaponBundle: fixture.bowBundle,
+      spiritArrow: undefined,
+      targetHpBefore: 20, targetHtBefore: 20, targetHp: 15, targetHt: 20, damage: 5,
+      targetShieldBefore: 0, targetShieldAfter: 0,
+      targetBuffsBefore: "[]", targetBuffs: "[]",
+      targetMobBundleAfter: nativeMobBundle(15, 17),
+      engineResult: true, engineHit: true, engineRanged: true,
+      attackKind: "RANGED", engineDistance: 8, engineActionCost: 1,
+      combatSchemaVersion: 1, combatDepth: 1,
+      secondaryMobDeltas: JSON.stringify({ complete: true, deltas: [] })
+    };
+
+    (fixture.room as any).handleActionInTransaction(
+      fixture.authorityWs,
+      actionMessage(requestId, { action: "ATTACK", data, heroStateJson: JSON.stringify(publisherAfter) }),
+      fixture.publisherSession
+    );
+
+    fixture.room.checkMatchEndCondition = vi.fn();
+    const acceptedDirectAttack = fixture.authorityWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .find((message: any) => message.messageType === "ACTION_ACCEPTED" && message.requestId === requestId);
+    expect(acceptedDirectAttack, "direct Level Publisher Mob attack must be accepted").toBeDefined();
+    expect(publisherRow).toMatchObject({ hp: 0, ht: 20, state: expectedState, deaths: 1, kills: 0, score: 0 });
+    const respawnId = (fixture.room as any).readPendingDeathmatchRespawn(PUBLISHER_ID);
+    expect(respawnId != null).toBe(hasRespawnGrant);
+    if (hasRespawnGrant) expect(respawnId).toEqual(expect.any(String));
+    const publisherSnapshots = fixture.authorityWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .filter((message: any) => message.messageType === "SNAPSHOT")
+      .map((message: any) => JSON.parse(String(message.payloadJson)));
+    const attackerSnapshots = fixture.senderWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .filter((message: any) => message.messageType === "SNAPSHOT")
+      .map((message: any) => JSON.parse(String(message.payloadJson)));
+    if (hasRespawnGrant) {
+      expect(publisherSnapshots.some((snapshot: any) => snapshot.ownRespawnId === respawnId)).toBe(true);
+      expect(attackerSnapshots.every((snapshot: any) => snapshot.ownRespawnId == null)).toBe(true);
+    } else {
+      expect(publisherSnapshots.every((snapshot: any) => snapshot.ownRespawnId == null)).toBe(true);
+      expect(attackerSnapshots.every((snapshot: any) => snapshot.ownRespawnId == null)).toBe(true);
+    }
+    expect(fixture.sql.mobs.get(7)).toMatchObject({ hp: 15, ht: 20, pos: 17 });
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({
+      sequence: 1, sender_id: PUBLISHER_ID, event_type: "PLAYER_ATTACKED"
+    });
+    expect(fixture.sql.processedActions.get(requestId)).toMatchObject({
+      player_id: PUBLISHER_ID, sequence: 1
+    });
+    expect(fixture.room.currentSequence).toBe(1);
+
+    (fixture.room as any).handleActionInTransaction(
+      fixture.authorityWs,
+      actionMessage(requestId, { action: "ATTACK", data, heroStateJson: JSON.stringify(publisherAfter) }),
+      fixture.publisherSession
+    );
+    expect(publisherRow).toMatchObject({ hp: 0, state: expectedState, deaths: 1, kills: 0, score: 0 });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(PUBLISHER_ID) != null).toBe(hasRespawnGrant);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+  });
+
+  it("binds simultaneous Level Publisher combat tickets to their own attacker and Mob", async () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    const secondAttackerId = "spirit-arrow-attacker-002";
+    const secondEntityId = "stable-linked-mob-0002";
+    const firstRequestId = "spirit-arrow-cross-ticket-first-001";
+    const secondRequestId = "spirit-arrow-cross-ticket-second-001";
+
+    const secondHero = JSON.parse(JSON.stringify(fixture.heroBefore));
+    secondHero.pos = 41;
+    const secondMark = JSON.parse(String(secondHero.buff_0));
+    secondMark.buff.id = 78;
+    secondMark.buff.server_entity_id = secondEntityId;
+    secondHero.buff_0 = JSON.stringify(secondMark);
+    const secondCombat = JSON.parse(String(secondHero.combatBundle));
+    secondCombat.buffs[0].id = 78;
+    secondCombat.buffs[0].server_entity_id = secondEntityId;
+    secondHero.combatBundle = JSON.stringify(secondCombat);
+
+    const secondBowBundle = JSON.stringify({ item: {
+      __className: SPIRIT_BOW_CLASS, multiplayer_item_id: "stable-spirit-bow-002", augment: "DAMAGE"
+    }});
+    const secondInventory = JSON.parse(String(secondHero.inventoryBundle));
+    secondInventory.weapon = JSON.parse(secondBowBundle).item;
+    secondHero.inventoryBundle = JSON.stringify(secondInventory);
+    const secondInventoryItems = JSON.parse(String(secondHero.inventoryItemsJson));
+    secondInventoryItems[0].itemId = "stable-spirit-bow-002";
+    secondInventoryItems[0].serializedBundle = secondBowBundle;
+    secondHero.inventoryItemsJson = JSON.stringify(secondInventoryItems);
+
+    const secondSpiritArrow = {
+      formatVersion: 1, markBuffId: 78, markBonus: 0.5,
+      targetEntityId: secondEntityId, bowItemId: "stable-spirit-bow-002"
+    };
+    const secondAttackData = {
+      ...fixture.attackData,
+      targetId: 43,
+      targetEntityId: secondEntityId,
+      targetPos: 49,
+      attackerPos: 41,
+      attackerStateBefore: JSON.stringify(secondHero),
+      attackWeaponBundle: secondBowBundle,
+      spiritArrow: secondSpiritArrow
+    };
+
+    const secondMob = {
+      ...fixture.levelSnapshot.mobs[0],
+      mobId: 8,
+      entityId: secondEntityId,
+      pos: 49,
+      serializedBundle: nativeMobBundle(20, 49)
+    };
+    fixture.levelSnapshot.mobs.push(secondMob);
+    fixture.sql.roomMeta.set("levelSnapshot:1", JSON.stringify(fixture.levelSnapshot));
+    fixture.sql.roomMeta.set("heroState:" + secondAttackerId, JSON.stringify(secondHero));
+    fixture.sql.players.set(secondAttackerId, {
+      player_id: secondAttackerId, session_token: "attacker-session-002",
+      pos: 41, hp: 20, ht: 20, state: "ALIVE", deaths: 0, connected: 1
+    });
+    fixture.sql.mobs.set(8, { mob_id: 8, depth: 1, hp: 20, ht: 20, pos: 49 });
+
+    const secondAttackerSession = { playerId: secondAttackerId, sessionToken: "attacker-session-002" };
+    const secondSenderWs = {
+      send: vi.fn(),
+      deserializeAttachment: () => secondAttackerSession
+    };
+    fixture.room.state.getWebSockets = () => [fixture.authorityWs, fixture.senderWs, secondSenderWs];
+
+    await fixture.room.webSocketMessage(fixture.senderWs, JSON.stringify(actionMessage(firstRequestId, {
+      action: "ATTACK", data: fixture.attackData, heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+    await fixture.room.webSocketMessage(secondSenderWs, JSON.stringify(actionMessage(secondRequestId, {
+      action: "ATTACK", data: secondAttackData, heroStateJson: JSON.stringify(secondHero)
+    })));
+
+    const forwarded = fixture.authorityWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .filter((message: any) => message.messageType === "COMBAT_REQUEST");
+    expect(forwarded.map((message: any) => message.requestId)).toEqual([firstRequestId, secondRequestId]);
+
+    const firstPending = JSON.parse(String(fixture.sql.roomMeta.get("pendingCombat:" + firstRequestId)));
+    const secondPending = JSON.parse(String(fixture.sql.roomMeta.get("pendingCombat:" + secondRequestId)));
+    expect(firstPending).toMatchObject({
+      requestId: firstRequestId, attackerId: ATTACKER_ID, authorityId: PUBLISHER_ID,
+      targetType: "MOB", targetEntityId: ENTITY_ID, targetPos: 17
+    });
+    expect(secondPending).toMatchObject({
+      requestId: secondRequestId, attackerId: secondAttackerId, authorityId: PUBLISHER_ID,
+      targetType: "MOB", targetEntityId: secondEntityId, targetPos: 49
+    });
+
+    const firstMobBefore = { ...fixture.sql.mobs.get(7) };
+    const secondMobBefore = { ...fixture.sql.mobs.get(8) };
+    const firstAttackerBefore = { ...fixture.sql.players.get(ATTACKER_ID) };
+    const secondAttackerBefore = { ...fixture.sql.players.get(secondAttackerId) };
+    const crossTicketResult = makeSpiritArrowAuthorityResult(fixture, secondRequestId);
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(secondRequestId, {
+      action: "SYNC_MOB_STATE",
+      data: crossTicketResult,
+      heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+
+    const crossTicketResponse = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(crossTicketResponse.messageType).toBe("ERROR");
+    expect(JSON.parse(String(crossTicketResponse.payloadJson)).error).toBe("INVALID_ACTION");
+    expect(fixture.sql.mobs.get(7)).toEqual(firstMobBefore);
+    expect(fixture.sql.mobs.get(8)).toEqual(secondMobBefore);
+    expect(fixture.sql.players.get(ATTACKER_ID)).toEqual(firstAttackerBefore);
+    expect(fixture.sql.players.get(secondAttackerId)).toEqual(secondAttackerBefore);
+    expect(fixture.sql.processedActions.has(secondRequestId)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.room.currentSequence).toBe(0);
+    expect(fixture.room.worldTime).toBe(0);
+    // The rejected B completion cancels/notifies only B; A's independent ticket and locks remain live.
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + firstRequestId)).toBe(true);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + secondRequestId)).toBe(false);
+    expect(fixture.sql.roomMeta.get("pendingCombatAttacker:" + ATTACKER_ID)).toBe(firstRequestId);
+    expect(fixture.sql.roomMeta.has("pendingCombatAttacker:" + secondAttackerId)).toBe(false);
+    expect(fixture.sql.roomMeta.get("pendingCombatTarget:MOB:" + ENTITY_ID)).toBe(firstRequestId);
+    expect(fixture.sql.roomMeta.has("pendingCombatTarget:MOB:" + secondEntityId)).toBe(false);
+    expect(secondSenderWs.send).toHaveBeenCalledTimes(1);
+    const secondAttackerError = JSON.parse(String(secondSenderWs.send.mock.calls[0][0]));
+    expect(secondAttackerError.messageType).toBe("ERROR");
+    expect(secondAttackerError.requestId).toBe(secondRequestId);
+
+    const firstResult = makeSpiritArrowAuthorityResult(fixture, firstRequestId, {
+      targetMobBundleAfter: nativeMobBundle(15, 17)
+    });
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(firstRequestId, {
+      action: "SYNC_MOB_STATE", data: firstResult, heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+
+    const accepted = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(accepted.messageType).toBe("ACTION_ACCEPTED");
+    expect(fixture.sql.mobs.get(7)).toMatchObject({ hp: 15, ht: 20, pos: 17 });
+    expect(fixture.sql.mobs.get(8)).toEqual(secondMobBefore);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.room.worldTime).toBe(1);
+  });
   it("commits the publisher's native SpiritArrow result and returns its sequenced event to the requester", async () => {
     const fixture = makeSpiritArrowForwardFixture();
     // Use the real inherited FOV broadcaster so the accepted event is delivered to the
@@ -1282,6 +1854,32 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(JSON.parse(String(publisherChange.payloadJson))).toMatchObject({
       publisherId: nextPublisher, term: 5, reason: "PUBLISHER_DISCONNECTED"
     });
+
+    // The old authority may still deliver a delayed socket frame after its lease is revoked.
+    // The new authority must not be able to reuse the cancelled combatRequestId either.
+    const staleMobResult = actionMessage(requestId, {
+      action: "SYNC_MOB_STATE",
+      data: { combatRequestId: requestId, targetEntityId: ENTITY_ID, targetHp: 0, targetHt: 20 },
+      heroStateJson: heroJson
+    });
+    const oldEvents = sql.events.length;
+    const oldSequence = room.currentSequence;
+    const oldMob = { ...sql.mobs.get(7) };
+    const oldPlayer = { ...sql.players.get(attackerId) };
+
+    await room.webSocketMessage(closingSocket, JSON.stringify(staleMobResult));
+    await room.webSocketMessage(nextPublisherSocket, JSON.stringify(staleMobResult));
+
+    expect(sql.events).toHaveLength(oldEvents);
+    expect(room.currentSequence).toBe(oldSequence);
+    expect(sql.mobs.get(7)).toEqual(oldMob);
+    expect(sql.players.get(attackerId)).toEqual(oldPlayer);
+    expect(nextPublisherSocket.send.mock.calls
+      .map(call => JSON.parse(String(call[0])))
+      .some(message => message.messageType === "ACTION_ACCEPTED" && message.requestId === requestId)).toBe(false);
+    expect(sql.roomMeta.has("pendingCombat:" + requestId)).toBe(false);
+    expect(sql.roomMeta.get("levelPublisher")).toBe(nextPublisher);
+    expect(sql.roomMeta.get("levelPublisherTerm")).toBe("5");
   });
 
   it("does not elect a live socket whose token is no longer authoritative", async () => {
@@ -1401,6 +1999,236 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     });
   });
 
+  it("serializes two concurrent delegated PvP attacks onto one target lock before authority resolution", async () => {
+    const fixture = makePlayerCombatRollbackFixture();
+    const { sql, room } = fixture;
+    room.gameMode = "DEATHMATCH";
+    room.gameStatus = "PLAYING";
+    sql.roomMeta.set("gameMode", "DEATHMATCH");
+    sql.roomMeta.set("gameStatus", "PLAYING");
+
+    // This helper normally starts from a pending authority request; remove that seed so the
+    // two real incoming ATTACK messages contend for the same target lock from an empty state.
+    for (const key of [
+      "pendingCombat:" + fixture.requestId,
+      "pendingCombatAttacker:" + ATTACKER_ID,
+      "pendingCombatTarget:PLAYER:" + PVP_DEFENDER_ID
+    ]) sql.roomMeta.delete(key);
+
+    const secondAttackerId = "spirit-arrow-second-pvp-attacker-001";
+    const secondHero = JSON.parse(fixture.attackerBefore);
+    secondHero.pos = 12;
+    const secondHeroJson = JSON.stringify(secondHero);
+    sql.players.set(secondAttackerId, {
+      player_id: secondAttackerId, session_token: "second-attacker-session",
+      pos: 12, hp: 20, ht: 20, state: "ALIVE", connected: 1,
+      kills: 0, deaths: 0, score: 0
+    });
+    sql.roomMeta.set("heroState:" + secondAttackerId, secondHeroJson);
+
+    const secondWs = {
+      send: vi.fn(),
+      deserializeAttachment: () => ({ playerId: secondAttackerId, sessionToken: "second-attacker-session" })
+    };
+    room.state.getWebSockets = () => [fixture.authorityWs, fixture.senderWs, secondWs];
+
+    const firstRequestId = "delegated-pvp-target-race-first-001";
+    const secondRequestId = "delegated-pvp-target-race-second-002";
+    const makeAttack = (attackerId: string, attackerPos: number, heroStateJson: string) => ({
+      action: "ATTACK",
+      data: {
+        targetType: "PLAYER", targetId: PVP_DEFENDER_ID, attackerPos,
+        attackerStateBefore: heroStateJson, targetHeroStateBefore: fixture.defenderBeforeJson,
+        attackWeaponMode: "EQUIPPED", attackWeaponBundle: fixture.bowBundle,
+        damageMultiplier: 1, damageBonus: 0, accuracyMultiplier: 1
+      },
+      heroStateJson
+    });
+
+    await Promise.all([
+      room.webSocketMessage(fixture.senderWs, JSON.stringify(actionMessage(
+        firstRequestId, makeAttack(ATTACKER_ID, 9, fixture.attackerBefore)
+      ))),
+      room.webSocketMessage(secondWs, JSON.stringify(actionMessage(
+        secondRequestId, makeAttack(secondAttackerId, 12, secondHeroJson)
+      )))
+    ]);
+
+    const authorityRequests = fixture.authorityWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .filter((message: any) => message.messageType === "COMBAT_REQUEST");
+    expect(authorityRequests).toHaveLength(1);
+    expect(authorityRequests[0].requestId).toBe(firstRequestId);
+    expect(JSON.parse(String(authorityRequests[0].payloadJson))).toMatchObject({
+      attackerId: ATTACKER_ID, targetPlayerId: PVP_DEFENDER_ID
+    });
+
+    const firstPending = JSON.parse(String(sql.roomMeta.get("pendingCombat:" + firstRequestId)));
+    expect(firstPending).toMatchObject({
+      requestId: firstRequestId, attackerId: ATTACKER_ID, authorityId: PVP_DEFENDER_ID,
+      targetLockKey: "PLAYER:" + PVP_DEFENDER_ID
+    });
+    expect(sql.roomMeta.has("pendingCombat:" + secondRequestId)).toBe(false);
+    expect(sql.roomMeta.has("pendingCombatAttacker:" + secondAttackerId)).toBe(false);
+    expect(sql.roomMeta.get("pendingCombatTarget:PLAYER:" + PVP_DEFENDER_ID)).toBe(firstRequestId);
+
+    const secondErrors = secondWs.send.mock.calls
+      .map((call: any[]) => JSON.parse(String(call[0])))
+      .filter((message: any) => message.messageType === "ERROR" && message.requestId === secondRequestId);
+    expect(secondErrors).toHaveLength(1);
+    expect(JSON.parse(String(secondErrors[0].payloadJson)).error).toBe("NATIVE_COMBAT_ALREADY_PENDING");
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(room.currentSequence).toBe(0);
+  });
+
+  it("serializes simultaneous lethal PvP results so only the first winning result persists MATCH_END", async () => {
+    const fixture = makeLethalPlayerCombatFixture("DEATHMATCH");
+    const { sql, room } = fixture;
+    const firstAttackerRow = sql.players.get(ATTACKER_ID);
+    if (!firstAttackerRow) throw new Error("Missing first concurrent Deathmatch attacker row");
+    firstAttackerRow.kills = 9;
+    firstAttackerRow.deaths = 0;
+    firstAttackerRow.score = 9;
+    room.hasLineOfSight = vi.fn().mockReturnValue(true);
+    room.broadcastWithFOV = vi.fn();
+    room.sendCompetitiveRespawnSnapshot = vi.fn();
+    // The generic lethal fixture suppresses match-end side effects; restore the real
+    // implementation here because terminal ordering is the subject of this concurrency test.
+    room.checkMatchEndCondition = (MatchRoom.prototype as any).checkMatchEndCondition.bind(room);
+
+    const secondAttackerId = "deathmatch-race-second-attacker";
+    const secondDefenderId = "deathmatch-race-second-defender";
+    const secondRequestId = "deathmatch-concurrent-lethal-result-second";
+    const secondAttackerToken = "deathmatch-race-second-attacker-token";
+    const secondDefenderToken = "deathmatch-race-second-defender-token";
+    const secondAttackerBefore: any = { ...fixture.defenderBefore, pos: 12 };
+    const secondDefenderBefore: any = { ...fixture.defenderBefore, pos: 13 };
+    const secondAttackerJson = JSON.stringify(secondAttackerBefore);
+    const secondDefenderJson = JSON.stringify(secondDefenderBefore);
+    const secondDefenderAfter = { ...secondDefenderBefore, hp: 0 };
+    const secondDefenderAfterJson = JSON.stringify(secondDefenderAfter);
+    const secondBuffs = JSON.stringify(Array.from({ length: Number(secondDefenderBefore.buffCount) }, (_, index) => ({
+      serializedBundle: secondDefenderBefore["buff_" + index],
+      cooldown: secondDefenderBefore["buffCooldown_" + index]
+    })));
+
+    for (const [playerId, token, pos, heroState] of [
+      [secondAttackerId, secondAttackerToken, 12, secondAttackerJson],
+      [secondDefenderId, secondDefenderToken, 13, secondDefenderJson]
+    ] as const) {
+      sql.players.set(playerId, {
+        player_id: playerId, session_token: token, pos, hp: 20, ht: 20,
+        state: "ALIVE", connected: 1, kills: 9, deaths: 0, score: 9
+      });
+      sql.roomMeta.set("heroState:" + playerId, heroState);
+      sql.roomMeta.set("roomMember:" + playerId, JSON.stringify({ joinedAt: 1 }));
+    }
+
+    const secondOriginalAttack = {
+      action: "ATTACK",
+      data: {
+        targetType: "PLAYER", targetId: secondDefenderId, attackerPos: 12,
+        attackerStateBefore: secondAttackerJson, attackWeaponMode: "EQUIPPED",
+        attackWeaponBundle: fixture.bowBundle, damageMultiplier: 1,
+        damageBonus: 0, accuracyMultiplier: 1
+      },
+      heroStateJson: secondAttackerJson
+    };
+    const secondPending = {
+      ...fixture.pending,
+      requestId: secondRequestId,
+      requestFingerprint: requestPayloadFingerprint(secondOriginalAttack),
+      attackerId: secondAttackerId,
+      authorityId: secondDefenderId,
+      targetType: "PLAYER",
+      targetId: secondDefenderId,
+      attackerPos: 12,
+      targetPos: 13,
+      targetLockKey: "PLAYER:" + secondDefenderId,
+      createdAt: Date.now(),
+      attackerStateBefore: secondAttackerJson,
+      attackerStateAfter: secondAttackerJson,
+      targetHeroStateBefore: secondDefenderJson
+    };
+    sql.roomMeta.set("pendingCombat:" + secondRequestId, JSON.stringify(secondPending));
+    sql.roomMeta.set("pendingCombatAttacker:" + secondAttackerId, secondRequestId);
+    sql.roomMeta.set("pendingCombatTarget:PLAYER:" + secondDefenderId, secondRequestId);
+
+    const secondDefenderWs = {
+      send: vi.fn(),
+      deserializeAttachment: () => ({ playerId: secondDefenderId, sessionToken: secondDefenderToken })
+    };
+    const secondAttackerWs = {
+      send: vi.fn(),
+      deserializeAttachment: () => ({ playerId: secondAttackerId, sessionToken: secondAttackerToken })
+    };
+    room.state.getWebSockets = () => [
+      fixture.authorityWs, fixture.senderWs, secondDefenderWs, secondAttackerWs
+    ];
+
+    const secondAttackData = {
+      ...fixture.attackData,
+      combatRequestId: secondRequestId,
+      attackerId: secondAttackerId,
+      attackerPos: 12,
+      targetType: "PLAYER",
+      targetId: secondDefenderId,
+      targetHpBefore: 20,
+      targetHtBefore: 20,
+      targetHp: 0,
+      targetHt: 20,
+      damage: 20,
+      targetPos: 13,
+      targetPosAfter: 13,
+      targetHeroStateBefore: secondDefenderJson,
+      targetHeroStateJson: secondDefenderAfterJson,
+      targetBuffsBefore: secondBuffs,
+      targetBuffs: secondBuffs,
+      engineDistance: 1
+    };
+
+    await Promise.all([
+      room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(fixture.requestId, {
+        action: "SYNC_PLAYER_COMBAT", data: fixture.attackData, heroStateJson: fixture.attackerBefore
+      }))),
+      room.webSocketMessage(secondDefenderWs, JSON.stringify(actionMessage(secondRequestId, {
+        action: "SYNC_PLAYER_COMBAT", data: secondAttackData, heroStateJson: secondAttackerJson
+      })))
+    ]);
+
+    const matchEndRows = sql.events.filter(event => event.event_type === "MATCH_END");
+    expect(matchEndRows).toHaveLength(1);
+    expect(room.gameStatus).toBe("ENDED");
+    const matchEnd = JSON.parse(String(matchEndRows[0].payload));
+    expect(matchEnd.reason).toBe("KILL_LIMIT_REACHED");
+    // Durable Object transaction serialization decides which lethal result commits first.
+    // Once that result reaches the kill limit and MATCH_END commits, the queued result must reject.
+    const lethalRows = sql.events.filter(event => event.event_type === "PLAYER_ATTACKED");
+    expect(lethalRows).toHaveLength(1);
+    const acceptedPayload = JSON.parse(String(lethalRows[0].payload));
+    const winnerId = String(matchEnd.winnerId);
+    const acceptedRequestId = String(acceptedPayload.combatRequestId);
+    expect(acceptedPayload.attackerId).toBe(winnerId);
+    expect([[ATTACKER_ID, fixture.requestId], [secondAttackerId, secondRequestId]])
+      .toContainEqual([winnerId, acceptedRequestId]);
+    const losingAttackerId = winnerId === ATTACKER_ID ? secondAttackerId : ATTACKER_ID;
+    const losingRequestId = winnerId === ATTACKER_ID ? secondRequestId : fixture.requestId;
+    const losingAuthority = winnerId === ATTACKER_ID ? secondDefenderWs : fixture.authorityWs;
+    expect(sql.players.get(winnerId)).toMatchObject({ kills: 10, score: 10 });
+    expect(sql.players.get(losingAttackerId)).toMatchObject({ kills: 9, score: 9 });
+
+    const winningVictimId = winnerId === ATTACKER_ID ? PVP_DEFENDER_ID : secondDefenderId;
+    const losingVictimId = winnerId === ATTACKER_ID ? secondDefenderId : PVP_DEFENDER_ID;
+    expect(sql.players.get(winningVictimId)).toMatchObject({ hp: 0, state: "RESPAWNING", deaths: 1 });
+    expect(sql.players.get(losingVictimId)).toMatchObject({ hp: 20, state: "ALIVE", deaths: 0 });
+    expect(losingAuthority.send.mock.calls.map(call => JSON.parse(String(call[0])))
+      .some(message => message.messageType === "ERROR" && message.requestId === losingRequestId
+        && JSON.parse(String(message.payloadJson)).error === "MATCH_ALREADY_ENDED")).toBe(true);
+    expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+    expect(room.currentSequence).toBe(2);
+    expect(sql.roomMeta.get("matchResult")).toBeTruthy();
+  });
+
   it("rolls back delegated SYNC_PLAYER_COMBAT atomically when event persistence fails", async () => {
     const fixture = makePlayerCombatRollbackFixture();
     const requestId = fixture.requestId;
@@ -1442,6 +2270,227 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(fixture.room.worldTime).toBe(beforeWorldTime);
   });
 
+  it("rejects delegated PvP completion when envelope requestId differs from combatRequestId", async () => {
+    const fixture = makePlayerCombatRollbackFixture();
+    const wrongRequestId = fixture.requestId + "-alias";
+    const sequenceBefore = fixture.room.currentSequence;
+    const worldTimeBefore = fixture.room.worldTime;
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(wrongRequestId, {
+      action: "SYNC_PLAYER_COMBAT",
+      data: fixture.attackData,
+      heroStateJson: fixture.attackerBefore
+    })));
+
+    const response = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("REQUEST_ID_CONFLICT");
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({ hp: 20, pos: 9, state: "ALIVE" });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({ hp: 20, pos: 10, state: "ALIVE" });
+    expect(fixture.sql.roomMeta.get("pendingCombat:" + fixture.requestId)).toBe(JSON.stringify(fixture.pending));
+    expect(fixture.sql.processedActions.has(wrongRequestId)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.room.currentSequence).toBe(sequenceBefore);
+    expect(fixture.room.worldTime).toBe(worldTimeBefore);
+  });
+  it.each([
+    { mode: "DEATHMATCH", attackerState: "RESPAWNING", grant: true },
+    { mode: "PVP_ARENA", attackerState: "SPECTATOR", grant: false }
+  ])("records an attacker-only native retaliation death with a living PvP defender in $mode", async ({ mode, attackerState, grant }) => {
+    const fixture = makePlayerCombatRollbackFixture();
+    fixture.room.gameMode = mode;
+    fixture.room.gameStatus = "PLAYING";
+    fixture.sql.roomMeta.set("gameMode", mode);
+    fixture.sql.roomMeta.set("gameStatus", "PLAYING");
+    for (const id of [ATTACKER_ID, PVP_DEFENDER_ID]) {
+      const row = fixture.sql.players.get(id);
+      if (!row) throw new Error("Missing attacker-only retaliation player: " + id);
+      row.kills = 0;
+      row.deaths = 0;
+      row.score = 0;
+    }
+    fixture.room.sendCompetitiveRespawnSnapshot = vi.fn();
+    fixture.room.checkMatchEndCondition = vi.fn();
+
+    const attackerAfter = JSON.parse(fixture.attackerBefore);
+    attackerAfter.hp = 0;
+    const combatAfter = JSON.parse(String(attackerAfter.combatBundle));
+    combatAfter.HP = 0;
+    attackerAfter.combatBundle = JSON.stringify(combatAfter);
+    const requestId = fixture.requestId;
+    const resultMessage = JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_PLAYER_COMBAT",
+      data: fixture.attackData,
+      heroStateJson: JSON.stringify(attackerAfter)
+    }));
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, resultMessage);
+
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 0, state: attackerState, deaths: 1, kills: 0, score: 0
+    });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({
+      hp: 15, state: "ALIVE", deaths: 0, kills: 1, score: 1
+    });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID) != null).toBe(grant);
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(grant ? 1 : 0);
+    if (grant) expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledWith(ATTACKER_ID);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({ sequence: 1, event_type: "PLAYER_ATTACKED" });
+    expect(fixture.sql.processedActions.get(requestId)).toMatchObject({ player_id: ATTACKER_ID, sequence: 1 });
+    expect(fixture.room.currentSequence).toBe(1);
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, resultMessage);
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 0, state: attackerState, deaths: 1, kills: 0, score: 0
+    });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({
+      hp: 15, state: "ALIVE", deaths: 0, kills: 1, score: 1
+    });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID) != null).toBe(grant);
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(grant ? 1 : 0);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+  });
+
+  it("commits one delegated lethal PvP result to Deathmatch score and a private respawn grant", async () => {
+    const fixture = makeLethalPlayerCombatFixture("DEATHMATCH");
+    const requestId = fixture.requestId;
+
+    const sendResult = () => fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_PLAYER_COMBAT",
+      data: fixture.attackData,
+      heroStateJson: fixture.attackerBefore
+    })));
+    await sendResult();
+
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({ state: "ALIVE", hp: 20, kills: 1, deaths: 0, score: 1 });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({ state: "RESPAWNING", hp: 0, deaths: 1, kills: 0, score: 0 });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(PVP_DEFENDER_ID)).toEqual(expect.any(String));
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBeNull();
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledTimes(1);
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledWith(PVP_DEFENDER_ID);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({ sequence: 1, event_type: "PLAYER_ATTACKED" });
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.room.worldTime).toBe(1);
+
+    const killsBeforeReplay = fixture.sql.players.get(ATTACKER_ID)!.kills;
+    const deathsBeforeReplay = fixture.sql.players.get(PVP_DEFENDER_ID)!.deaths;
+    await sendResult();
+    expect(fixture.sql.players.get(ATTACKER_ID)!.kills).toBe(killsBeforeReplay);
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)!.deaths).toBe(deathsBeforeReplay);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+  });
+
+  it("rejects a completed delegated PvP result replayed under a fresh request ID", async () => {
+    const fixture = makePlayerCombatRollbackFixture();
+    fixture.room.gameMode = "DEATHMATCH";
+    fixture.room.gameStatus = "PLAYING";
+    fixture.sql.roomMeta.set("gameMode", "DEATHMATCH");
+    fixture.sql.roomMeta.set("gameStatus", "PLAYING");
+    const requestId = fixture.requestId;
+    const sendResult = (envelopeRequestId: string, combatRequestId: string) => fixture.room.webSocketMessage(
+      fixture.authorityWs,
+      JSON.stringify(actionMessage(envelopeRequestId, {
+        action: "SYNC_PLAYER_COMBAT",
+        data: { ...fixture.attackData, combatRequestId },
+        heroStateJson: fixture.attackerBefore
+      }))
+    );
+
+    await sendResult(requestId, requestId);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    const attackerAfter = { ...fixture.sql.players.get(ATTACKER_ID) };
+    const defenderAfter = { ...fixture.sql.players.get(PVP_DEFENDER_ID) };
+    const replayRequestId = requestId + "-new-id";
+
+    await sendResult(replayRequestId, replayRequestId);
+
+    const response = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("INVALID_ACTION");
+    expect(fixture.sql.players.get(ATTACKER_ID)).toEqual(attackerAfter);
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toEqual(defenderAfter);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + requestId)).toBe(false);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + replayRequestId)).toBe(false);
+    expect(fixture.sql.processedActions.has(requestId)).toBe(true);
+    expect(fixture.sql.processedActions.has(replayRequestId)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.room.worldTime).toBe(1);
+  });
+  it("commits a delegated lethal PvP Arena result as spectator elimination with no respawn grant", async () => {
+    const fixture = makeLethalPlayerCombatFixture("PVP_ARENA");
+    const requestId = fixture.requestId;
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_PLAYER_COMBAT",
+      data: fixture.attackData,
+      heroStateJson: fixture.attackerBefore
+    })));
+
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({ state: "ALIVE", hp: 20, kills: 1, deaths: 0, score: 1 });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({ state: "SPECTATOR", hp: 0, deaths: 1, kills: 0, score: 0 });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(PVP_DEFENDER_ID)).toBeNull();
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).not.toHaveBeenCalled();
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({ sequence: 1, event_type: "PLAYER_ATTACKED" });
+    expect(fixture.room.currentSequence).toBe(1);
+  });
+
+  it("commits simultaneous PvP attacker and defender deaths as one durable draw", async () => {
+    const fixture = makeLethalPlayerCombatFixture("PVP_ARENA");
+    delete (fixture.room as any).checkMatchEndCondition;
+    fixture.sql.players.delete(PUBLISHER_ID);
+    fixture.sql.roomMeta.delete("heroState:" + PUBLISHER_ID);
+    const attackerAfter = JSON.parse(fixture.attackerBefore);
+    attackerAfter.hp = 0;
+    const attackerCombat = JSON.parse(String(attackerAfter.combatBundle));
+    attackerCombat.HP = 0;
+    attackerAfter.combatBundle = JSON.stringify(attackerCombat);
+    const attackerAfterJson = JSON.stringify(attackerAfter);
+    const requestId = fixture.requestId;
+    const sendResult = () => fixture.room.webSocketMessage(
+      fixture.authorityWs,
+      JSON.stringify(actionMessage(requestId, {
+        action: "SYNC_PLAYER_COMBAT",
+        data: fixture.attackData,
+        heroStateJson: attackerAfterJson
+      }))
+    );
+
+    await sendResult();
+
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 0, state: "SPECTATOR", kills: 1, deaths: 1, score: 1
+    });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({
+      hp: 0, state: "SPECTATOR", kills: 1, deaths: 1, score: 1
+    });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBeNull();
+    expect((fixture.room as any).readPendingDeathmatchRespawn(PVP_DEFENDER_ID)).toBeNull();
+    expect(fixture.room.sendCompetitiveRespawnSnapshot).not.toHaveBeenCalled();
+    expect(fixture.room.gameStatus).toBe("ENDED");
+    const matchResult = JSON.parse(String(fixture.sql.roomMeta.get("matchResult")));
+    expect(matchResult).toMatchObject({
+      gameMode: "PVP_ARENA", reason: "ALL_PLAYERS_ELIMINATED", winnerId: null, draw: true
+    });
+    expect(fixture.sql.events.map(event => event.event_type)).toEqual(["PLAYER_ATTACKED", "MATCH_END"]);
+    expect(fixture.sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+    expect(JSON.parse(String(fixture.sql.events[1].payload))).toMatchObject({
+      reason: "ALL_PLAYERS_ELIMINATED", winnerId: null, draw: true
+    });
+    expect(fixture.room.currentSequence).toBe(2);
+
+    await sendResult();
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({ deaths: 1, kills: 1, score: 1 });
+    expect(fixture.sql.players.get(PVP_DEFENDER_ID)).toMatchObject({ deaths: 1, kills: 1, score: 1 });
+    expect(fixture.sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(2);
+  });
   it("sends only an opaque sequence marker when a PvP event is hidden by FOV", () => {
     const fixture = makeSpiritArrowForwardFixture();
     fixture.room.gameMode = "PVP_ARENA";
@@ -1461,6 +2510,28 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
       { sequence: 9, eventType: "EVENT_SKIPPED" }
     ]);
     expect(message.payloadJson).not.toContain("PLAYER_ATTACKED");
+    expect(message.payloadJson).not.toContain(ENTITY_ID);
+  });
+
+  it("withholds otherwise unobstructed PvP events outside the native level view radius", () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = "PVP_ARENA";
+    fixture.room.currentSequence = 10;
+    fixture.levelSnapshot.viewDistance = 4;
+    fixture.sql.roomMeta.set("levelSnapshot:1", JSON.stringify(fixture.levelSnapshot));
+    delete fixture.room.broadcastWithFOV;
+    const lineOfSight = vi.spyOn(fixture.room, "hasLineOfSight").mockReturnValue(true);
+
+    fixture.room.broadcastWithFOV(ATTACKER_ID, "PLAYER_ATTACKED", {
+      targetId: ENTITY_ID, targetType: "MOB", targetPos: 17
+    }, fixture.authorityWs);
+
+    expect(lineOfSight).not.toHaveBeenCalled();
+    expect(fixture.senderWs.send).toHaveBeenCalledTimes(1);
+    const message = JSON.parse(String(fixture.senderWs.send.mock.calls[0][0]));
+    expect(JSON.parse(String(message.payloadJson))).toEqual([
+      { sequence: 10, eventType: "EVENT_SKIPPED" }
+    ]);
     expect(message.payloadJson).not.toContain(ENTITY_ID);
   });
 
@@ -1589,6 +2660,67 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(fixture.room.worldTime).toBe(0);
   });
 
+  it("rejects a publisher Mob completion when envelope requestId differs from combatRequestId", async () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    const requestId = "spirit-arrow-envelope-binding-001";
+    await fixture.room.webSocketMessage(fixture.senderWs, JSON.stringify(actionMessage(requestId, {
+      action: "ATTACK", data: fixture.attackData, heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+    expect(fixture.authorityWs.send).toHaveBeenCalledTimes(1);
+    const wrongRequestId = requestId + "-alias";
+    const beforeMob = { ...fixture.sql.mobs.get(7) };
+
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(wrongRequestId, {
+      action: "SYNC_MOB_STATE",
+      data: makeSpiritArrowAuthorityResult(fixture, requestId),
+      heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+
+    const response = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("REQUEST_ID_CONFLICT");
+    expect(fixture.sql.mobs.get(7)).toEqual(beforeMob);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + requestId)).toBe(true);
+    expect(fixture.sql.processedActions.has(wrongRequestId)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.room.currentSequence).toBe(0);
+    expect(fixture.room.worldTime).toBe(0);
+  });
+  it("rejects a completed publisher Mob result replayed under a fresh request ID", async () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    const requestId = "spirit-arrow-new-id-replay-001";
+    await fixture.room.webSocketMessage(fixture.senderWs, JSON.stringify(actionMessage(requestId, {
+      action: "ATTACK", data: fixture.attackData, heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+    expect(fixture.authorityWs.send).toHaveBeenCalledTimes(1);
+
+    const originalResult = makeSpiritArrowAuthorityResult(fixture, requestId);
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(requestId, {
+      action: "SYNC_MOB_STATE", data: originalResult, heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+    const mobAfter = { ...fixture.sql.mobs.get(7) };
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+
+    const replayRequestId = requestId + "-new-id";
+    await fixture.room.webSocketMessage(fixture.authorityWs, JSON.stringify(actionMessage(replayRequestId, {
+      action: "SYNC_MOB_STATE",
+      data: makeSpiritArrowAuthorityResult(fixture, replayRequestId),
+      heroStateJson: JSON.stringify(fixture.heroBefore)
+    })));
+
+    const response = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("INVALID_ACTION");
+    expect(fixture.sql.mobs.get(7)).toEqual(mobAfter);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + requestId)).toBe(false);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + replayRequestId)).toBe(false);
+    expect(fixture.sql.processedActions.has(requestId)).toBe(true);
+    expect(fixture.sql.processedActions.has(replayRequestId)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.room.currentSequence).toBe(1);
+    expect(fixture.room.worldTime).toBe(1);
+  });
   it("rejects a SpiritArrow publisher result when attackerPos is omitted", async () => {
     const fixture = makeSpiritArrowForwardFixture();
     const requestId = "spirit-arrow-missing-attacker-pos-001";
@@ -1723,7 +2855,11 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(fixture.room.worldTime).toBe(0);
   });
 
-  it("commits the publisher's complete LifeLink batch and Hero death in one ACTION transaction", async () => {
+  it.each([
+    { mode: "COOP_DUNGEON", expectedState: "SPECTATOR" },
+    { mode: "DEATHMATCH", expectedState: "RESPAWNING" },
+    { mode: "PVP_ARENA", expectedState: "SPECTATOR" }
+  ])("commits the publisher's complete LifeLink batch and Hero death in one ACTION transaction for $mode", async ({ mode, expectedState }) => {
     const sql = new MemoryMatchRoomSql();
     const beforeHero = makeHeroBefore();
     const mobBundle = nativeMobBundle(1);
@@ -1743,11 +2879,15 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
       heaps: [], mobs: [savedMob]
     }));
     sql.players.set(PLAYER_ID, {
-      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", deaths: 0
+      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", kills: 0, deaths: 0, score: 0
     });
     sql.mobs.set(7, { mob_id: 7, depth: 1, hp: 1, ht: 20, pos: 25 });
 
     const room = makeRoom(sql);
+    room.gameMode = mode;
+    sql.roomMeta.set("gameMode", mode);
+    room.sendCompetitiveRespawnSnapshot = vi.fn();
+    room.checkMatchEndCondition = vi.fn();
     const ws = { send: vi.fn() };
     const session = { playerId: PLAYER_ID, sessionToken: "session-token" };
     const heroDeath = makeHeroAfterDeath(beforeHero);
@@ -1784,7 +2924,17 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(event.secondaryMobDeltas.deltas).toHaveLength(1);
     expect(sql.mobs.has(7)).toBe(false);
     expect(JSON.parse(String(sql.roomMeta.get("levelSnapshot:1"))).mobs).toHaveLength(0);
-    expect(sql.players.get(PLAYER_ID)).toMatchObject({ hp: 0, ht: 20, pos: 9, state: "SPECTATOR", deaths: 1 });
+    expect(sql.players.get(PLAYER_ID)).toMatchObject({ hp: 0, ht: 20, pos: 9, state: expectedState, deaths: 1 });
+    if (mode === "DEATHMATCH") {
+      expect((room as any).readPendingDeathmatchRespawn(PLAYER_ID)).toEqual(expect.any(String));
+      expect(room.sendCompetitiveRespawnSnapshot).toHaveBeenCalledWith(PLAYER_ID);
+    } else {
+      expect((room as any).readPendingDeathmatchRespawn(PLAYER_ID)).toBeNull();
+    }
+    if (mode === "PVP_ARENA") {
+      expect(sql.players.get(PLAYER_ID)).toMatchObject({ kills: 0, deaths: 1, score: 0 });
+      expect(room.sendCompetitiveRespawnSnapshot).not.toHaveBeenCalled();
+    }
     const storedHero = JSON.parse(String(sql.roomMeta.get("heroState:" + PLAYER_ID)));
     expect(JSON.parse(String(storedHero.combatBundle)).exp).toBe(2);
     expect(storedHero.buffCount).toBe(1);
@@ -1828,6 +2978,9 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(sql.events).toHaveLength(1);
     expect(sql.rewardClaimInsertAttempts).toBe(1);
     expect(sql.players.get(PLAYER_ID)?.deaths).toBe(1);
+    if (mode === "DEATHMATCH") {
+      expect((room as any).readPendingDeathmatchRespawn(PLAYER_ID)).toEqual(expect.any(String));
+    }
   });
 
 
@@ -1974,7 +3127,7 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     sql.roomMeta.set("heroState:" + PLAYER_ID, JSON.stringify(previousHero));
     sql.roomMeta.set("levelSnapshot:1", JSON.stringify(levelSnapshot));
     sql.players.set(PLAYER_ID, {
-      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", deaths: 0
+      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", kills: 0, deaths: 0, score: 0
     });
     sql.mobs.set(7, { mob_id: 7, depth: 1, hp: 20, ht: 20, pos: 25 });
 
@@ -2260,7 +3413,7 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
       heaps: [], mobs: [savedMob]
     }));
     sql.players.set(PLAYER_ID, {
-      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", deaths: 0
+      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", kills: 0, deaths: 0, score: 0
     });
     sql.mobs.set(7, { mob_id: 7, depth: 1, hp: 1, ht: 20, pos: 25 });
 
@@ -2327,7 +3480,7 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     sql.roomMeta.set("heroState:" + PLAYER_ID, JSON.stringify(beforeHero));
     sql.roomMeta.set("levelSnapshot:1", JSON.stringify(levelSnapshot));
     sql.players.set(PLAYER_ID, {
-      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", deaths: 0
+      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", kills: 0, deaths: 0, score: 0
     });
     sql.mobs.set(7, { mob_id: 7, depth: 1, hp: 1, ht: 20, pos: 25 });
 
@@ -2391,7 +3544,7 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
       heaps: [], mobs: [savedMob]
     }));
     sql.players.set(PLAYER_ID, {
-      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", deaths: 0
+      player_id: PLAYER_ID, pos: 9, hp: 9, ht: 20, state: "ALIVE", kills: 0, deaths: 0, score: 0
     });
     sql.mobs.set(7, { mob_id: 7, depth: 1, hp: 1, ht: 20, pos: 25 });
 
@@ -2809,6 +3962,636 @@ describe("Phase 11-A event ordering and replay characterization", () => {
     expect(fixture.sql.rewardClaimInsertAttempts).toBe(0);
   });
 });
+describe("Phase 18-B competitive death, respawn grants and durable result integration", () => {
+  function competitiveRoom(mode: "DEATHMATCH" | "PVP_ARENA" = "DEATHMATCH") {
+    const sql = new MemoryMatchRoomSql();
+    sql.players.set("competitive-victim", {
+      player_id: "competitive-victim", session_token: "victim-session", pos: 41,
+      hp: 7, ht: 20, state: "ALIVE", connected: 1, kills: 2, deaths: 1, score: 2
+    });
+    sql.players.set("competitive-killer", {
+      player_id: "competitive-killer", session_token: "killer-session", pos: 42,
+      hp: 12, ht: 20, state: "ALIVE", connected: 1, kills: 4, deaths: 0, score: 4
+    });
+    const room = makeRoom(sql);
+    room.gameMode = mode;
+    room.gameStatus = "PLAYING";
+    room.currentSequence = 7;
+    delete room.checkMatchEndCondition;
+    return { sql, room };
+  }
+
+  it("counts one lethal Deathmatch transition and issues a private depth/sequence-bound grant", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    expect(transition).toMatchObject({ state: "RESPAWNING" });
+    expect(transition.respawnId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(sql.players.get("competitive-victim")).toMatchObject({ deaths: 2 });
+    expect(sql.players.get("competitive-killer")).toMatchObject({ kills: 5, score: 5 });
+
+    const stored = JSON.parse(String(sql.roomMeta.get("pendingRespawn:competitive-victim")));
+    expect(stored).toMatchObject({ respawnId: transition.respawnId, depth: 1, issuedAtSequence: 8 });
+    room.currentSequence = 8;
+    const victim = sql.players.get("competitive-victim")!;
+    victim.hp = 0;
+    victim.state = "RESPAWNING";
+    expect((room as any).readPendingDeathmatchRespawn("competitive-victim")).toBe(transition.respawnId);
+    expect((room as any).readPendingDeathmatchRespawn("competitive-killer")).toBeNull();
+  });
+
+  it("does not count a replayed or already-eliminated death a second time", () => {
+    const { sql, room } = competitiveRoom();
+    const first = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    sql.players.get("competitive-victim")!.hp = 0;
+    expect((room as any).recordCompetitiveDeath(
+      "competitive-victim", "RESPAWNING", 0, 0, "competitive-killer"
+    )).toBeNull();
+    expect(sql.players.get("competitive-victim")?.deaths).toBe(2);
+    expect(sql.players.get("competitive-killer")).toMatchObject({ kills: 5, score: 5 });
+    room.currentSequence = 8;
+    expect((room as any).readPendingDeathmatchRespawn("competitive-victim")).toBe(first.respawnId);
+  });
+
+  it("consumes a valid respawn grant exactly once and rejects another token or depth", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    sql.players.get("competitive-victim")!.hp = 0;
+    room.currentSequence = 8;
+
+    expect((room as any).consumePendingDeathmatchRespawn(
+      "competitive-victim", "00000000-0000-4000-8000-000000000000"
+    )).toBe(false);
+    room.currentDepth = 2;
+    expect((room as any).consumePendingDeathmatchRespawn(
+      "competitive-victim", transition.respawnId
+    )).toBe(false);
+    room.currentDepth = 1;
+    expect((room as any).consumePendingDeathmatchRespawn(
+      "competitive-victim", transition.respawnId
+    )).toBe(true);
+    expect((room as any).consumePendingDeathmatchRespawn(
+      "competitive-victim", transition.respawnId
+    )).toBe(false);
+    expect(sql.roomMeta.has("pendingRespawn:competitive-victim")).toBe(false);
+  });
+
+  it("rolls a grant consumption back with its enclosing native action transaction", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    sql.players.get("competitive-victim")!.hp = 0;
+    room.currentSequence = 8;
+    const key = "pendingRespawn:competitive-victim";
+    expect(() => sql.transactionSync(() => {
+      expect((room as any).consumePendingDeathmatchRespawn("competitive-victim", transition.respawnId)).toBe(true);
+      throw new Error("force outer native-action rollback");
+    })).toThrow("force outer native-action rollback");
+    expect(JSON.parse(String(sql.roomMeta.get(key))).respawnId).toBe(transition.respawnId);
+    expect((room as any).readPendingDeathmatchRespawn("competitive-victim")).toBe(transition.respawnId);
+  });
+
+  it("accepts the complete Deathmatch REVIVE ACTION, consumes its grant once and persists PLAYER_REVIVED", async () => {
+    const fixture = makeDeathmatchRespawnActionFixture();
+    const requestId = "deathmatch-respawn-accepted-001";
+    const message = actionMessage(requestId, {
+      action: "REVIVE", data: fixture.reviveData, heroStateJson: JSON.stringify(fixture.revivedHero)
+    });
+
+    await fixture.room.handleAction(fixture.ws, message, fixture.session);
+
+    expect(fixture.player).toMatchObject({ hp: 20, ht: 20, pos: 10, state: "ALIVE" });
+    const persistedHero = JSON.parse(String(fixture.sql.roomMeta.get("heroState:" + ATTACKER_ID)));
+    expect(persistedHero).toMatchObject({
+      hp: 20, ht: 20, pos: 10, cooldown: 7,
+      inventoryBundle: "server-trusted-respawn-inventory",
+      nativeInventoryTreeVersion: 1,
+      inventoryItemsJson: '[{"itemId":"server-trusted-item","quantity":1}]',
+      nativeItemEconomyJson: '[{"itemId":"server-trusted-item","nativeValue":25}]',
+      quickslotsJson: '[{"slot":0,"itemId":"server-trusted-item"}]',
+      gold: 50, alchemyEnergy: 4,
+      runProgressBundle: "server-trusted-respawn-run-progress",
+      potionStatusBundle: "server-trusted-potion-knowledge",
+      scrollStatusBundle: "server-trusted-scroll-knowledge",
+      notesBundle: "server-trusted-notes", questStateBundle: "server-trusted-quests",
+      ironKeyCount: 1, crystalKeyCount: 2, wornKeyCount: 3, goldenKeyCount: 4
+    });
+    expect(fixture.sql.roomMeta.has("pendingRespawn:" + ATTACKER_ID)).toBe(false);
+    expect(fixture.sql.events).toHaveLength(1);
+    expect(fixture.sql.events[0]).toMatchObject({ sequence: 2, event_type: "PLAYER_REVIVED", sender_id: ATTACKER_ID });
+    expect(JSON.parse(String(fixture.sql.events[0].payload))).toMatchObject({
+      playerId: ATTACKER_ID, hp: 20, ht: 20, pos: 10, revivalKind: "DEATHMATCH_RESPAWN"
+    });
+    expect(fixture.sql.processedActions.has(requestId)).toBe(true);
+    expect(fixture.room.currentSequence).toBe(2);
+    expect(fixture.room.worldTime).toBe(1);
+    expect(fixture.ws.send.mock.calls.some((call: any[]) => JSON.parse(String(call[0])).messageType === "ACTION_ACCEPTED"))
+      .toBe(true);
+
+    const eventCount = fixture.sql.events.length;
+    await fixture.room.handleAction(fixture.ws, message, fixture.session);
+    expect(fixture.sql.events).toHaveLength(eventCount);
+    expect(fixture.room.currentSequence).toBe(2);
+    expect(fixture.player).toMatchObject({ hp: 20, pos: 10, state: "ALIVE" });
+  });
+
+  it("rejects a forged Deathmatch respawn token before evaluating or consuming the legitimate grant", async () => {
+    const fixture = makeDeathmatchRespawnActionFixture();
+    fixture.room.isCombatDestinationFree = vi.fn(() => true);
+    const invalid = { ...fixture.reviveData, respawnId: "00000000-0000-4000-8000-000000000000" };
+    const message = actionMessage("deathmatch-respawn-forged-001", {
+      action: "REVIVE", data: invalid, heroStateJson: JSON.stringify(fixture.revivedHero)
+    });
+
+    await fixture.room.handleAction(fixture.ws, message, fixture.session);
+
+    expect(fixture.player).toMatchObject({ hp: 0, pos: 9, state: "RESPAWNING" });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBe(fixture.transition.respawnId);
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.sql.processedActions.has("deathmatch-respawn-forged-001")).toBe(false);
+    expect(fixture.room.isCombatDestinationFree).not.toHaveBeenCalled();
+  });
+
+  it("rejects a valid Deathmatch respawn token when its native destination is occupied", async () => {
+    const fixture = makeDeathmatchRespawnActionFixture();
+    fixture.room.isCombatDestinationFree = vi.fn(() => false);
+    const message = actionMessage("deathmatch-respawn-occupied-001", {
+      action: "REVIVE", data: fixture.reviveData, heroStateJson: JSON.stringify(fixture.revivedHero)
+    });
+
+    await fixture.room.handleAction(fixture.ws, message, fixture.session);
+
+    expect(fixture.player).toMatchObject({ hp: 0, pos: 9, state: "RESPAWNING" });
+    expect((fixture.room as any).readPendingDeathmatchRespawn(ATTACKER_ID)).toBe(fixture.transition.respawnId);
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.sql.processedActions.has("deathmatch-respawn-occupied-001")).toBe(false);
+    expect(fixture.room.isCombatDestinationFree).toHaveBeenCalledWith(10, 1, "PLAYER", ATTACKER_ID);
+  });
+
+  it("eliminates PvP as SPECTATOR without a respawn grant", () => {
+    const { sql, room } = competitiveRoom("PVP_ARENA");
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    expect(transition).toEqual({ state: "SPECTATOR", respawnId: null });
+    expect(sql.players.get("competitive-victim")?.deaths).toBe(2);
+    expect(sql.players.get("competitive-killer")).toMatchObject({ kills: 5, score: 5 });
+    expect(sql.roomMeta.has("pendingRespawn:competitive-victim")).toBe(false);
+  });
+
+  it("persists exactly one Deathmatch MATCH_END and returns the same result after replay", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.get("competitive-killer")!.kills = 10;
+    sql.players.get("competitive-killer")!.score = 10;
+    const first = sql.transactionSync(() => room.checkMatchEndCondition());
+    expect(first?.messageType).toBe("EVENT_BATCH");
+    expect(JSON.parse(String(first?.payloadJson))[0].action).toMatchObject({
+      gameMode: "DEATHMATCH", reason: "KILL_LIMIT_REACHED", winnerId: "competitive-killer", scoreLimit: 10
+    });
+    expect(room.gameStatus).toBe("ENDED");
+    expect((room as any).readPersistedMatchResult()).toMatchObject({ winnerId: "competitive-killer" });
+    expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+
+    expect(room.checkMatchEndCondition()).toBeNull();
+    expect(sql.events.filter(event => event.event_type === "MATCH_END")).toHaveLength(1);
+  });
+
+  it("builds per-recipient Deathmatch snapshots and keeps the respawn grant private across reconnect snapshots", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.hp = 0;
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    room.currentSequence = 8;
+    room.connectedPlayerIds = () => new Set(["competitive-victim", "competitive-killer"]);
+    room.replayWindowEvents = () => [{ eventType: "PLAYER_ATTACKED", action: { targetPos: 41 } }];
+    room.getCurrentLevelSnapshot = () => ({
+      mobs: [{ mobId: 1, pos: 41 }, { mobId: 2, pos: 99 }],
+      heaps: [{ pos: 41 }, { pos: 99 }],
+      traps: [{ pos: 41 }, { pos: 99 }],
+      blobs: [{ pos: 41 }, { pos: 99 }],
+      plants: [{ pos: 41 }, { pos: 99 }],
+      tiles: [{ pos: 0, terrain: 1 }, { pos: 99, terrain: 2 }],
+      transitions: []
+    });
+    room.isCompetitiveCellVisible = vi.fn((from: number, to: number) => from === to);
+
+    const buildFor = (playerId: string) => JSON.parse(String(
+      (room as any).buildSnapshotMessage(null, 1, true, undefined, playerId)
+    ));
+    const victimWire = buildFor("competitive-victim");
+    const victim = JSON.parse(String(victimWire.payloadJson));
+    const killerWire = buildFor("competitive-killer");
+    const killer = JSON.parse(String(killerWire.payloadJson));
+
+    expect(victim.ownRespawnId).toBe(transition.respawnId);
+    expect(victim.players.map((row: any) => row.player_id)).toEqual(["competitive-victim"]);
+    expect(killer.ownRespawnId).toBeNull();
+    expect(killer.players.map((row: any) => row.player_id)).toEqual(["competitive-killer"]);
+    expect(JSON.stringify(killer)).not.toContain(transition.respawnId);
+    expect(victim.events).toEqual([]);
+    expect(killer.events).toEqual([]);
+    // The victim sees its own cell (41), but neither player sees the distant cell (99).
+    expect(victim.level.mobs.map((row: any) => row.pos)).toEqual([41]);
+    expect(victim.level.heaps.map((row: any) => row.pos)).toEqual([41]);
+    expect(victim.level.traps.map((row: any) => row.pos)).toEqual([41]);
+    expect(victim.level.blobs.map((row: any) => row.pos)).toEqual([41]);
+    expect(victim.level.plants.map((row: any) => row.pos)).toEqual([41]);
+    expect(killer.level.mobs.map((row: any) => row.pos)).toEqual([]);
+    expect(killer.level.heaps.map((row: any) => row.pos)).toEqual([]);
+    expect(killer.level.traps.map((row: any) => row.pos)).toEqual([]);
+    expect(killer.level.blobs.map((row: any) => row.pos)).toEqual([]);
+    expect(killer.level.plants.map((row: any) => row.pos)).toEqual([]);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(41, 42, 1);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(42, 41, 1);
+  });
+
+  it("requires the current session token for every committed LevelData snapshot, not only the initial room snapshot", () => {
+    const { room } = competitiveRoom();
+    const staleVictimSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "previous-victim-session" }),
+      send: vi.fn()
+    };
+    const tokenlessVictimSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim" }),
+      send: vi.fn()
+    };
+    const currentVictimSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "victim-session" }),
+      send: vi.fn()
+    };
+    const killerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }),
+      send: vi.fn()
+    };
+    const publisherSocket = {
+      deserializeAttachment: () => ({ playerId: "level-publisher", sessionToken: "publisher-session" }),
+      send: vi.fn()
+    };
+    room.state.getWebSockets = () => [staleVictimSocket, tokenlessVictimSocket, currentVictimSocket, killerSocket, publisherSocket];
+    room.buildSnapshotMessage = vi.fn((senderId: string, _depth: number, _events: boolean, _overrides: unknown, recipientId: string) =>
+      JSON.stringify({ senderId, recipientId })
+    );
+
+    (room as any).broadcastCommittedLevelSnapshotToPeers(
+      publisherSocket, { playerId: "level-publisher", sessionToken: "publisher-session" }, false
+    );
+
+    expect(staleVictimSocket.send).not.toHaveBeenCalled();
+    expect(tokenlessVictimSocket.send).not.toHaveBeenCalled();
+    expect(currentVictimSocket.send).toHaveBeenCalledTimes(1);
+    expect(killerSocket.send).toHaveBeenCalledTimes(1);
+    expect(publisherSocket.send).not.toHaveBeenCalled();
+    expect(room.buildSnapshotMessage).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(currentVictimSocket.send.mock.calls[0][0]))).toEqual({
+      senderId: "level-publisher", recipientId: "competitive-victim"
+    });
+    expect(JSON.parse(String(killerSocket.send.mock.calls[0][0]))).toEqual({
+      senderId: "level-publisher", recipientId: "competitive-killer"
+    });
+  });
+
+  it("never broadcasts a recipient-private snapshot to a stale socket for the same player ID", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.hp = 0;
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    room.currentSequence = 8;
+    room.connectedPlayerIds = () => new Set(["competitive-victim", "competitive-killer"]);
+    room.getCurrentLevelSnapshot = () => ({ mobs: [], heaps: [], traps: [], blobs: [], plants: [] });
+    room.replayWindowEvents = () => [];
+
+    const currentSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "victim-session" }),
+      send: vi.fn()
+    };
+    const staleSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "old-victim-session" }),
+      send: vi.fn()
+    };
+    const killerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }),
+      send: vi.fn()
+    };
+    room.state.getWebSockets = () => [staleSocket, currentSocket, killerSocket];
+    room.isCompetitiveCellVisible = () => false;
+
+    (room as any).broadcastCurrentSnapshot();
+
+    expect(staleSocket.send).not.toHaveBeenCalled();
+    expect(currentSocket.send).toHaveBeenCalledTimes(1);
+    expect(killerSocket.send).toHaveBeenCalledTimes(1);
+    const victimPayload = JSON.parse(String(JSON.parse(String(currentSocket.send.mock.calls[0][0])).payloadJson));
+    const killerPayload = JSON.parse(String(JSON.parse(String(killerSocket.send.mock.calls[0][0])).payloadJson));
+    expect(victimPayload.ownRespawnId).toBe(transition.respawnId);
+    expect(killerPayload.ownRespawnId).toBeNull();
+    expect(JSON.stringify(killerPayload)).not.toContain(transition.respawnId);
+  });
+
+  it("redelivers a pending respawn snapshot only to the current authenticated player session", () => {
+    const { sql, room } = competitiveRoom();
+    const transition = (room as any).recordCompetitiveDeath(
+      "competitive-victim", "ALIVE", 7, 0, "competitive-killer"
+    );
+    sql.players.get("competitive-victim")!.hp = 0;
+    sql.players.get("competitive-victim")!.state = "RESPAWNING";
+    sql.players.get("competitive-victim")!.connected = 1;
+    room.currentSequence = 8; // The lethal event that issued the grant is now committed.
+
+    const currentSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "victim-session" }),
+      send: vi.fn()
+    };
+    const staleSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "stale-session" }),
+      send: vi.fn()
+    };
+    const otherPlayerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }),
+      send: vi.fn()
+    };
+    room.state.getWebSockets = () => [currentSocket, staleSocket, otherPlayerSocket];
+    room.sendRoomSocketMessage = (peer: any, message: string) => peer.send(message);
+    room.connectedPlayerIds = () => new Set(["competitive-victim", "competitive-killer"]);
+    room.isCompetitiveCellVisible = () => false;
+
+    (room as any).sendCompetitiveRespawnSnapshot("competitive-victim");
+
+    expect(currentSocket.send).toHaveBeenCalledTimes(1);
+    expect(staleSocket.send).not.toHaveBeenCalled();
+    expect(otherPlayerSocket.send).not.toHaveBeenCalled();
+    const delivered = JSON.parse(String(currentSocket.send.mock.calls[0][0]));
+    const payload = JSON.parse(String(delivered.payloadJson));
+    expect(payload.ownRespawnId).toBe(transition.respawnId);
+    expect(payload.players.map((player: any) => player.player_id)).toEqual(["competitive-victim"]);
+  });
+
+  it("does not disclose a visible PvP target when the attacker/source is outside recipient FOV", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("competitive-observer", {
+      player_id: "competitive-observer", session_token: "observer-session", pos: 100,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    const observerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer", sessionToken: "observer-session" }),
+      send: vi.fn()
+    };
+    room.currentSequence = 29;
+    room.state.getWebSockets = () => [observerSocket];
+    delete room.broadcastWithFOV;
+    room.isCompetitiveCellVisible = vi.fn((from: number, to: number) => from === 100 && to === 41);
+
+    (room as any).broadcastWithFOV("competitive-killer", "PLAYER_ATTACKED", {
+      attackerId: "competitive-killer", attackerPos: 42, sourcePos: 42,
+      targetId: "competitive-victim", targetType: "PLAYER", targetPos: 41, targetPosAfter: 41
+    });
+
+    expect(observerSocket.send).toHaveBeenCalledTimes(1);
+    const message = JSON.parse(String(observerSocket.send.mock.calls[0][0]));
+    expect(message.senderId).toBe("SERVER");
+    expect(JSON.parse(String(message.payloadJson))).toEqual([
+      { sequence: 29, eventType: "EVENT_SKIPPED" }
+    ]);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(100, 42, 1);
+  });
+
+  it("discloses competitive combat only when every source, target and destination coordinate is visible", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("competitive-observer", {
+      player_id: "competitive-observer", session_token: "observer-session", pos: 100,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    const observerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer", sessionToken: "observer-session" }),
+      send: vi.fn()
+    };
+    room.currentSequence = 30;
+    room.state.getWebSockets = () => [observerSocket];
+    delete room.broadcastWithFOV;
+    room.isCompetitiveCellVisible = vi.fn((from: number, to: number) => from === 100 && [41, 42, 43].includes(to));
+
+    const action = {
+      attackerId: "competitive-killer", attackerPos: 42, sourcePos: 42,
+      targetId: "competitive-victim", targetType: "PLAYER", targetPos: 41, targetPosAfter: 43
+    };
+    (room as any).broadcastWithFOV("competitive-killer", "PLAYER_ATTACKED", action);
+
+    const message = JSON.parse(String(observerSocket.send.mock.calls[0][0]));
+    expect(message.senderId).toBe("competitive-killer");
+    expect(JSON.parse(String(message.payloadJson))).toEqual([
+      { sequence: 30, eventType: "PLAYER_ATTACKED", depth: 1, action }
+    ]);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(100, 41, 1);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(100, 42, 1);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(100, 43, 1);
+  });
+
+  it("counts only sockets with the currently persisted session token as connected snapshot recipients", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("stale-only-player", {
+      player_id: "stale-only-player", session_token: "current-stale-only-session", pos: 60,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    sql.players.set("tokenless-player", {
+      player_id: "tokenless-player", session_token: "tokenless-current-session", pos: 61,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    sql.players.set("disconnected-player", {
+      player_id: "disconnected-player", session_token: "still-current-token", pos: 62,
+      hp: 20, ht: 20, state: "ALIVE", connected: 0, kills: 0, deaths: 0, score: 0
+    });
+    const sockets = [
+      { deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "replaced-victim-session" }) },
+      { deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "victim-session" }) },
+      { deserializeAttachment: () => ({ playerId: "competitive-killer" }) },
+      { deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }) },
+      { deserializeAttachment: () => ({ playerId: "stale-only-player", sessionToken: "old-stale-only-session" }) },
+      { deserializeAttachment: () => ({ playerId: "tokenless-player" }) },
+      { deserializeAttachment: () => ({ playerId: "disconnected-player", sessionToken: "still-current-token" }) }
+    ];
+    room.state.getWebSockets = () => sockets as any;
+
+    expect((room as any).connectedPlayerIds()).toEqual(new Set(["competitive-victim", "competitive-killer"]));
+  });
+
+  it("preflights a full recipient snapshot for each current competitive session, not one empty SERVER snapshot", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("disconnected-recipient", {
+      player_id: "disconnected-recipient", session_token: "still-current-token", pos: 63,
+      hp: 20, ht: 20, state: "ALIVE", connected: 0, kills: 0, deaths: 0, score: 0
+    });
+    const currentVictim = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "victim-session" }),
+      send: vi.fn()
+    };
+    const staleVictim = {
+      deserializeAttachment: () => ({ playerId: "competitive-victim", sessionToken: "replaced-victim-session" }),
+      send: vi.fn()
+    };
+    const tokenlessKiller = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer" }),
+      send: vi.fn()
+    };
+    const currentKiller = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }),
+      send: vi.fn()
+    };
+    const disconnectedRecipient = {
+      deserializeAttachment: () => ({ playerId: "disconnected-recipient", sessionToken: "still-current-token" }),
+      send: vi.fn()
+    };
+    room.state.getWebSockets = () => [staleVictim, tokenlessKiller, currentVictim, currentKiller, disconnectedRecipient];
+    room.buildSnapshotMessage = vi.fn(() => "{}" as string);
+
+    (room as any).preflightSnapshotDelivery("SERVER");
+
+    expect(room.buildSnapshotMessage).toHaveBeenCalledTimes(2);
+    expect(room.buildSnapshotMessage).toHaveBeenNthCalledWith(1, "SERVER", 1, true, undefined, "competitive-victim");
+    expect(room.buildSnapshotMessage).toHaveBeenNthCalledWith(2, "SERVER", 1, true, undefined, "competitive-killer");
+  });
+
+  it("does not deliver events, snapshots or preflight work to a token-current but disconnected socket", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("offline-current-token", {
+      player_id: "offline-current-token", session_token: "offline-session-token", pos: 70,
+      hp: 20, ht: 20, state: "ALIVE", connected: 0, kills: 0, deaths: 0, score: 0
+    });
+    const offlineSocket = {
+      deserializeAttachment: () => ({ playerId: "offline-current-token", sessionToken: "offline-session-token" }),
+      send: vi.fn()
+    };
+    const publisherSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-killer", sessionToken: "killer-session" }),
+      send: vi.fn()
+    };
+    room.state.getWebSockets = () => [offlineSocket];
+    room.currentSequence = 34;
+    room.buildSnapshotMessage = vi.fn(() => "{}" as string);
+    room.isCompetitiveCellVisible = vi.fn(() => true);
+
+    (room as any).broadcastWithFOV("SERVER", "WORLD_ACTION_RESOLVED", { pos: 70 });
+    (room as any).broadcastCurrentSnapshot();
+    (room as any).broadcastCommittedLevelSnapshotToPeers(
+      publisherSocket,
+      { playerId: "competitive-killer", sessionToken: "killer-session" },
+      false
+    );
+    (room as any).preflightSnapshotDelivery("SERVER");
+
+    expect(offlineSocket.send).not.toHaveBeenCalled();
+    expect(room.buildSnapshotMessage).not.toHaveBeenCalled();
+    expect(room.isCompetitiveCellVisible).not.toHaveBeenCalled();
+  });
+
+  it("does not send competitive events or sequence-skip markers to stale or tokenless sockets", () => {
+    const { sql, room } = competitiveRoom();
+    sql.players.set("competitive-observer", {
+      player_id: "competitive-observer", session_token: "observer-session", pos: 100,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    const staleSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer", sessionToken: "replaced-session" }),
+      send: vi.fn()
+    };
+    const tokenlessSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer" }),
+      send: vi.fn()
+    };
+    const currentSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer", sessionToken: "observer-session" }),
+      send: vi.fn()
+    };
+    room.currentSequence = 33;
+    room.state.getWebSockets = () => [staleSocket, tokenlessSocket, currentSocket];
+    delete room.broadcastWithFOV;
+    room.isCompetitiveCellVisible = vi.fn((from: number, to: number) => from === 100 && to === 100);
+
+    (room as any).broadcastWithFOV("SERVER", "WORLD_ACTION_RESOLVED", { pos: 100 });
+
+    expect(staleSocket.send).not.toHaveBeenCalled();
+    expect(tokenlessSocket.send).not.toHaveBeenCalled();
+    expect(currentSocket.send).toHaveBeenCalledTimes(1);
+    const delivered = JSON.parse(String(currentSocket.send.mock.calls[0][0]));
+    expect(JSON.parse(String(delivered.payloadJson))).toEqual([
+      { sequence: 33, eventType: "WORLD_ACTION_RESOLVED", depth: 1, action: { pos: 100 } }
+    ]);
+  });
+
+  it("does not disclose collateral Mob or loot positions hidden from the observer", () => {
+    const { room } = competitiveRoom();
+    const observerSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-observer", sessionToken: "observer-session" }),
+      send: vi.fn()
+    };
+    room.sql.players.set("competitive-observer", {
+      player_id: "competitive-observer", session_token: "observer-session", pos: 100,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    room.currentSequence = 32;
+    room.state.getWebSockets = () => [observerSocket];
+    delete room.broadcastWithFOV;
+    room.isCompetitiveCellVisible = vi.fn((from: number, to: number) => from === 100 && [41, 42].includes(to));
+
+    (room as any).broadcastWithFOV("competitive-killer", "PLAYER_ATTACKED", {
+      attackerId: "competitive-killer", attackerPos: 42,
+      targetId: "competitive-victim", targetType: "PLAYER", targetPos: 41, targetPosAfter: 41,
+      secondaryMobDeltas: {
+        complete: true,
+        deltas: [{ entityId: "hidden-secondary-mob", posBefore: 80, posAfter: 81 }],
+        heaps: [{ pos: 81 }]
+      }
+    });
+
+    const message = JSON.parse(String(observerSocket.send.mock.calls[0][0]));
+    expect(JSON.parse(String(message.payloadJson))).toEqual([
+      { sequence: 32, eventType: "EVENT_SKIPPED" }
+    ]);
+    expect(room.isCompetitiveCellVisible).toHaveBeenCalledWith(100, 80, 1);
+    expect(room.isCompetitiveCellVisible).not.toHaveBeenCalledWith(100, 81, 1);
+  });
+
+  it("fails closed for competitive sockets without an authoritative recipient position", () => {
+    const { room } = competitiveRoom();
+    room.sql.players.set("competitive-invalid-origin", {
+      player_id: "competitive-invalid-origin", session_token: "valid-session", pos: -1,
+      hp: 20, ht: 20, state: "ALIVE", connected: 1, kills: 0, deaths: 0, score: 0
+    });
+    const unaffiliatedSocket = {
+      deserializeAttachment: () => ({ playerId: "competitive-invalid-origin", sessionToken: "valid-session" }),
+      send: vi.fn()
+    };
+    room.currentSequence = 31;
+    room.state.getWebSockets = () => [unaffiliatedSocket];
+    delete room.broadcastWithFOV;
+    room.isCompetitiveCellVisible = vi.fn(() => true);
+
+    (room as any).broadcastWithFOV("competitive-killer", "PLAYER_ATTACKED", {
+      attackerId: "competitive-killer", attackerPos: 42,
+      targetId: "competitive-victim", targetType: "PLAYER", targetPos: 41
+    });
+
+    expect(unaffiliatedSocket.send).toHaveBeenCalledTimes(1);
+    const message = JSON.parse(String(unaffiliatedSocket.send.mock.calls[0][0]));
+    expect(JSON.parse(String(message.payloadJson))).toEqual([
+      { sequence: 31, eventType: "EVENT_SKIPPED" }
+    ]);
+    expect(room.isCompetitiveCellVisible).not.toHaveBeenCalled();
+  });
+
+});
+
 describe("Phase 17-B Co-op lifecycle integration", () => {
   function roomWithMembers(members: Array<{
     playerId: string;
@@ -3515,5 +5298,58 @@ describe("Phase 18-A authoritative PvP target admission", () => {
     });
     expect(fixture.sql.roomMeta.has("pendingCombat:phase18a-pvp-member-target-001")).toBe(true);
     expect(fixture.sql.events).toHaveLength(0);
+  });
+
+  it("never applies a client-inline lethal result for an FFA player target before target-authority completion", () => {
+    const fixture = makePlayerTargetFixture(true);
+    const targetBefore = JSON.parse(String(fixture.payload.data.targetHeroStateBefore));
+    const forgedTargetAfter = { ...targetBefore, hp: 0 };
+    const forgedCombat = JSON.parse(String(forgedTargetAfter.combatBundle));
+    forgedCombat.HP = 0;
+    forgedTargetAfter.combatBundle = JSON.stringify(forgedCombat);
+    const forgedPayload = {
+      ...fixture.payload,
+      data: {
+        ...fixture.payload.data,
+        engineResult: true,
+        engineHit: true,
+        engineRanged: true,
+        engineDistance: 8,
+        engineActionCost: 1,
+        attackKind: "RANGED",
+        targetHpBefore: 20,
+        targetHtBefore: 20,
+        targetHp: 0,
+        targetHt: 20,
+        damage: 20,
+        targetPos: 17,
+        targetPosAfter: 17,
+        targetShieldBefore: 0,
+        targetShieldAfter: 0,
+        targetBuffsBefore: "[]",
+        targetBuffs: "[]",
+        targetHeroStateJson: JSON.stringify(forgedTargetAfter)
+      }
+    };
+    const requestId = "phase18a-pvp-inline-result-001";
+
+    (fixture.room as any).handleActionInTransaction(
+      fixture.senderWs,
+      actionMessage(requestId, forgedPayload),
+      fixture.attackerSession
+    );
+
+    const forwarded = JSON.parse(String(fixture.authorityWs.send.mock.calls.at(-1)?.[0]));
+    expect(forwarded.messageType).toBe("COMBAT_REQUEST");
+    expect(forwarded.requestId).toBe(requestId);
+    expect(fixture.sql.players.get(fixture.defenderId)).toMatchObject({
+      hp: 20, ht: 20, pos: 17, state: "ALIVE", deaths: 0
+    });
+    expect(fixture.sql.players.get(ATTACKER_ID)).toMatchObject({
+      hp: 20, ht: 20, pos: 9, state: "ALIVE", deaths: 0
+    });
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.room.currentSequence).toBe(0);
+    expect(fixture.sql.roomMeta.has("pendingCombat:" + requestId)).toBe(true);
   });
 });

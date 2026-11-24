@@ -125,12 +125,17 @@ export class MatchRoomBase {
 
   protected connectedPlayerIds(): Set<string> {
     const connected = new Set<string>();
+    const lifecycleEnabled = this.isRoomLifecycleEnabled();
     for (const ws of this.state.getWebSockets()) {
       try {
         const session = ws.deserializeAttachment() as SessionData | null;
-        if (session?.playerId && (!this.isRoomLifecycleEnabled() || this.isRoomMember(String(session.playerId)))) {
-          connected.add(String(session.playerId));
-        }
+        if (!session?.playerId || !session.sessionToken) continue;
+        const current = this.sql.exec(
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", session.playerId
+        ).toArray()[0];
+        if (!current || String(current.session_token || "") !== String(session.sessionToken)) continue;
+        if (lifecycleEnabled && !this.isRoomMember(String(session.playerId))) continue;
+        connected.add(String(session.playerId));
       } catch (_) {}
     }
     return connected;

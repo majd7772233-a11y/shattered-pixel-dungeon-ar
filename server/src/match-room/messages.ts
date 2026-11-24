@@ -113,7 +113,7 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
           payloadJson: JSON.stringify({ playerId: session.playerId, ready: true })
         });
       } else if (msg.messageType === "RESYNC") {
-        ws.send(this.buildSnapshotMessage());
+        ws.send(this.buildSnapshotMessage(null, this.currentDepth, true, undefined, session.playerId));
       } else if (msg.messageType === "PING") {
         ws.send(JSON.stringify({
           protocolVersion: "1.0.0",

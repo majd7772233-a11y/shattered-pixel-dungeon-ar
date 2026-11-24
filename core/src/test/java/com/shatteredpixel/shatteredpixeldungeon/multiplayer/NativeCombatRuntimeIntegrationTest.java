@@ -1639,6 +1639,76 @@ public class NativeCombatRuntimeIntegrationTest {
         Assert.assertTrue("A room snapshot must restore the server-persisted ready flag", remote.isReady);
     }
     @Test
+    public void completeAuthoritativeSnapshotResolvesCompetitiveModeAfterNativeRestore() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new CoopMode());
+        TestTransport transport = new TestTransport();
+        manager.startSession("snapshot-authoritative-pvp-mode", "local-player", transport);
+
+        String levelJson = SPDLevelSnapshot.currentLevelJson();
+        Assert.assertNotNull("The test fixture must provide the same complete native level contract used on wire",
+                levelJson);
+        String payload = "{\"sequence\":1,\"seed\":" + Dungeon.seedCurDepth()
+                + ",\"depth\":" + Dungeon.depth + ",\"gameMode\":\"PVP_ARENA\","
+                + "\"players\":[],\"mobs\":[],\"level\":" + levelJson + "}";
+        NetworkMessage snapshot = new NetworkMessage(MessageType.SNAPSHOT, payload);
+        snapshot.senderId = "SERVER";
+        snapshot.sequence = 1L;
+        MessageRouter.routeMessage(snapshot);
+
+        CountDownLatch applied = new CountDownLatch(1);
+        Game.runOnRenderThread(applied::countDown);
+        Assert.assertTrue("A complete server snapshot must finish on the render thread",
+                applied.await(10, TimeUnit.SECONDS));
+        Assert.assertFalse("A valid native restore must not request fallback recovery",
+                transport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+        Assert.assertEquals("The room mode is resolved from the complete authoritative SNAPSHOT",
+                "PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertEquals("The full snapshot commits its authoritative sequence", 1L, manager.getLastSequence());
+    }
+
+    @Test
+    public void snapshotModeAdmissionRejectsMissingUnsupportedAndConflictingServerModes() {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new CoopMode());
+        TestTransport missingModeTransport = new TestTransport();
+        manager.startSession("snapshot-missing-mode", "local-player", missingModeTransport);
+
+        NetworkMessage missingMode = new NetworkMessage(MessageType.SNAPSHOT,
+                "{\"sequence\":1,\"seed\":123456,\"depth\":1}");
+        MessageRouter.routeMessage(missingMode);
+        Assert.assertEquals("A snapshot without an authoritative mode cannot mutate the client mode",
+                "COOP_DUNGEON", manager.getGameMode().getModeName());
+        Assert.assertTrue("Missing snapshot mode must request authoritative recovery",
+                missingModeTransport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+
+        manager.endSession();
+        manager.setGameMode(new CoopMode());
+        TestTransport unsupportedTransport = new TestTransport();
+        manager.startSession("snapshot-unsupported-mode", "local-player", unsupportedTransport);
+        NetworkMessage unsupported = new NetworkMessage(MessageType.SNAPSHOT,
+                "{\"sequence\":1,\"seed\":123456,\"depth\":1,\"gameMode\":\"SURVIVAL\"}");
+        MessageRouter.routeMessage(unsupported);
+        Assert.assertEquals("An unsupported future mode cannot be silently treated as co-op",
+                "COOP_DUNGEON", manager.getGameMode().getModeName());
+        Assert.assertTrue(unsupportedTransport.sent.stream()
+                .anyMatch(message -> message.messageType == MessageType.RESYNC));
+
+        manager.endSession();
+        manager.setGameMode(new PvPMode());
+        TestTransport conflictingTransport = new TestTransport();
+        manager.startSession("snapshot-conflicting-mode", "local-player", conflictingTransport);
+        Assert.assertTrue(manager.applyAuthoritativeGameMode("PVP_ARENA"));
+        NetworkMessage conflicting = new NetworkMessage(MessageType.SNAPSHOT,
+                "{\"sequence\":1,\"seed\":123456,\"depth\":1,\"gameMode\":\"DEATHMATCH\"}");
+        MessageRouter.routeMessage(conflicting);
+        Assert.assertEquals("A snapshot cannot change an already-resolved room mode",
+                "PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertTrue(conflictingTransport.sent.stream()
+                .anyMatch(message -> message.messageType == MessageType.RESYNC));
+    }
+
+    @Test
     public void eventBatchUsesOneTypedStatePathAndLegacyReceiverRefusesSecondApplication() throws Exception {
         TestTransport transport = new TestTransport();
         MultiplayerManager manager = MultiplayerManager.getInstance();
@@ -3709,13 +3779,184 @@ public class NativeCombatRuntimeIntegrationTest {
 
 
     @Test
+    public void competitiveMatchEndEventBatchPersistsValidatedResultAndEndsSession() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new DeathmatchMode());
+        TestTransport transport = new TestTransport();
+        manager.startSession("runtime-match-end-result", "client-a", transport);
+
+        String result = "{\"gameMode\":\"DEATHMATCH\",\"reason\":\"KILL_LIMIT_REACHED\","
+                + "\"winnerId\":\"client-a\",\"draw\":false,\"scoreLimit\":10,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"client-a\",\"kills\":10,\"deaths\":1,\"score\":10,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"client-b\",\"kills\":4,\"deaths\":2,\"score\":4,\"state\":\"RESPAWNING\"}]}";
+        Assert.assertEquals("DEATHMATCH", manager.getGameMode().getModeName());
+        Assert.assertEquals(0L, manager.getLastSequence());
+        Assert.assertFalse("A fresh session must not have pending resync", manager.hasPendingResync());
+        Assert.assertTrue("Server-shaped Deathmatch result should validate", manager.isValidMatchEndResult(result));
+        String eventBatch = "[{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":" + result + "}]";
+        JsonValue parsedBatch = new JsonReader().parse(eventBatch);
+        Assert.assertTrue("The exact nested action must validate: " + parsedBatch.child.get("action").toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json), manager.isValidMatchEndResult(parsedBatch.child.get("action").toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json)));
+        routeEventBatch(eventBatch, 1L);
+        Assert.assertFalse("Accepted MATCH_END must not request resync", manager.hasPendingResync());
+
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertTrue(manager.isMatchEnded());
+        Assert.assertEquals(MultiplayerManager.SessionState.ENDED, manager.getSessionState());
+        Assert.assertEquals("ENDED", manager.getRoomStatus());
+        Assert.assertEquals(new JsonReader().parse(result).toString(), manager.getMatchResultJson());
+
+        // An identical delayed duplicate is ignored by the sequence gate and does not replace the result.
+        routeEventBatch("[{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":" + result + "}]", 1L);
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertEquals(new JsonReader().parse(result).toString(), manager.getMatchResultJson());
+        Assert.assertFalse(transport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+    }
+
+    @Test
+    public void competitiveMatchEndRejectsForgedWinnerAndConflictingTerminalResult() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new DeathmatchMode());
+        TestTransport transport = new TestTransport();
+        manager.startSession("runtime-match-end-validation", "client-a", transport);
+
+        String forged = "{\"gameMode\":\"DEATHMATCH\",\"reason\":\"KILL_LIMIT_REACHED\","
+                + "\"winnerId\":\"client-a\",\"draw\":false,\"scoreLimit\":10,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"client-a\",\"kills\":9,\"deaths\":1,\"score\":9,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"client-b\",\"kills\":4,\"deaths\":2,\"score\":4,\"state\":\"RESPAWNING\"}]}";
+        routeEventBatch("[{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":" + forged + "}]", 1L);
+        Assert.assertEquals(0L, manager.getLastSequence());
+        Assert.assertFalse(manager.isMatchEnded());
+        Assert.assertTrue(transport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+
+        // A rejected stream is fenced until authoritative recovery; use a fresh session for the valid-result case.
+        manager.endSession();
+        manager.setGameMode(new DeathmatchMode());
+        TestTransport acceptedTransport = new TestTransport();
+        manager.startSession("runtime-match-end-conflict", "client-a", acceptedTransport);
+
+        String accepted = "{\"gameMode\":\"DEATHMATCH\",\"reason\":\"KILL_LIMIT_REACHED\","
+                + "\"winnerId\":\"client-a\",\"draw\":false,\"scoreLimit\":10,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"client-a\",\"kills\":10,\"deaths\":1,\"score\":10,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"client-b\",\"kills\":4,\"deaths\":2,\"score\":4,\"state\":\"RESPAWNING\"}]}";
+        routeEventBatch("[{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":" + accepted + "}]", 1L);
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertTrue(manager.isMatchEnded());
+
+        String conflicting = "{\"gameMode\":\"DEATHMATCH\",\"reason\":\"KILL_LIMIT_REACHED\","
+                + "\"winnerId\":\"client-b\",\"draw\":false,\"scoreLimit\":10,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"client-b\",\"kills\":10,\"deaths\":1,\"score\":10,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"client-a\",\"kills\":4,\"deaths\":2,\"score\":4,\"state\":\"RESPAWNING\"}]}";
+        routeEventBatch("[{\"sequence\":2,\"eventType\":\"MATCH_END\",\"action\":" + conflicting + "}]", 2L);
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertEquals("client-a", new JsonReader().parse(manager.getMatchResultJson()).getString("winnerId"));
+        Assert.assertTrue(acceptedTransport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+    }
+
+    @Test
+    public void eventBatchMatchEndResolvesPvpModeFromServerInsteadOfLocalCoopDefault() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new CoopMode());
+        TestTransport transport = new TestTransport();
+        manager.startSession("runtime-pvp-match-end-server-mode", "pvp-winner", transport);
+        String result = "{\"gameMode\":\"PVP_ARENA\",\"reason\":\"LAST_PLAYER_STANDING\","
+                + "\"winnerId\":\"pvp-winner\",\"draw\":false,\"scoreLimit\":null,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"pvp-winner\",\"kills\":2,\"deaths\":0,\"score\":2,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"pvp-loser\",\"kills\":1,\"deaths\":1,\"score\":1,\"state\":\"SPECTATOR\"}]}";
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+        routeEventBatch("[ {\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":" + result + "} ]", 1L);
+        Assert.assertFalse(manager.hasPendingResync());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertTrue(manager.isMatchEnded());
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertFalse(transport.sent.stream().anyMatch(m -> m.messageType == MessageType.RESYNC));
+    }
+
+    @Test
+    public void directMatchEndResolvesPvpModeFromServerInsteadOfLocalCoopDefault() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new CoopMode());
+        TestTransport transport = new TestTransport();
+        manager.startSession("runtime-direct-pvp-match-end-server-mode", "pvp-winner", transport);
+        String result = "{\"gameMode\":\"PVP_ARENA\",\"reason\":\"LAST_PLAYER_STANDING\","
+                + "\"winnerId\":\"pvp-winner\",\"draw\":false,\"scoreLimit\":null,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"pvp-winner\",\"kills\":2,\"deaths\":0,\"score\":2,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"pvp-loser\",\"kills\":1,\"deaths\":1,\"score\":1,\"state\":\"SPECTATOR\"}]}";
+        NetworkMessage end = new NetworkMessage(MessageType.MATCH_END, result);
+        end.sequence = 1L;
+        end.senderId = "SERVER";
+        MessageRouter.routeMessage(end);
+        CountDownLatch applied = new CountDownLatch(1);
+        Game.runOnRenderThread(applied::countDown);
+        Assert.assertTrue(applied.await(10, TimeUnit.SECONDS));
+        Assert.assertFalse(manager.hasPendingResync());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertTrue(manager.isMatchEnded());
+        Assert.assertEquals(1L, manager.getLastSequence());
+        Assert.assertFalse(transport.sent.stream().anyMatch(m -> m.messageType == MessageType.RESYNC));
+    }
+
+    @Test
+    public void pvpMatchEndValidatesLastPlayerDrawAndNestedSnapshotResult() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.setGameMode(new PvPMode());
+        TestTransport winnerTransport = new TestTransport();
+        manager.startSession("runtime-pvp-match-result", "pvp-a", winnerTransport);
+
+        String winnerResult = "{\"gameMode\":\"PVP_ARENA\",\"reason\":\"LAST_PLAYER_STANDING\","
+                + "\"winnerId\":\"pvp-a\",\"draw\":false,\"scoreLimit\":null,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"pvp-a\",\"kills\":3,\"deaths\":0,\"score\":3,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"pvp-b\",\"kills\":2,\"deaths\":3,\"score\":2,\"state\":\"SPECTATOR\"}]}";
+        String invalidWinner = winnerResult.replace("\"pvp-b\",\"kills\":2,\"deaths\":3,\"score\":2,\"state\":\"SPECTATOR\"",
+                "\"pvp-b\",\"kills\":2,\"deaths\":3,\"score\":2,\"state\":\"ALIVE\"");
+        Assert.assertFalse("LAST_PLAYER_STANDING must have exactly one ALIVE player",
+                manager.isValidMatchEndResult(invalidWinner));
+
+        JsonValue snapshotWrapper = new JsonReader().parse("{\"matchResult\":" + winnerResult + "}");
+        String nestedSnapshotResult = snapshotWrapper.get("matchResult").toJson(com.badlogic.gdx.utils.JsonWriter.OutputType.json);
+        Assert.assertTrue("A nested SNAPSHOT.matchResult must serialize as a root JSON object",
+                manager.isValidMatchEndResult(nestedSnapshotResult));
+        Assert.assertTrue(manager.applyMatchEndResult(nestedSnapshotResult));
+        Assert.assertEquals("pvp-a", new JsonReader().parse(manager.getMatchResultJson()).getString("winnerId"));
+        Assert.assertTrue(manager.isMatchEnded());
+
+        manager.endSession();
+        manager.setGameMode(new PvPMode());
+        TestTransport drawTransport = new TestTransport();
+        manager.startSession("runtime-pvp-match-draw", "pvp-a", drawTransport);
+        String drawResult = "{\"gameMode\":\"PVP_ARENA\",\"reason\":\"ALL_PLAYERS_ELIMINATED\","
+                + "\"winnerId\":null,\"draw\":true,\"scoreLimit\":null,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"pvp-a\",\"kills\":1,\"deaths\":2,\"score\":1,\"state\":\"SPECTATOR\"},"
+                + "{\"playerId\":\"pvp-b\",\"kills\":1,\"deaths\":2,\"score\":1,\"state\":\"SPECTATOR\"}]}";
+        Assert.assertTrue("A PvP draw is valid only when no player remains ALIVE",
+                manager.isValidMatchEndResult(drawResult));
+        Assert.assertTrue(manager.applyMatchEndResult(drawResult));
+        Assert.assertTrue(new JsonReader().parse(manager.getMatchResultJson()).getBoolean("draw"));
+    }
+
+    @Test
     public void eventBatchSortsOutOfOrderRowsBeforeContiguousApplication() throws Exception {
         MultiplayerManager manager = MultiplayerManager.getInstance();
         TestTransport transport = new TestTransport();
         manager.startSession("runtime-sequence-sort-regression", "client-a", transport);
 
-        String batch = "[{\"sequence\":2,\"eventType\":\"MATCH_END\",\"action\":{}},"
-                + "{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":{}}]";
+        String batch = "[{\"sequence\":2,\"eventType\":\"EVENT_SKIPPED\"},"
+                + "{\"sequence\":1,\"eventType\":\"EVENT_SKIPPED\"}]";
         routeEventBatch(batch, 2L);
 
         Assert.assertEquals(2L, manager.getLastSequence());
@@ -3729,11 +3970,11 @@ public class NativeCombatRuntimeIntegrationTest {
         TestTransport transport = new TestTransport();
         manager.startSession("runtime-sequence-gap-regression", "client-a", transport);
 
-        routeEventBatch("[{\"sequence\":2,\"eventType\":\"MATCH_END\",\"action\":{}}]", 2L);
+        routeEventBatch("[{\"sequence\":2,\"eventType\":\"EVENT_SKIPPED\"}]", 2L);
         Assert.assertEquals("The missing sequence cannot be skipped", 0L, manager.getLastSequence());
         Assert.assertTrue(transport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
 
-        routeEventBatch("[{\"sequence\":1,\"eventType\":\"MATCH_END\",\"action\":{}}]", 1L);
+        routeEventBatch("[{\"sequence\":1,\"eventType\":\"EVENT_SKIPPED\"}]", 1L);
         Assert.assertEquals("Pending recovery blocks further event delivery", 0L, manager.getLastSequence());
     }
 
@@ -4513,6 +4754,157 @@ public class NativeCombatRuntimeIntegrationTest {
             if (entityId.equals(manager.getServerEntityId(mob.id()))) return mob;
         }
         return null;
+    }
+
+    @Test
+    public void deathmatchRespawnUsesNativeSafeCellAndRetriesTheSameReviveRequestUntilAccepted() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        TestTransport transport = new TestTransport();
+        startDeathmatchSession(manager, transport, "runtime-deathmatch-respawn", "client-respawn");
+        try {
+            int deadPosition = hero.pos;
+            // Model an already-computed native FOV around the dead Hero. randomRespawnCell
+            // must avoid this pre-respawn visibility; Dungeon.observe() recomputes heroFOV
+            // from the new location after the destination has been selected.
+            Arrays.fill(level.heroFOV, false);
+            for (int y = 3; y <= 7; y++) {
+                for (int x = 3; x <= 7; x++) level.heroFOV[y * level.width() + x] = true;
+            }
+            boolean[] previousFov = level.heroFOV.clone();
+            hero.HP = 0;
+            hero.ready = false;
+            String ticket = "2a5e4b18-9b6e-4ef1-8aa2-7e0a79d1c351";
+
+            manager.tryDeathmatchRespawn(ticket);
+
+            Assert.assertEquals("The client creates one initial REVIVE action", 1, transport.sent.size());
+            NetworkMessage first = transport.sent.get(0);
+            Assert.assertEquals(MessageType.ACTION, first.messageType);
+            JsonValue envelope = new JsonReader().parse(first.payloadJson);
+            Assert.assertEquals("REVIVE", envelope.getString("action"));
+            JsonValue data = envelope.get("data");
+            Assert.assertTrue("REVIVE payload must use strict quoted JSON object keys",
+                    first.payloadJson.contains("\"revivalKind\":\"DEATHMATCH_RESPAWN\""));
+            Assert.assertTrue("REVIVE data must contain revivalKind as a string",
+                    data.get("revivalKind") != null && data.get("revivalKind").isString());
+            Assert.assertEquals("DEATHMATCH_RESPAWN", data.get("revivalKind").asString());
+            Assert.assertEquals(ticket, data.getString("respawnId"));
+            Assert.assertEquals(0, data.getInt("targetHpBefore"));
+            Assert.assertEquals(hero.HT, data.getInt("targetHp"));
+            Assert.assertEquals(deadPosition, data.getInt("targetPosBefore"));
+            Assert.assertEquals(hero.pos, data.getInt("targetPosAfter"));
+            Assert.assertNotEquals("The native respawner must move the Hero to another cell", deadPosition, hero.pos);
+            Assert.assertTrue("Native respawn target must be passable", level.passable[hero.pos]);
+            Assert.assertFalse("Native randomRespawnCell excludes cells visible before respawn", previousFov[hero.pos]);
+            Assert.assertSame("The native Hero remains the actor occupying its respawn cell", hero, Actor.findChar(hero.pos));
+            Assert.assertEquals(hero.HT, hero.HP);
+            Assert.assertFalse("Input stays disabled until PLAYER_REVIVED is accepted", hero.ready);
+            Assert.assertEquals("The original inventory snapshot is preserved",
+                    new JsonReader().parse(SPDLevelSnapshot.currentHeroStateJson(hero)).getString("inventoryBundle"),
+                    new JsonReader().parse(String.valueOf(envelope.getString("heroStateJson"))).getString("inventoryBundle"));
+
+            int respawnPosition = hero.pos;
+            manager.tryDeathmatchRespawn(ticket);
+
+            Assert.assertEquals("A repeated owner snapshot retries, rather than creates, one native respawn", 2, transport.sent.size());
+            NetworkMessage retry = transport.sent.get(1);
+            Assert.assertEquals(first.requestId, retry.requestId);
+            Assert.assertEquals(first.payloadJson, retry.payloadJson);
+            Assert.assertEquals(respawnPosition, hero.pos);
+            Assert.assertFalse(hero.ready);
+
+            manager.completeDeathmatchRespawn("another-player");
+            Assert.assertEquals("A different player's revival cannot clear the local grant", ticket,
+                    pendingDeathmatchRespawnTicket(manager));
+            manager.completeDeathmatchRespawn("client-respawn");
+            Assert.assertNull("Accepted local PLAYER_REVIVED clears the private grant", pendingDeathmatchRespawnTicket(manager));
+        } finally {
+            manager.endSession();
+            manager.setGameMode(new CoopMode());
+        }
+    }
+
+    @Test
+    public void rejectedDeathmatchRespawnRestoresTheNativeDeadBaselineAndClearsItsTicket() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        TestTransport transport = new TestTransport();
+        startDeathmatchSession(manager, transport, "runtime-deathmatch-respawn-reject", "client-respawn-reject");
+        try {
+            int deadPosition = hero.pos;
+            hero.HP = 0;
+            hero.ready = false;
+            String ticket = "54a9c19f-6077-4b8f-8fcb-f49cf6f873d2";
+            manager.tryDeathmatchRespawn(ticket);
+            Assert.assertEquals(1, transport.sent.size());
+            NetworkMessage revive = transport.sent.get(0);
+            Assert.assertTrue(hero.HP > 0);
+            Assert.assertNotEquals(deadPosition, hero.pos);
+            Assert.assertEquals(ticket, pendingDeathmatchRespawnTicket(manager));
+
+            NetworkMessage rejected = new NetworkMessage();
+            rejected.messageType = MessageType.ERROR;
+            rejected.requestId = revive.requestId;
+            rejected.sequence = manager.getLastSequence();
+            rejected.payloadJson = "{\"code\":\"INVALID_ACTION\"}";
+            CountDownLatch handled = new CountDownLatch(1);
+            com.badlogic.gdx.Gdx.app.postRunnable(() -> {
+                try { manager.onMessageReceived(rejected); }
+                finally { handled.countDown(); }
+            });
+            Assert.assertTrue("The server rejection callback must run on the headless render thread",
+                    handled.await(5, TimeUnit.SECONDS));
+
+            Assert.assertEquals("Rejected optimistic respawn returns to zero HP", 0, hero.HP);
+            Assert.assertEquals("Rejected optimistic respawn restores the previous native cell", deadPosition, hero.pos);
+            Assert.assertFalse("A rejected respawn cannot re-enable input", hero.ready);
+            Assert.assertNull("Rejected grant/request state is cleared", pendingDeathmatchRespawnTicket(manager));
+            Assert.assertTrue("The rejected native REVIVE requests authoritative resync",
+                    transport.sent.stream().anyMatch(message -> message.messageType == MessageType.RESYNC));
+        } finally {
+            manager.endSession();
+            manager.setGameMode(new CoopMode());
+        }
+    }
+
+    @Test
+    public void deathmatchRespawnRequiresAnActiveSessionAndTheDeathmatchMode() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.endSession();
+        manager.setGameMode(new CoopMode());
+        int deadPosition = hero.pos;
+        hero.HP = 0;
+        hero.ready = false;
+
+        manager.tryDeathmatchRespawn("95d928f3-a356-4d1e-b6bb-ff469e4d47c6");
+
+        Assert.assertEquals(0, hero.HP);
+        Assert.assertEquals(deadPosition, hero.pos);
+        Assert.assertTrue("A respawn cannot start without a transport/session", pendingDeathmatchRespawnTicket(manager) == null);
+        manager.setGameMode(new DeathmatchMode());
+        manager.tryDeathmatchRespawn("not-a-uuid");
+        Assert.assertEquals("Malformed tickets cannot mutate the native Hero", 0, hero.HP);
+        Assert.assertEquals(deadPosition, hero.pos);
+        Assert.assertNull(pendingDeathmatchRespawnTicket(manager));
+        manager.setGameMode(new CoopMode());
+    }
+
+    private static void startDeathmatchSession(MultiplayerManager manager, TestTransport transport,
+                                               String endpoint, String playerId) {
+        manager.endSession();
+        manager.setGameMode(new DeathmatchMode());
+        manager.startSession(endpoint, playerId, transport);
+        NetworkMessage welcome = new NetworkMessage(MessageType.SESSION,
+                "{\"playerId\":\"" + playerId + "\",\"sessionToken\":\"deathmatch-native-session-token-0001\","
+                        + "\"isLevelPublisher\":false,\"sequence\":1,\"seed\":123456,\"depth\":1}");
+        welcome.sequence = 1L;
+        manager.onMessageReceived(welcome);
+        Assert.assertTrue("Session welcome must activate the multiplayer transport", manager.isMultiplayerActive());
+    }
+
+    private static String pendingDeathmatchRespawnTicket(MultiplayerManager manager) throws Exception {
+        java.lang.reflect.Field field = MultiplayerManager.class.getDeclaredField("pendingDeathmatchRespawnTicket");
+        field.setAccessible(true);
+        return (String) field.get(manager);
     }
 
     private static final class TestLevel extends Level {

@@ -2,6 +2,7 @@ import type { NetworkMessage, SessionData } from "../protocol/types";
 import { mergeNativeCombatAttackerState } from "../validators/combat-state";
 import { canAbortNativeFloorTransition } from "../validators/floor-transitions";
 import { MatchRoomPersistence } from "./persistence";
+import { isWithinCompetitiveViewDistance } from "./competitive-life";
 
 export class MatchRoomCombat extends MatchRoomPersistence {
   protected abortPendingLevelTransition(pending: any, reasonCode: string): boolean {
@@ -151,6 +152,27 @@ export class MatchRoomCombat extends MatchRoomPersistence {
     return !!tile && Number(tile.solid) !== 1 && Number(tile.passable) === 1;
   }
 
+  /** Native circular FOV radius plus authoritative tile line-of-sight. */
+  protected isCompetitiveCellVisible(fromPos: number, toPos: number, depth: number): boolean {
+    const snapshotRow = this.sql.exec("SELECT value FROM room_meta WHERE key = ?",
+      `levelSnapshot:${depth}`).toArray()[0];
+    let snapshot: any = null;
+    try {
+      snapshot = snapshotRow && typeof snapshotRow.value === "string"
+        ? JSON.parse(String(snapshotRow.value)) : null;
+    } catch (_) {}
+    const width = Number(snapshot?.width);
+    const height = Number(snapshot?.height);
+    // Legacy publishers omitted this optional field; 8 is SPD's native default view distance.
+    const rawViewDistance = Number(snapshot?.viewDistance);
+    const viewDistance = Number.isSafeInteger(rawViewDistance) && rawViewDistance >= 1 && rawViewDistance <= 64
+      ? rawViewDistance : 8;
+    if (!Number.isSafeInteger(width) || width < 1 || !Number.isSafeInteger(height) || height < 1
+        || fromPos >= width * height || toPos >= width * height
+        || !isWithinCompetitiveViewDistance(fromPos, toPos, width, viewDistance)) return false;
+    return this.hasLineOfSight(fromPos, toPos, depth);
+  }
+
   public hasLineOfSight(fromPos: number, toPos: number, depth: number): boolean {
     const levelRow = this.sql.exec(`SELECT width, height FROM levels WHERE depth = ?`, depth).toArray();
     const width = levelRow.length > 0 ? Number(levelRow[0].width) : 32;
@@ -193,10 +215,88 @@ export class MatchRoomCombat extends MatchRoomPersistence {
   protected broadcastWithFOV(senderId: string, eventType: string, actionPayload: any, excludeWs?: WebSocket) {
     const senderRow = this.sql.exec(`SELECT pos FROM players WHERE player_id = ?`, senderId).toArray();
     const senderPos = senderRow.length > 0 ? Number(senderRow[0].pos) : -1;
-    const actionPos = actionPayload.pos !== undefined ? Number(actionPayload.pos)
-      : actionPayload.toPos !== undefined ? Number(actionPayload.toPos)
-      : actionPayload.targetPos !== undefined ? Number(actionPayload.targetPos)
-      : senderPos;
+    // A visible target does not make an otherwise hidden attacker visible. Events can carry
+    // several coordinates (source/attacker, target and post-move destination); disclose none
+    // of the event unless every coordinate embedded in its payload is visible to the recipient.
+    const disclosedPositionFields = [
+      "pos", "toPos", "targetPos", "targetPosBefore", "targetPosAfter",
+      "sourcePos", "sourceMobPosBefore", "sourceMobPosAfter", "attackerPos", "fromPos", "startPos", "itemPos"
+    ];
+    const disclosedPositions: number[] = [];
+    let disclosedPositionsValid = true;
+    for (const field of disclosedPositionFields) {
+      const value = actionPayload?.[field];
+      if (value === undefined || value === null) continue;
+      const position = Number(value);
+      if (!Number.isSafeInteger(position) || position < 0) {
+        disclosedPositionsValid = false;
+        continue;
+      }
+      if (!disclosedPositions.includes(position)) disclosedPositions.push(position);
+    }
+    // senderId is authenticated by the room; if it names a player, their actual persisted
+    // position is also part of the event disclosure even when the payload omits attackerPos.
+    if (senderId !== "SERVER") {
+      if (Number.isSafeInteger(senderPos) && senderPos >= 0) {
+        if (!disclosedPositions.includes(senderPos)) disclosedPositions.push(senderPos);
+      } else {
+        disclosedPositionsValid = false;
+      }
+    }
+    // Native LifeLink/Poison and collision results may include collateral Mob deltas and
+    // loot heaps. Their positions are part of the same disclosure envelope as the main hit.
+    const rawSecondaryDeltas = actionPayload?.secondaryMobDeltas;
+    if (rawSecondaryDeltas !== undefined && rawSecondaryDeltas !== null) {
+      let secondaryDeltas: any = rawSecondaryDeltas;
+      try {
+        if (typeof secondaryDeltas === "string") secondaryDeltas = JSON.parse(secondaryDeltas);
+      } catch (_) {
+        disclosedPositionsValid = false;
+        secondaryDeltas = null;
+      }
+      if (!secondaryDeltas || !Array.isArray(secondaryDeltas.deltas)) {
+        disclosedPositionsValid = false;
+      } else {
+        for (const delta of secondaryDeltas.deltas) {
+          for (const field of ["posBefore", "posAfter"]) {
+            const position = Number(delta?.[field]);
+            if (!Number.isSafeInteger(position) || position < 0) {
+              disclosedPositionsValid = false;
+            } else if (!disclosedPositions.includes(position)) {
+              disclosedPositions.push(position);
+            }
+          }
+        }
+        if (secondaryDeltas.heaps !== undefined) {
+          if (!Array.isArray(secondaryDeltas.heaps)) {
+            disclosedPositionsValid = false;
+          } else {
+            for (const heap of secondaryDeltas.heaps) {
+              const position = Number(heap?.pos);
+              if (!Number.isSafeInteger(position) || position < 0) {
+                disclosedPositionsValid = false;
+              } else if (!disclosedPositions.includes(position)) {
+                disclosedPositions.push(position);
+              }
+            }
+          }
+        }
+      }
+    }
+    if (actionPayload?.heaps !== undefined && actionPayload?.heaps !== null) {
+      if (!Array.isArray(actionPayload.heaps)) {
+        disclosedPositionsValid = false;
+      } else {
+        for (const heap of actionPayload.heaps) {
+          const position = Number(heap?.pos);
+          if (!Number.isSafeInteger(position) || position < 0) {
+            disclosedPositionsValid = false;
+          } else if (!disclosedPositions.includes(position)) {
+            disclosedPositions.push(position);
+          }
+        }
+      }
+    }
 
     let targetPos = -1;
     const targetId = actionPayload.targetId ?? actionPayload.targetPlayerId;
@@ -247,23 +347,37 @@ export class MatchRoomCombat extends MatchRoomPersistence {
     for (const ws of this.state.getWebSockets()) {
       if (ws === excludeWs) continue;
       const recipientSession = ws.deserializeAttachment() as SessionData | null;
-      if (!recipientSession || (excludedPlayerId && recipientSession.playerId === excludedPlayerId)) continue;
+      if (!recipientSession?.playerId || (excludedPlayerId && recipientSession.playerId === excludedPlayerId)) continue;
 
       let sendToClient = true;
       if (this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH") {
+        // Do not send even an EVENT_SKIPPED marker to a replaced or unauthenticated socket.
+        // Sequence continuity is guaranteed for current sessions only; stale connections are
+        // not participants in the active event stream and must receive no private-room traffic.
+        if (!recipientSession.sessionToken) continue;
+        const currentSession = this.sql.exec(
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", recipientSession.playerId
+        ).toArray()[0];
+        if (!currentSession || String(currentSession.session_token || "") !== String(recipientSession.sessionToken)) continue;
+
         const recipientRow = this.sql.exec(`SELECT pos FROM players WHERE player_id = ?`, recipientSession.playerId).toArray();
-        if (recipientRow.length > 0) {
+        if (recipientRow.length === 0) {
+          // The current session has no authoritative FOV origin; preserve its sequence with an opaque skip.
+          sendToClient = false;
+        } else {
           const recipientPos = Number(recipientRow[0].pos);
-          if (actionPos >= 0) sendToClient = this.hasLineOfSight(recipientPos, actionPos, this.currentDepth);
-          // Typed combat targets must resolve to a trusted position; missing stable identities
-          // must not bypass the second FOV check.
-          if (sendToClient && requiresVisibleTarget && targetPos < 0) sendToClient = false;
-          // Combat events that identify a target are only disclosed when that target is visible too.
-          if (sendToClient && targetPos >= 0) {
-            sendToClient = this.hasLineOfSight(recipientPos, targetPos, this.currentDepth);
+          if (!Number.isSafeInteger(recipientPos) || recipientPos < 0 || !disclosedPositionsValid) {
+            sendToClient = false;
           }
-          if (sendToClient && senderPos >= 0 && actionPos < 0) {
-            sendToClient = this.hasLineOfSight(recipientPos, senderPos, this.currentDepth);
+          for (const position of disclosedPositions) {
+            if (!sendToClient) break;
+            sendToClient = this.isCompetitiveCellVisible(recipientPos, position, this.currentDepth);
+          }
+          // Typed combat targets must resolve to a trusted position; missing stable identities
+          // must not bypass the disclosure checks above.
+          if (sendToClient && requiresVisibleTarget && targetPos < 0) sendToClient = false;
+          if (sendToClient && targetPos >= 0) {
+            sendToClient = this.isCompetitiveCellVisible(recipientPos, targetPos, this.currentDepth);
           }
         }
       }

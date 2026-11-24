@@ -217,7 +217,7 @@ public class MultiplayerReconnectLifecycleTest {
                 + "\"state\":\"ALIVE\",\"ready\":true,\"connected\":true},"
                 + "{\"playerId\":\"successor-player\",\"className\":\"WARRIOR\","
                 + "\"state\":\"ALIVE\",\"ready\":true,\"connected\":true}]}";
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, beforeDisconnect));
+        manager.applyRoomState(roomState(beforeDisconnect));
         manager.markWorldSynchronized();
         Assert.assertTrue(manager.isLocalRoomOwner());
         Assert.assertTrue(manager.isLocalRoomReady());
@@ -252,7 +252,7 @@ public class MultiplayerReconnectLifecycleTest {
                 + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":true},"
                 + "{\"playerId\":\"offline-member\",\"className\":\"MAGE\","
                 + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":false}]}";
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, resumedRoster));
+        manager.applyRoomState(roomState(resumedRoster));
 
         Assert.assertNull(manager.getRoomLifecycleError());
         Assert.assertEquals(MultiplayerManager.SessionState.WORLD_SYNCED, manager.getSessionState());
@@ -419,7 +419,7 @@ public class MultiplayerReconnectLifecycleTest {
         String readyState = unreadyState.replace("\"playerId\":\"host-player\",\"className\":\"HUNTRESS\",\"state\":\"ALIVE\",\"ready\":false",
                 "\"playerId\":\"host-player\",\"className\":\"HUNTRESS\",\"state\":\"ALIVE\",\"ready\":true");
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, unreadyState));
+        manager.applyRoomState(roomState(unreadyState));
         Assert.assertTrue(manager.isRoomMember());
         Assert.assertFalse("Server snapshot availability is not proof it was applied locally", manager.isRoomSnapshotReady());
         Assert.assertEquals(MultiplayerManager.SessionState.ROOM_JOINED, manager.getSessionState());
@@ -433,11 +433,11 @@ public class MultiplayerReconnectLifecycleTest {
         Assert.assertTrue(manager.isRoomSnapshotReady());
         Assert.assertEquals(MultiplayerManager.SessionState.WORLD_SYNCED, manager.getSessionState());
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, readyState));
+        manager.applyRoomState(roomState(readyState));
         Assert.assertTrue(manager.isLocalRoomReady());
         Assert.assertEquals(MultiplayerManager.SessionState.READY, manager.getSessionState());
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, unreadyState));
+        manager.applyRoomState(roomState(unreadyState));
         Assert.assertFalse(manager.isLocalRoomReady());
         Assert.assertTrue("Unready must keep the already-applied snapshot reusable", manager.isRoomSnapshotReady());
         Assert.assertEquals(MultiplayerManager.SessionState.WORLD_SYNCED, manager.getSessionState());
@@ -463,7 +463,7 @@ public class MultiplayerReconnectLifecycleTest {
                 + "\"members\":[{\"playerId\":\"host-player\",\"className\":\"HUNTRESS\",\"state\":\"ALIVE\",\"ready\":false,\"connected\":true},"
                 + "{\"playerId\":\"offline-player\",\"className\":\"WARRIOR\",\"state\":\"ALIVE\",\"ready\":false,\"connected\":false}]}";
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, recovering));
+        manager.applyRoomState(roomState(recovering));
         Assert.assertEquals(MultiplayerManager.SessionState.RECOVERING, manager.getSessionState());
         Assert.assertFalse(manager.isRoomGameplayAllowed());
 
@@ -473,12 +473,12 @@ public class MultiplayerReconnectLifecycleTest {
                 MultiplayerManager.SessionState.RECOVERING, manager.getSessionState());
         Assert.assertFalse(manager.isRoomGameplayAllowed());
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE,
+        manager.applyRoomState(roomState(
                 recovering.replace("\"RECOVERING\"", "\"SUSPENDED\"")));
         Assert.assertEquals(MultiplayerManager.SessionState.SUSPENDED, manager.getSessionState());
         Assert.assertFalse(manager.isRoomGameplayAllowed());
 
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE,
+        manager.applyRoomState(roomState(
                 recovering.replace("\"RECOVERING\"", "\"PLAYING\"")));
         Assert.assertEquals(MultiplayerManager.SessionState.PLAYING, manager.getSessionState());
         Assert.assertTrue("Only the authoritative recovered PLAYING room state reopens gameplay",
@@ -498,7 +498,7 @@ public class MultiplayerReconnectLifecycleTest {
                 + "\"ownerId\":\"host-player\",\"memberCount\":1,\"maxPlayers\":4,"
                 + "\"allReady\":false,\"worldSnapshotReady\":true,\"seed\":12345,\"sequence\":0,"
                 + "\"members\":[{\"playerId\":\"host-player\",\"className\":\"HUNTRESS\",\"state\":\"ALIVE\",\"ready\":false,\"connected\":true}]}";
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, invalid));
+        manager.applyRoomState(roomState(invalid));
 
         Assert.assertFalse(manager.isRoomMember());
         Assert.assertEquals("INVALID_ROOM_LIFECYCLE_STATE", manager.getRoomLifecycleError());
@@ -534,7 +534,7 @@ public class MultiplayerReconnectLifecycleTest {
                 "{\"playerId\":\"host-player\",\"sessionToken\":\"lifecycle-session-token-0001\",\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
 
         String duplicateMembers = "{\"lifecycleVersion\":1,\"roomStatus\":\"LOBBY\",\"gameStatus\":\"LOBBY\",\"ownerId\":\"host-player\",\"memberCount\":2,\"maxPlayers\":4,\"allReady\":false,\"worldSnapshotReady\":true,\"seed\":12345,\"sequence\":0,\"members\":[{\"playerId\":\"host-player\",\"className\":\"HUNTRESS\",\"state\":\"ALIVE\",\"ready\":false,\"connected\":true},{\"playerId\":\"host-player\",\"className\":\"WARRIOR\",\"state\":\"ALIVE\",\"ready\":false,\"connected\":true}]}";
-        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, duplicateMembers));
+        manager.applyRoomState(roomState(duplicateMembers));
 
         Assert.assertFalse(manager.isRoomMember());
         Assert.assertEquals("INVALID_ROOM_MEMBER_FIELDS", manager.getRoomLifecycleError());
@@ -673,6 +673,143 @@ public class MultiplayerReconnectLifecycleTest {
         Assert.assertNull(unready.get("heroStateJson"));
         Assert.assertNull(MultiplayerManager.buildRoomReadyPayload(true, 12345L, 27L, "HUNTRESS", null));
     }
+
+    @Test
+    public void authoritativeCompetitiveModeOverridesLocalDefaultAndRejectsLaterModeDrift() {
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/authoritative-pvp/websocket",
+                "joining-player", transport, false);
+
+        manager.applyRoomState(roomStateForMode("PVP_ARENA"));
+
+        Assert.assertNull(manager.getRoomLifecycleError());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertTrue(manager.canApplyAuthoritativeGameMode("PVP_ARENA"));
+        Assert.assertFalse("A resolved server mode cannot silently drift", manager.canApplyAuthoritativeGameMode("DEATHMATCH"));
+
+        manager.setGameMode(new DeathmatchMode());
+        Assert.assertEquals("Local mode selection cannot override the accepted room mode",
+                "PVP_ARENA", manager.getGameMode().getModeName());
+
+        manager.applyRoomState(roomStateForMode("DEATHMATCH"));
+        Assert.assertEquals("GAME_MODE_MISMATCH", manager.getRoomLifecycleError());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+    }
+
+    @Test
+    public void unsupportedOrMissingServerModeFailsClosedWithoutChangingTheSelectedMode() {
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/invalid-mode/websocket",
+                "joining-player", transport, false);
+
+        manager.applyRoomState(roomStateForMode("SURVIVAL"));
+        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+
+        manager.applyRoomState(roomStateWithoutMode());
+        Assert.assertEquals("MISSING_GAME_MODE", manager.getRoomLifecycleError());
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+    }
+
+    @Test
+    public void authoritativeModeBindingResetsWhenASeparateSessionStarts() {
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport first = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/first-mode/websocket", "joining-player", first, false);
+        manager.applyRoomState(roomStateForMode("DEATHMATCH"));
+        Assert.assertEquals("DEATHMATCH", manager.getGameMode().getModeName());
+
+        manager.endSession();
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport second = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/second-mode/websocket", "joining-player", second, false);
+        manager.applyRoomState(roomStateForMode("COOP_DUNGEON"));
+
+        Assert.assertNull(manager.getRoomLifecycleError());
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+    }
+
+    @Test
+    public void matchStartBindsTheServerModeAndRejectsConflictingOrUnsupportedModes() {
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/match-start-mode/websocket",
+                "joining-player", transport, false);
+
+        manager.applyMatchStart(new NetworkMessage(MessageType.MATCH_START,
+                "{\"status\":\"PLAYING\",\"gameMode\":\"PVP_ARENA\"}"));
+
+        Assert.assertNull(manager.getRoomLifecycleError());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertEquals(MultiplayerManager.SessionState.PLAYING, manager.getSessionState());
+
+        manager.applyMatchStart(new NetworkMessage(MessageType.MATCH_START,
+                "{\"status\":\"PLAYING\",\"gameMode\":\"DEATHMATCH\"}"));
+        Assert.assertEquals("GAME_MODE_MISMATCH", manager.getRoomLifecycleError());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+
+        manager.endSession();
+        manager.setGameMode(new CoopMode());
+        RecordingInternetTransport unsupported = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/match-start-unsupported/websocket",
+                "joining-player", unsupported, false);
+        manager.applyMatchStart(new NetworkMessage(MessageType.MATCH_START,
+                "{\"status\":\"PLAYING\",\"gameMode\":\"SURVIVAL\"}"));
+        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+    }
+
+    @Test
+    public void matchEndResultCanBindTheModeFromItsServerAuthoredResult() {
+        manager.setGameMode(new CoopMode());
+        String result = "{\"gameMode\":\"PVP_ARENA\","
+                + "\"reason\":\"LAST_PLAYER_STANDING\","
+                + "\"winnerId\":\"winner\",\"draw\":false,\"scoreLimit\":null,"
+                + "\"tieBreak\":\"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC\","
+                + "\"scores\":["
+                + "{\"playerId\":\"winner\",\"kills\":0,\"deaths\":0,\"score\":0,\"state\":\"ALIVE\"},"
+                + "{\"playerId\":\"eliminated\",\"kills\":0,\"deaths\":1,\"score\":0,\"state\":\"SPECTATOR\"}]}";
+
+        Assert.assertTrue(manager.isValidMatchEndResult(result, "PVP_ARENA"));
+        Assert.assertFalse(manager.isValidMatchEndResult(result, "DEATHMATCH"));
+        Assert.assertTrue(manager.applyMatchEndResult(result, "PVP_ARENA"));
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+        Assert.assertTrue(manager.isMatchEnded());
+        Assert.assertEquals(MultiplayerManager.SessionState.ENDED, manager.getSessionState());
+    }
+
+    private static NetworkMessage roomState(String payload) {
+        JsonValue parsed = new JsonReader().parse(payload);
+        if (parsed != null && parsed.get("gameMode") == null) {
+            payload = payload.replace("\"lifecycleVersion\":1,",
+                    "\"lifecycleVersion\":1,\"gameMode\":\"COOP_DUNGEON\",");
+        }
+        return new NetworkMessage(MessageType.ROOM_STATE, payload);
+    }
+
+    private static NetworkMessage roomStateForMode(String mode) {
+        return new NetworkMessage(MessageType.ROOM_STATE,
+                "{\"lifecycleVersion\":1,\"gameMode\":\"" + mode + "\","
+                + "\"roomStatus\":\"LOBBY\",\"gameStatus\":\"LOBBY\","
+                + "\"ownerId\":\"room-owner\",\"memberCount\":1,\"maxPlayers\":" + ("DEATHMATCH".equals(mode) ? "6" : "4") + ","
+                + "\"allReady\":false,\"worldSnapshotReady\":false,"
+                + "\"seed\":12345,\"sequence\":0,"
+                + "\"members\":[{\"playerId\":\"room-owner\",\"className\":\"HUNTRESS\","
+                + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":true}]}");
+    }
+
+    private static NetworkMessage roomStateWithoutMode() {
+        return new NetworkMessage(MessageType.ROOM_STATE,
+                "{\"lifecycleVersion\":1,\"roomStatus\":\"LOBBY\",\"gameStatus\":\"LOBBY\","
+                + "\"ownerId\":\"room-owner\",\"memberCount\":1,\"maxPlayers\":4,"
+                + "\"allReady\":false,\"worldSnapshotReady\":false,"
+                + "\"seed\":12345,\"sequence\":0,"
+                + "\"members\":[{\"playerId\":\"room-owner\",\"className\":\"HUNTRESS\","
+                + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":true}]}");
+    }
+
     private void awaitSessionState(MultiplayerManager.SessionState expected) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 3000L;
         while (manager.getSessionState() != expected && System.currentTimeMillis() < deadline) Thread.sleep(5L);

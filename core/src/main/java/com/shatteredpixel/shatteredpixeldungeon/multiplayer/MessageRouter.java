@@ -2,6 +2,7 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
+import com.badlogic.gdx.utils.JsonWriter;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
@@ -522,6 +523,10 @@ public final class MessageRouter {
                     && isNonNegativeInteger(action.get("transitionPos"))
                     && isNonNegativeInteger(action.get("targetBranch"));
         }
+        if ("MATCH_END".equals(eventType)) {
+            return MultiplayerManager.getInstance().isValidMatchEndResult(
+                    action.toJson(JsonWriter.OutputType.json), stringValue(action.get("gameMode"), null));
+        }
         // These types deliberately fall back to a full snapshot rather than scalar application.
         return isSupportedSequencedEvent(eventType);
     }
@@ -621,11 +626,20 @@ public final class MessageRouter {
                 manager.requestResync(message.sequence);
                 return;
             }
-            if (!WorldSnapshot.markCurrentWorldApplied(message.sequence)) {
+            String resultJson = payload.toJson(JsonWriter.OutputType.json);
+            String resultMode = stringValue(payload.get("gameMode"), null);
+            if (!manager.isValidMatchEndResult(resultJson, resultMode)) {
                 manager.requestResync(message.sequence);
                 return;
             }
-            if (!manager.commitAppliedSequence(message.sequence)) manager.requestResync(message.sequence);
+            if (!manager.commitAppliedSequence(message.sequence)) {
+                manager.requestResync(message.sequence);
+                return;
+            }
+            if (!manager.applyMatchEndResult(resultJson, resultMode)) {
+                manager.rollbackAppliedSequence(message.sequence, message.sequence - 1L);
+                manager.requestResync(message.sequence);
+            }
         } catch (RuntimeException invalidMatchEnd) {
             manager.requestResync(message.sequence);
         }
@@ -672,12 +686,18 @@ public final class MessageRouter {
                     }
                 }
                 String attackerStatus = stringValue(action.get("attackerState"), "ALIVE");
-                if ("DEAD".equals(attackerStatus) || "SPECTATOR".equals(attackerStatus)) {
+                if ("DEAD".equals(attackerStatus) || "SPECTATOR".equals(attackerStatus)
+                        || "RESPAWNING".equals(attackerStatus)) {
                     applyPlayerDeath(eventAttackerId);
                 }
             }
 
-            if ("PLAYER_MOVED".equals(eventType)) {
+            if ("PLAYER_REVIVED".equals(eventType)) {
+                applyPlayerRevived(
+                        stringValue(action.get("playerId"), null),
+                        intValue(action.get("hp"), -1),
+                        stringValue(action.get("heroStateJson"), null));
+            } else if ("PLAYER_MOVED".equals(eventType)) {
                 String playerId = stringValue(action.get("playerId"), null);
                 int pos = intValue(action.get("pos"), -1);
                 if (playerId != null && playerId.equals(MultiplayerManager.getInstance().getLocalPlayerId())
@@ -693,7 +713,8 @@ public final class MessageRouter {
                 if ("PLAYER".equals(targetType) && targetId != null && hp >= 0) {
                     applyPlayerHp(targetId, hp);
                     String state = stringValue(action.get("targetState"), "ALIVE");
-                    if ("DEAD".equals(state) || "SPECTATOR".equals(state)) applyPlayerDeath(targetId);
+                    if ("DEAD".equals(state) || "SPECTATOR".equals(state)
+                            || "RESPAWNING".equals(state)) applyPlayerDeath(targetId);
 
                     // The accepted outcome carries the full native defender bundle. Apply it to
                     // remote replicas so class, equipment, talents, buffs, cooldown and Ankh state
@@ -842,12 +863,27 @@ public final class MessageRouter {
                 manager.requestResync(message.sequence);
                 return;
             }
+            JsonValue modeValue = root.get("gameMode");
+            final String snapshotMode = modeValue != null && modeValue.isString()
+                    ? modeValue.asString() : null;
+            if (!manager.canApplyAuthoritativeGameMode(snapshotMode)) {
+                manager.requestResync(message.sequence);
+                return;
+            }
+            JsonValue persistedMatchResult = root.get("matchResult");
+            final String matchResultJson = persistedMatchResult == null || persistedMatchResult.isNull()
+                    ? null : persistedMatchResult.toJson(JsonWriter.OutputType.json);
+            if (matchResultJson != null && (!persistedMatchResult.isObject()
+                    || !manager.isValidMatchEndResult(matchResultJson, snapshotMode))) {
+                manager.requestResync(message.sequence);
+                return;
+            }
 
             WorldSnapshot snapshot = new WorldSnapshot();
             snapshot.sequence = longValue(root.get("sequence"), message.sequence);
             snapshot.depth = intValue(root.get("depth"), 1);
             snapshot.dungeonSeed = longValue(root.get("seed"), 0L);
-            snapshot.gameMode = stringValue(root.get("gameMode"), "COOP_DUNGEON");
+            snapshot.gameMode = snapshotMode;
 
             JsonValue level = root.get("level");
             if (level != null && level.isObject()) {
@@ -975,11 +1011,24 @@ public final class MessageRouter {
                 }
             }
 
+            // The one-use Deathmatch respawn ticket is private to this snapshot recipient.
+            // It is not copied into the general snapshot model or forwarded to other players.
+            final String ownRespawnId = stringValue(root.get("ownRespawnId"), null);
             // All live-world mutations must run on the game/render thread. Parsing and
             // structural preflight above are safe on the transport thread.
             runOnCurrentSessionRenderThread(manager, () -> {
                 try {
                     if (WorldSnapshot.restoreWorld(snapshot)) {
+                        if (!manager.applyAuthoritativeGameMode(snapshotMode)) {
+                            WorldSnapshot.rollbackToLastApplied();
+                            manager.requestResync(snapshot.sequence);
+                            return;
+                        }
+                        if (matchResultJson != null && !manager.applyMatchEndResult(matchResultJson, snapshotMode)) {
+                            WorldSnapshot.rollbackToLastApplied();
+                            manager.requestResync(snapshot.sequence);
+                            return;
+                        }
                         applySnapshotPlayerReadiness(root.get("players"));
                         manager.markSnapshotApplied(snapshot.sequence);
                       manager.markWorldSynchronized();
@@ -987,6 +1036,9 @@ public final class MessageRouter {
                         if (manager.isFloorTransitionPending()) {
                             manager.markFloorTransitionComplete();
                             if (Dungeon.hero != null) Dungeon.hero.next();
+                        }
+                        if (ownRespawnId != null && !ownRespawnId.isEmpty()) {
+                            manager.tryDeathmatchRespawn(ownRespawnId);
                         }
                         if (manager.isLevelPublisher()) {
                             manager.publishPublisherRebase(false);
@@ -1103,6 +1155,20 @@ public final class MessageRouter {
                 if (!isValidSequencedEventAction(type, action)) {
                     manager.requestResync(sequence);
                     return;
+                }
+                if ("MATCH_END".equals(type)) {
+                    if (!manager.commitAppliedSequence(sequence)) {
+                        manager.requestResync(sequence);
+                        return;
+                    }
+                    String resultJson = action.toJson(JsonWriter.OutputType.json);
+                    String resultMode = stringValue(action.get("gameMode"), null);
+                    if (!manager.applyMatchEndResult(resultJson, resultMode)) {
+                        manager.rollbackAppliedSequence(sequence, sequence - 1L);
+                        manager.requestResync(sequence);
+                        return;
+                    }
+                    continue;
                 }
                 WorldSnapshot rollback = WorldSnapshot.captureLocalRollbackBaseline();
                 if (rollback == null) {
@@ -1231,7 +1297,9 @@ public final class MessageRouter {
                     if (targetBuffs != null) applyPlayerCombatBuffs(targetId, targetBuffs);
                 }
                 String state = stringValue(action.get("targetState"), "ALIVE");
-                if ("SPECTATOR".equals(state) || "DEAD".equals(state)) applyPlayerDeath(targetId);
+                if ("SPECTATOR".equals(state) || "DEAD".equals(state) || "RESPAWNING".equals(state)) {
+                    applyPlayerDeath(targetId);
+                }
             } else if ("MOB".equals(targetType) && targetId != null && hp >= 0) {
                 applyMobEvent(type, action);
             }
@@ -1276,18 +1344,10 @@ public final class MessageRouter {
             String playerId = stringValue(action.get("playerId"), stringValue(action.get("targetPlayerId"), null));
             if (playerId != null) applyPlayerDeath(playerId);
         } else if ("PLAYER_REVIVED".equals(type)) {
-            String playerId = stringValue(action.get("playerId"), null);
-            int hp = intValue(action.get("hp"), -1);
-            String heroStateJson = stringValue(action.get("heroStateJson"), null);
-            if (playerId != null && heroStateJson != null && !heroStateJson.isEmpty()) {
-                if (playerId.equals(MultiplayerManager.getInstance().getLocalPlayerId())) {
-                    WorldSnapshot.restoreRemoteHeroState(Dungeon.hero, heroStateJson);
-                } else {
-                    applyRemoteHeroState(playerId, heroStateJson);
-                }
-            } else if (playerId != null && hp >= 0) {
-                applyPlayerHp(playerId, hp);
-            }
+            applyPlayerRevived(
+                    stringValue(action.get("playerId"), null),
+                    intValue(action.get("hp"), -1),
+                    stringValue(action.get("heroStateJson"), null));
         } else if ("PLAYER_LEFT".equals(type)) {
             String playerId = stringValue(action.get("playerId"), null);
             if (playerId == null || playerId.isEmpty()) {
@@ -1407,6 +1467,7 @@ public final class MessageRouter {
                 }
             }
         } else if ("MATCH_END".equals(type)) {
+            // Terminal result is applied by handleEventBatchMessage after sequence commit.
         }
     }
 
@@ -1427,6 +1488,7 @@ public final class MessageRouter {
         remote.ht = remote.heroInstance.HT;
         remote.pos = remote.heroInstance.pos;
         remote.isAlive = remote.hp > 0;
+        if (remote.isAlive && remote.heroInstance.sprite != null) remote.heroInstance.sprite.revive();
         remote.heroClass = remote.heroInstance.heroClass == null ? remote.heroClass : remote.heroInstance.heroClass.name();
     }
 
@@ -1485,6 +1547,44 @@ public final class MessageRouter {
         }
         remote.hp = Math.max(0, hp);
         if (remote.heroInstance != null) remote.heroInstance.HP = remote.hp;
+    }
+
+    /** Applies one server-accepted revival identically for ACTION_ACCEPTED and EVENT_BATCH. */
+    private static void applyPlayerRevived(String playerId, int hp, String heroStateJson) {
+        if (playerId == null || playerId.isEmpty()) return;
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        if (heroStateJson != null && !heroStateJson.isEmpty()) {
+            if (playerId.equals(manager.getLocalPlayerId())) {
+                if (Dungeon.hero == null) {
+                    manager.requestResync(manager.getLastSequence());
+                    return;
+                }
+                int oldPos = Dungeon.hero.pos;
+                WorldSnapshot.restoreRemoteHeroState(Dungeon.hero, heroStateJson);
+                Dungeon.hero.ready = Dungeon.hero.HP > 0;
+                Dungeon.hero.curAction = null;
+                Dungeon.hero.lastAction = null;
+                if (Dungeon.hero.sprite != null && oldPos != Dungeon.hero.pos) {
+                    Dungeon.hero.sprite.move(oldPos, Dungeon.hero.pos);
+                }
+                if (Dungeon.hero.HP > 0) {
+                    if (Dungeon.hero.sprite != null) Dungeon.hero.sprite.revive();
+                    Dungeon.observe();
+                }
+            } else {
+                applyRemoteHeroState(playerId, heroStateJson);
+            }
+        } else if (hp >= 0) {
+            applyPlayerHp(playerId, hp);
+            if (hp > 0 && playerId.equals(manager.getLocalPlayerId()) && Dungeon.hero != null) {
+                Dungeon.hero.ready = true;
+                if (Dungeon.hero.sprite != null) Dungeon.hero.sprite.revive();
+            }
+        } else {
+            manager.requestResync(manager.getLastSequence());
+            return;
+        }
+        manager.completeDeathmatchRespawn(playerId);
     }
 
     private static void applyPlayerDeath(String playerId) {

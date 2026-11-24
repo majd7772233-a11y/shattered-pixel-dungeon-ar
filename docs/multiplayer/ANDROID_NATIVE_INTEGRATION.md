@@ -2,6 +2,12 @@
 
 > Baseline source commit: eb2075b3f09ca4779773140b7e6539a6655f6824. This page describes the observed Java/libGDX integration and Android adapter at that exact branch state. Re-open source before editing because line numbers and behavior can change.
 
+## Authoritative competitive mode binding
+
+The native client begins with a local default only as a pre-session choice. For lifecycle-v1 rooms, ROOM_STATE.gameMode resolves that choice from the Worker; MATCH_START, complete SNAPSHOT and MATCH_END must agree. Unsupported, missing or conflicting server mode data fails closed rather than falling back to Co-op. The resolution is frozen for the session and reset when a new session starts. MATCH_END may resolve a not-yet-bound mode only after its server result passes mode-aware validation and its event sequence commits.
+
+Automated coverage includes PvP/Deathmatch join from the default, mode drift and reset, MATCH_START, complete native SNAPSHOT restoration, missing/unsupported/conflicting snapshot modes, direct MATCH_END and EVENT_BATCH. See MultiplayerReconnectLifecycleTest and NativeCombatRuntimeIntegrationTest.
+
 ## 1. Integration principle
 
 The game remains a native Java/libGDX Shattered Pixel Dungeon application. Multiplayer code must orchestrate the existing engine rather than recreate its gameplay rules in a second simulation.
@@ -536,3 +542,12 @@ Current automated evidence is 172/172 core JVM tests and a successful forced `te
 
 The Android `MessageRouter` accepts the sequenced `PLAYER_LEFT` lifecycle event and removes the departed remote player from the multiplayer scene model. Room-state payloads continue to expose server-authoritative membership/life state. This work does not complete the lobby or gameplay UI; that remains Phase 20, followed by Phase 21 localization, responsive layout, RTL/LTR and accessibility work.
 LAN TCP guest admission preserves session/event ordering: after a valid HELLO, the host registers the guest for broadcast delivery, writes SESSION first, then flushes any queued lifecycle/world messages in order. This closes the race where a guest could receive SESSION and then miss a peer's immediate PLAYER_LEFT. The queue is bounded to 64 pending frames; overload fails the peer closed rather than growing without limit.
+
+
+### 4.12 Phase 18-B - native Deathmatch respawn client path (in progress)
+
+The client receives optional `ownRespawnId` only in its own recipient-filtered full SNAPSHOT. `MultiplayerManager.tryDeathmatchRespawn()` checks active Deathmatch state and a zero-HP local Hero, captures the native Hero snapshot/Buffs, and asks `Dungeon.level.randomRespawnCell(hero)` for a native safe cell. It restores full HP through existing `Hero.live()` behavior and sends the existing `NetworkActionType.REVIVE` with `revivalKind=DEATHMATCH_RESPAWN`, the exact UUID grant, native pre/post HP/HT/position/shield/Buff fields and unchanged Ankh counters.
+
+The manager holds a pre-respawn baseline and keeps `Hero.ready` false until a server-accepted `PLAYER_REVIVED` result is applied. Rejection restores the original native snapshot/position and HP zero. A still-pending recipient grant after reconnect retries the original immutable request envelope/requestId; it does not create a second action identity. `MessageRouter` applies `PLAYER_REVIVED` for both ACTION_ACCEPTED and sequenced EVENT_BATCH through one helper, restores the local or remote native Hero and only then clears the local pending ticket.
+
+`SPDLevelSnapshot` also serializes generated `Level.viewDistance` so the Worker can apply the same range in its competitive event/snapshot disclosure gate. This slice does not edit `Hero.java`, `Mob.java` or `WorldSnapshot.java`; it uses existing native `Hero.live()`/`Level.randomRespawnCell()` contracts. The Deathmatch `REVIVE` data map is serialized with `NativeCombatJson.strictWriter()` rather than LibGDX default Map serialization, ensuring quoted JSON keys and Worker-compatible payload bytes. Three headless JVM regressions exercise native safe-cell selection against the pre-respawn FOV, unchanged request ID/payload on retry, server rejection rollback to the dead position/HP, and mode/session/malformed-ticket gates. `NativeCombatRuntimeIntegrationTest` now passes 84/84; full Core JVM suite passes 249/249 across 24 reports, and forced Gradle `test assembleDebug --rerun-tasks` is BUILD SUCCESSFUL (58/58 tasks; Debug APK 35,264,467 bytes, SHA-256 `632C29771D5965C8AF612726EAA5A6C3724D998F381C86029131597D079F2977`). The present FOV filter does not hide static terrain, transitions or native level metadata because the protected `WorldSnapshot` validator/restore path requires the complete map matrix; full fog-of-war needs a coordinated native snapshot contract change. No emulator launch, in-game visual/render/animation run or physical two-client test is claimed; these remain deferred to Phase 23.

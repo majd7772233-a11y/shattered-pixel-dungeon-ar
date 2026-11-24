@@ -37,6 +37,8 @@ public final class SPDLevelSnapshot {
     public String levelClass = "";
     public int width;
     public int height;
+    /** Native Level view radius used by ShadowCaster for this generated level. */
+    public int viewDistance = 8;
     public int entrancePos;
     public int exitPos;
     public long seed;
@@ -255,6 +257,7 @@ public final class SPDLevelSnapshot {
         out.levelClass = level.getClass().getName();
         out.width = level.width();
         out.height = level.height();
+        out.viewDistance = Math.max(1, Math.min(64, level.viewDistance));
         out.entrancePos = level.entrance();
         out.exitPos = level.exit();
         out.seed = Dungeon.seedCurDepth();

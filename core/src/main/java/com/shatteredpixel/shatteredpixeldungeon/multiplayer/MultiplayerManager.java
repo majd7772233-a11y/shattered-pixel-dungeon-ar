@@ -5,6 +5,7 @@ import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import java.net.URLEncoder;
 import java.util.ArrayList;
@@ -52,12 +53,18 @@ public class MultiplayerManager implements TransportCallback {
    private Long authoritativeSeed;
    private String pendingUnblessedAnkhBeforeHeroStateJson;
    private String pendingUnblessedAnkhBeforeBuffsJson;
+   private volatile String pendingDeathmatchRespawnTicket;
+   private volatile String pendingDeathmatchRespawnRequestId;
+   private volatile String pendingDeathmatchRespawnBeforeHeroStateJson;
+   private volatile int pendingDeathmatchRespawnBeforePos = -1;
    private int pendingUnblessedAnkhDepth = -1;
    private int pendingUnblessedAnkhBranch = -1;
    private boolean pendingUnblessedAnkhWasLevelLocked;
    private volatile NetworkTransport activeTransport;
    private Supplier<InternetTransport> internetTransportFactory = InternetTransport::new;
    private GameMode currentGameMode = new CoopMode();
+   private boolean authoritativeGameModeResolved;
+   private volatile String matchResultJson;
    private volatile SessionState sessionState;
    private volatile String sessionError;
    private volatile int roomLifecycleVersion;
@@ -110,15 +117,148 @@ public class MultiplayerManager implements TransportCallback {
       return instance;
    }
 
-   public void setGameMode(GameMode mode) {
-      if (mode != null) {
-         this.currentGameMode = mode;
-      }
-
+   /** Local selection is allowed only before the server has fixed this session's mode. */
+   public synchronized void setGameMode(GameMode mode) {
+      if (mode == null) return;
+      if (this.authoritativeGameModeResolved && this.currentGameMode != null
+            && !this.currentGameMode.getModeName().equals(mode.getModeName())) return;
+      this.currentGameMode = mode;
    }
 
-   public GameMode getGameMode() {
+   public synchronized GameMode getGameMode() {
       return this.currentGameMode;
+   }
+
+   private static GameMode gameModeForName(String modeName) {
+      if ("COOP_DUNGEON".equals(modeName)) return new CoopMode();
+      if ("PVP_ARENA".equals(modeName)) return new PvPMode();
+      if ("DEATHMATCH".equals(modeName)) return new DeathmatchMode();
+      return null;
+   }
+
+   public synchronized boolean isSupportedAuthoritativeGameMode(String modeName) {
+      return gameModeForName(modeName) != null;
+   }
+
+   /** Preflight a server-provided mode without mutating the current session. */
+   public synchronized boolean canApplyAuthoritativeGameMode(String modeName) {
+      GameMode requested = gameModeForName(modeName);
+      if (requested == null) return false;
+      return !this.authoritativeGameModeResolved || this.currentGameMode != null
+            && requested.getModeName().equals(this.currentGameMode.getModeName());
+   }
+
+   /** Resolve the room mode once from server state; later mode drift is a protocol error. */
+   public synchronized boolean applyAuthoritativeGameMode(String modeName) {
+      GameMode requested = gameModeForName(modeName);
+      if (requested == null) return false;
+      if (this.authoritativeGameModeResolved) {
+         return this.currentGameMode != null
+               && requested.getModeName().equals(this.currentGameMode.getModeName());
+      }
+      this.currentGameMode = requested;
+      this.authoritativeGameModeResolved = true;
+      return true;
+   }
+
+   /** Returns the validated, server-authored terminal result for the current match, if any. */
+   public String getMatchResultJson() { return this.matchResultJson; }
+
+   public boolean isMatchEnded() {
+      return this.matchResultJson != null || this.sessionState == SessionState.ENDED;
+   }
+
+   /** Validates the complete competitive result without mutating session state. */
+   public synchronized boolean isValidMatchEndResult(String resultJson) {
+      return isValidMatchEndResult(resultJson, this.currentGameMode == null ? null : this.currentGameMode.getModeName());
+   }
+
+   /** Validates against a server-authored mode before that mode is committed locally. */
+   public synchronized boolean isValidMatchEndResult(String resultJson, String expectedMode) {
+      if (resultJson == null || resultJson.isEmpty() || !canApplyAuthoritativeGameMode(expectedMode)) return false;
+      try {
+         JsonValue result = new JsonReader().parse(resultJson);
+         if (result == null || !result.isObject()) return false;
+         String mode = jsonString(result.get("gameMode"));
+         String reason = jsonString(result.get("reason"));
+         String tieBreak = jsonString(result.get("tieBreak"));
+         JsonValue winnerValue = result.get("winnerId");
+         String winnerId = winnerValue == null || winnerValue.isNull() ? null : jsonString(winnerValue);
+         JsonValue drawValue = result.get("draw");
+         JsonValue scoreLimitValue = result.get("scoreLimit");
+         JsonValue scores = result.get("scores");
+         if (!("DEATHMATCH".equals(mode) || "PVP_ARENA".equals(mode))
+               || !mode.equals(expectedMode)
+               || !"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC".equals(tieBreak)
+               || winnerValue == null || drawValue == null || !drawValue.isBoolean()
+               || !(winnerValue.isNull() || winnerId != null && !winnerId.isEmpty())
+               || scores == null || !scores.isArray() || scores.size < 2
+               || scores.size > ("DEATHMATCH".equals(mode) ? 6 : 4)) return false;
+         String normalized = result.toString();
+         if (this.matchResultJson != null && !this.matchResultJson.equals(normalized)) return false;
+         boolean draw = drawValue.asBoolean();
+         if ("DEATHMATCH".equals(mode)) {
+            if (!"KILL_LIMIT_REACHED".equals(reason) || draw || winnerId == null
+                  || scoreLimitValue == null || !scoreLimitValue.isNumber() || scoreLimitValue.asDouble() != 10d) return false;
+         } else {
+            if (scoreLimitValue == null || !scoreLimitValue.isNull()) return false;
+            if ("LAST_PLAYER_STANDING".equals(reason)) {
+               if (draw || winnerId == null) return false;
+            } else if ("ALL_PLAYERS_ELIMINATED".equals(reason)) {
+               if (!draw || winnerId != null) return false;
+            } else return false;
+         }
+         java.util.HashSet<String> playerIds = new java.util.HashSet<>();
+         int aliveCount = 0;
+         boolean winnerFound = false;
+         boolean winnerReachedLimit = false;
+         for (JsonValue row = scores.child; row != null; row = row.next) {
+            if (!row.isObject()) return false;
+            String playerId = jsonString(row.get("playerId"));
+            int kills = jsonNonNegativeInt(row.get("kills"));
+            int deaths = jsonNonNegativeInt(row.get("deaths"));
+            int score = jsonNonNegativeInt(row.get("score"));
+            String state = jsonString(row.get("state"));
+            if (playerId == null || playerId.isEmpty() || !playerIds.add(playerId)
+                  || kills < 0 || deaths < 0 || score < 0
+                  || !("ALIVE".equals(state) || "SPECTATOR".equals(state)
+                     || "RESPAWNING".equals(state) || "DEAD".equals(state) || "LEFT".equals(state))) return false;
+            if ("ALIVE".equals(state)) aliveCount++;
+            if (playerId.equals(winnerId)) { winnerFound = true; winnerReachedLimit = kills >= 10; }
+         }
+         if ("DEATHMATCH".equals(mode)) return winnerFound && winnerReachedLimit;
+         if ("LAST_PLAYER_STANDING".equals(reason)) return winnerFound && aliveCount == 1;
+         return aliveCount == 0;
+      } catch (RuntimeException invalidResult) { return false; }
+   }
+
+   /** Applies a validated terminal result only after its sequenced event has been committed. */
+   public synchronized boolean applyMatchEndResult(String resultJson) {
+      return applyMatchEndResult(resultJson,
+            this.currentGameMode == null ? null : this.currentGameMode.getModeName());
+   }
+
+   public synchronized boolean applyMatchEndResult(String resultJson, String expectedMode) {
+      if (!isValidMatchEndResult(resultJson, expectedMode)
+            || !applyAuthoritativeGameMode(expectedMode)) return false;
+      String normalized = new JsonReader().parse(resultJson).toString();
+      if (this.matchResultJson != null) return this.matchResultJson.equals(normalized);
+      this.matchResultJson = normalized;
+      this.roomStatus = "ENDED";
+      this.sessionState = SessionState.ENDED;
+      this.notifyRoomLobbyStateChanged();
+      return true;
+   }
+
+   private static String jsonString(JsonValue value) {
+      return value != null && value.isString() ? value.asString() : null;
+   }
+
+   private static int jsonNonNegativeInt(JsonValue value) {
+      if (value == null || !value.isNumber()) return -1;
+      double number = value.asDouble();
+      return Double.isFinite(number) && number >= 0d && number <= Integer.MAX_VALUE
+            && number == Math.floor(number) ? (int) number : -1;
    }
 
    void setInternetTransportFactoryForTests(Supplier<InternetTransport> factory) {
@@ -440,6 +580,8 @@ public class MultiplayerManager implements TransportCallback {
       this.lastPublishedLevelKey = null;
       this.nativeWorldTurnCounter = 0L;
       this.authoritativeSeed = null;
+      this.matchResultJson = null;
+      this.authoritativeGameModeResolved = false;
       this.clearPendingUnblessedAnkhRevival();
       WorldSnapshot.clearAppliedSnapshot();
       this.activeTransport = transport;
@@ -551,6 +693,10 @@ public class MultiplayerManager implements TransportCallback {
       }
       remotePlayers.clear();
       pendingActions.clear();
+      pendingDeathmatchRespawnTicket = null;
+      pendingDeathmatchRespawnRequestId = null;
+      pendingDeathmatchRespawnBeforeHeroStateJson = null;
+      pendingDeathmatchRespawnBeforePos = -1;
       actorToServerEntityId.clear();
       serverEntityIdToActor.clear();
       sessionToken = null;
@@ -571,6 +717,8 @@ public class MultiplayerManager implements TransportCallback {
       lastPublishedLevelKey = null;
       nativeWorldTurnCounter = 0L;
       authoritativeSeed = null;
+      matchResultJson = null;
+      authoritativeGameModeResolved = false;
       clearPendingUnblessedAnkhRevival();
       WorldSnapshot.clearAppliedSnapshot();
    }
@@ -851,20 +999,51 @@ public class MultiplayerManager implements TransportCallback {
       }
    }
 
-   public void applyRoomState(NetworkMessage message) {
+   public synchronized void applyRoomState(NetworkMessage message) {
       if (message != null && message.payloadJson != null) {
+         JsonValue authoritativePayload;
+         try {
+            authoritativePayload = new JsonReader().parse(message.payloadJson);
+         } catch (RuntimeException malformedPayload) {
+            this.roomLifecycleError = "INVALID_ROOM_STATE";
+            notifyRoomLobbyStateChanged();
+            return;
+         }
+         if (authoritativePayload == null || !authoritativePayload.isObject()) {
+            this.roomLifecycleError = "INVALID_ROOM_STATE";
+            notifyRoomLobbyStateChanged();
+            return;
+         }
+         JsonValue incomingLifecycle = authoritativePayload.get("lifecycleVersion");
+         String incomingMode = null;
+         if (incomingLifecycle != null && incomingLifecycle.isNumber() && incomingLifecycle.asInt() >= 1) {
+            JsonValue modeValue = authoritativePayload.get("gameMode");
+            if (modeValue == null || !modeValue.isString() || modeValue.asString().trim().isEmpty()) {
+               this.roomLifecycleError = "MISSING_GAME_MODE";
+               notifyRoomLobbyStateChanged();
+               return;
+            }
+            incomingMode = modeValue.asString();
+            if (!canApplyAuthoritativeGameMode(incomingMode)) {
+               this.roomLifecycleError = isSupportedAuthoritativeGameMode(incomingMode)
+                     ? "GAME_MODE_MISMATCH" : "UNSUPPORTED_GAME_MODE";
+               notifyRoomLobbyStateChanged();
+               return;
+            }
+         }
          RoomLobbyState.apply(message);
          if (RoomLobbyState.getError() != null) {
             this.roomLifecycleError = RoomLobbyState.getError();
             return;
          }
+         if (incomingMode != null && !applyAuthoritativeGameMode(incomingMode)) {
+            this.roomLifecycleError = "GAME_MODE_MISMATCH";
+            notifyRoomLobbyStateChanged();
+            return;
+         }
          this.roomLifecycleError = null;
          try {
-            JsonValue payload = (new JsonReader()).parse(message.payloadJson);
-            if (payload == null || !payload.isObject()) {
-               return;
-            }
-
+            JsonValue payload = authoritativePayload;
             JsonValue lifecycle = payload.get("lifecycleVersion");
             if (lifecycle != null && lifecycle.isNumber()) {
                this.roomLifecycleVersion = lifecycle.asInt();
@@ -956,7 +1135,26 @@ public class MultiplayerManager implements TransportCallback {
       if (message != null && message.payloadJson != null) {
          try {
             JsonValue payload = (new JsonReader()).parse(message.payloadJson);
-            JsonValue status = payload == null ? null : payload.get("status");
+            if (payload == null || !payload.isObject()) throw new IllegalArgumentException("INVALID_MATCH_START");
+            JsonValue modeValue = payload.get("gameMode");
+            if (modeValue != null) {
+               if (!modeValue.isString() || !canApplyAuthoritativeGameMode(modeValue.asString())) {
+                  this.roomLifecycleError = modeValue.isString() && isSupportedAuthoritativeGameMode(modeValue.asString())
+                        ? "GAME_MODE_MISMATCH" : "UNSUPPORTED_GAME_MODE";
+                  notifyRoomLobbyStateChanged();
+                  return;
+               }
+               if (!applyAuthoritativeGameMode(modeValue.asString())) {
+                  this.roomLifecycleError = "GAME_MODE_MISMATCH";
+                  notifyRoomLobbyStateChanged();
+                  return;
+               }
+            } else if (this.roomLifecycleVersion >= 1 && !this.authoritativeGameModeResolved) {
+               this.roomLifecycleError = "MISSING_GAME_MODE";
+               notifyRoomLobbyStateChanged();
+               return;
+            }
+            JsonValue status = payload.get("status");
             if ("SUSPENDED".equals(this.roomStatus) || "RECOVERING".equals(this.roomStatus)
                     || "ENDED".equals(this.roomStatus) || "CLOSED".equals(this.roomStatus)) {
                return;
@@ -980,6 +1178,158 @@ public class MultiplayerManager implements TransportCallback {
 
    public String getLocalPlayerId() {
       return this.localPlayerId;
+   }
+
+   /**
+    * Consume a server-issued, player-private Deathmatch ticket by performing a native
+    * SPD respawn. Inventory and run progress remain untouched; the server validates the
+    * resulting native hero snapshot and consumes the ticket in the same transaction.
+    */
+   public synchronized void tryDeathmatchRespawn(String respawnId) {
+      if (respawnId == null || !respawnId.matches("(?i)[0-9a-f-]{36}")
+            || !this.isMultiplayerActive || this.activeTransport == null
+            || this.currentGameMode == null || !"DEATHMATCH".equals(this.currentGameMode.getModeName())
+            || Dungeon.hero == null || Dungeon.level == null) return;
+      if (respawnId.equals(this.pendingDeathmatchRespawnTicket)) {
+         String pendingRequestId = this.pendingDeathmatchRespawnRequestId;
+         NetworkMessage pendingRequest = pendingRequestId == null ? null : this.pendingActions.get(pendingRequestId);
+         if (pendingRequest != null && this.activeTransport != null) {
+            // The server still exposes the grant, so the exact request was not committed.
+            // Re-send the immutable original envelope with the same request ID for idempotent retry.
+            try { this.activeTransport.send(pendingRequest); } catch (RuntimeException ignored) { }
+            return;
+         }
+         // A transport/session reset may have discarded the old request receipt locally.
+         // Restore the pre-respawn baseline before trying the still-valid server ticket again.
+         this.rollbackPendingDeathmatchRespawn();
+      }
+      if (Dungeon.hero.HP != 0) return;
+      this.pendingDeathmatchRespawnTicket = respawnId;
+      this.pendingDeathmatchRespawnRequestId = null;
+
+      final Hero hero = Dungeon.hero;
+      final int oldPos = hero.pos;
+      String beforeJson = null;
+      int respawnPos = -1;
+      try {
+         beforeJson = SPDLevelSnapshot.currentHeroStateJson();
+         this.pendingDeathmatchRespawnBeforeHeroStateJson = beforeJson;
+         this.pendingDeathmatchRespawnBeforePos = oldPos;
+         JsonValue before = (new JsonReader()).parse(beforeJson);
+         String beforeBuffs = SPDLevelSnapshot.currentCombatBuffsJson(hero);
+         if (before == null || !before.isObject() || before.getInt("hp", -1) != 0
+               || before.getInt("ht", 0) != hero.HT || before.getInt("pos", -1) != oldPos
+               || beforeBuffs == null) throw new IllegalStateException("Invalid Deathmatch respawn pre-state");
+
+         respawnPos = Dungeon.level.randomRespawnCell(hero);
+         if (respawnPos < 0 || respawnPos >= Dungeon.level.length()
+               || !Dungeon.level.passable[respawnPos]
+               || (Char.hasProp(hero, Char.Property.LARGE) && !Dungeon.level.openSpace[respawnPos])) {
+            throw new IllegalStateException("No native safe respawn cell is available");
+         }
+
+         hero.pos = respawnPos;
+         hero.HP = hero.HT;
+         hero.ready = true;
+         hero.curAction = null;
+         hero.lastAction = null;
+         hero.live();
+         Dungeon.observe();
+
+         String afterJson = SPDLevelSnapshot.currentHeroStateJson();
+         JsonValue after = (new JsonReader()).parse(afterJson);
+         String afterBuffs = SPDLevelSnapshot.currentCombatBuffsJson(hero);
+         if (after == null || after.getInt("hp", 0) <= 0
+               || after.getInt("hp", 0) != after.getInt("ht", -1)
+               || after.getInt("pos", -1) != respawnPos || afterBuffs == null) {
+            throw new IllegalStateException("Native Deathmatch respawn did not produce a full-health state");
+         }
+
+         Map<String, Object> data = new HashMap<>();
+         data.put("revivalKind", "DEATHMATCH_RESPAWN");
+         data.put("respawnId", respawnId);
+         data.put("combatDepth", Dungeon.depth);
+         data.put("targetHpBefore", 0);
+         data.put("targetHtBefore", before.getInt("ht", hero.HT));
+         data.put("targetHp", after.getInt("hp", hero.HP));
+         data.put("targetHt", after.getInt("ht", hero.HT));
+         data.put("targetPosBefore", oldPos);
+         data.put("targetPosAfter", respawnPos);
+         data.put("targetShieldBefore", before.getInt("shielding", 0));
+         data.put("targetShieldAfter", after.getInt("shielding", 0));
+         data.put("targetBuffsBefore", beforeBuffs);
+         data.put("targetBuffs", afterBuffs);
+         data.put("ankhCountBefore", before.getInt("ankhCount", 0));
+         data.put("ankhCountAfter", after.getInt("ankhCount", 0));
+         data.put("blessedAnkhCountBefore", before.getInt("blessedAnkhCount", 0));
+         data.put("blessedAnkhCountAfter", after.getInt("blessedAnkhCount", 0));
+
+         String requestId = this.sendAction(NetworkActionType.REVIVE,
+               NativeCombatJson.strictWriter().toJson(data), afterJson);
+         if (requestId == null) throw new IllegalStateException("Deathmatch respawn action was not sent");
+         this.pendingDeathmatchRespawnRequestId = requestId;
+         // Keep gameplay input disabled until the server accepts PLAYER_REVIVED.
+         hero.ready = false;
+         if (hero.sprite != null && oldPos != respawnPos) hero.sprite.move(oldPos, respawnPos);
+      } catch (RuntimeException failure) {
+         int currentPos = hero.pos;
+         try {
+            if (beforeJson != null) WorldSnapshot.restoreRemoteHeroState(hero, beforeJson);
+         } catch (RuntimeException ignored) { }
+         hero.pos = oldPos;
+         if (hero.sprite != null && currentPos != oldPos) hero.sprite.move(currentPos, oldPos);
+         hero.HP = 0;
+         hero.ready = false;
+         hero.curAction = null;
+         hero.lastAction = null;
+         this.pendingDeathmatchRespawnTicket = null;
+         this.pendingDeathmatchRespawnRequestId = null;
+         this.pendingDeathmatchRespawnBeforeHeroStateJson = null;
+         this.pendingDeathmatchRespawnBeforePos = -1;
+         try { Dungeon.observe(); } catch (RuntimeException ignored) { }
+         this.requestResync(this.getLastSequence());
+      }
+   }
+
+   /** Called after the sequenced PLAYER_REVIVED event has been applied. */
+   public synchronized void completeDeathmatchRespawn(String playerId) {
+      if (playerId != null && playerId.equals(this.localPlayerId)) {
+         this.pendingDeathmatchRespawnTicket = null;
+         this.pendingDeathmatchRespawnRequestId = null;
+         this.pendingDeathmatchRespawnBeforeHeroStateJson = null;
+         this.pendingDeathmatchRespawnBeforePos = -1;
+      }
+   }
+
+   /** Restore the locally optimistic native respawn when the server rejects its one-use grant. */
+   private synchronized void rollbackPendingDeathmatchRespawn() {
+      String beforeJson = this.pendingDeathmatchRespawnBeforeHeroStateJson;
+      int beforePos = this.pendingDeathmatchRespawnBeforePos;
+      if (Dungeon.hero != null) {
+         int currentPos = Dungeon.hero.pos;
+         try {
+            if (beforeJson != null) WorldSnapshot.restoreRemoteHeroState(Dungeon.hero, beforeJson);
+         } catch (RuntimeException ignored) { }
+         if (beforePos >= 0) Dungeon.hero.pos = beforePos;
+         Dungeon.hero.HP = 0;
+         Dungeon.hero.ready = false;
+         Dungeon.hero.curAction = null;
+         Dungeon.hero.lastAction = null;
+         if (Dungeon.hero.sprite != null && currentPos != Dungeon.hero.pos) {
+            Dungeon.hero.sprite.move(currentPos, Dungeon.hero.pos);
+         }
+         try { Dungeon.observe(); } catch (RuntimeException ignored) { }
+      }
+      this.pendingDeathmatchRespawnTicket = null;
+      this.pendingDeathmatchRespawnRequestId = null;
+      this.pendingDeathmatchRespawnBeforeHeroStateJson = null;
+      this.pendingDeathmatchRespawnBeforePos = -1;
+   }
+
+   private synchronized void clearRejectedDeathmatchRespawn(String requestId) {
+      if (requestId != null && requestId.equals(this.pendingDeathmatchRespawnRequestId)) {
+         this.rollbackPendingDeathmatchRespawn();
+      }
    }
 
    public void beginUnblessedAnkhRevival() {
@@ -1446,6 +1796,7 @@ public class MultiplayerManager implements TransportCallback {
                   }
 
                   NetworkMessage rejected = (NetworkMessage)this.pendingActions.remove(message.requestId);
+                   this.clearRejectedDeathmatchRespawn(message.requestId);
                   boolean rejectedNativeTurn = false;
                   if (rejected != null && rejected.messageType == MessageType.LEVEL_DATA && rejected.payloadJson != null) {
                      try {

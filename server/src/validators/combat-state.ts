@@ -439,7 +439,7 @@ export function isValidNativeHeroStateJson(value: unknown, expected: {
 export function mergeNativeHeroState(previousValue: unknown, reportedValue: unknown, expected: {
   hp: number; ht: number; pos: number; shielding: number;
 }, targetBuffsValue: unknown, allowBlessedAnkhConsumption = false, preserveCooldown = true,
-preserveInventory = true, preserveRunProgress = true): string | null {
+preserveInventory = true, preserveRunProgress = true, forcePreserveRunProgress = false): string | null {
   if (typeof previousValue !== "string" || typeof reportedValue !== "string"
     || typeof targetBuffsValue !== "string") return null;
   let previous: any, reported: any, buffs: any;
@@ -458,7 +458,8 @@ preserveInventory = true, preserveRunProgress = true): string | null {
   }
   const blessedAnkhConsumed = allowBlessedAnkhConsumption && hasValidBlessedAnkhConsumption(previous, reported);
   const inventoryAccepted = blessedAnkhConsumed || !preserveInventory;
-  const runProgressAccepted = previous.runProgressBundle === undefined || !preserveRunProgress;
+  const runProgressAccepted = forcePreserveRunProgress
+    ? false : previous.runProgressBundle === undefined || !preserveRunProgress;
   const merged: any = {
     ...previous,
     hp: expected.hp,

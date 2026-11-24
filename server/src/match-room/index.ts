@@ -489,7 +489,7 @@ export class MatchRoom extends MatchRoomMessages {
           ? this.isRoomMember(playerId)
           : hasCompleteNativeLevelSnapshot(this.getCurrentLevelSnapshot());
         if (shouldPreflightSnapshot) {
-          this.buildSnapshotMessage(lifecycleEnabled ? "SERVER" : null);
+          this.preflightSnapshotDelivery(lifecycleEnabled ? "SERVER" : null);
         }
       });
     } catch (error) {

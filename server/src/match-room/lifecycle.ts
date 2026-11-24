@@ -217,9 +217,9 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       if (socket === excludeWs) continue;
       try {
         const session = socket.deserializeAttachment() as SessionData | null;
-        if (!session?.playerId || !this.isRoomMember(String(session.playerId))) continue;
+        if (!session?.playerId || !session.sessionToken || !this.isRoomMember(String(session.playerId))) continue;
         const row = this.sql.exec(
-          "SELECT session_token FROM players WHERE player_id = ?", session.playerId
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", session.playerId
         ).toArray()[0];
         if (!row || String(row.session_token || "") !== String(session.sessionToken || "")) continue;
         this.sendRoomSocketMessage(socket, serialized);
@@ -381,7 +381,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           this.setRoomMeta(ROOM_READY_PREFIX + session.playerId, JSON.stringify({ ready: false, seed: this.matchSeed, sequence: this.currentSequence }));
           this.sql.exec("UPDATE players SET ready = 0, connected = 1 WHERE player_id = ?", session.playerId);
           // Reject membership before commit if the resulting authoritative room snapshot is too large.
-          this.buildSnapshotMessage("SERVER");
+          this.preflightSnapshotDelivery("SERVER");
         });
       } catch (error) {
         this.sendLifecycleError(ws, msg, error instanceof Error ? error.message : "ROOM_JOIN_FAILED");
@@ -475,7 +475,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           sequence: this.currentSequence
         }));
         // Hero/READY state contributes to every room SNAPSHOT; enforce its size before committing it.
-        this.buildSnapshotMessage("SERVER");
+        this.preflightSnapshotDelivery("SERVER");
       });
       this.sendLifecycleAck(ws, msg, "READY");
       this.broadcastToRoomMembers({
@@ -570,7 +570,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           this.setRoomMeta("roomStartedAt", String(Date.now()));
           this.persistEventLogState();
           // Prove the exact PLAYING room snapshot fits before committing the lifecycle transition.
-          this.buildSnapshotMessage("SERVER");
+          this.preflightSnapshotDelivery("SERVER");
         });
       } catch (error) {
         this.gameStatus = "LOBBY";
@@ -774,6 +774,25 @@ export class MatchRoomLifecycle extends MatchRoomActions {
   }
 
   protected broadcastRoomSnapshot(): void {
-    this.broadcastSerializedToRoomMembers(this.buildSnapshotMessage("SERVER"));
+    // Co-op has a shared visibility model: preserve its single compact broadcast path.
+    // Only competitive modes require independently filtered snapshots per recipient.
+    if (this.gameMode !== "PVP_ARENA" && this.gameMode !== "DEATHMATCH") {
+      this.broadcastSerializedToRoomMembers(this.buildSnapshotMessage("SERVER"));
+      return;
+    }
+    for (const socket of this.state.getWebSockets()) {
+      try {
+        const session = socket.deserializeAttachment() as SessionData | null;
+        if (!session?.playerId || !session.sessionToken || !this.isRoomMember(String(session.playerId))) continue;
+        const row = this.sql.exec(
+          "SELECT session_token FROM players WHERE player_id = ? AND connected = 1", session.playerId
+        ).toArray()[0];
+        if (!row || String(row.session_token || "") !== String(session.sessionToken || "")) continue;
+        const message = this.gameMode === "PVP_ARENA" || this.gameMode === "DEATHMATCH"
+          ? this.buildSnapshotMessage("SERVER", this.currentDepth, true, undefined, session.playerId)
+          : this.buildSnapshotMessage("SERVER");
+        this.sendRoomSocketMessage(socket, message);
+      } catch (_) {}
+    }
   }
 }
