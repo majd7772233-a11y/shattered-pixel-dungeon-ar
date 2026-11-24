@@ -1017,6 +1017,268 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     });
   });
 
+  it("serializes competing player-target attacks from three real WebSocketPair clients", async () => {
+    const roomName = "phase18b-real-websocket-target-lock-race";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const baseUrl = "https://match.test/room/" + roomName + "/websocket";
+    const playerIds = {
+      first: "phase18b-ws-race-attacker-first",
+      second: "phase18b-ws-race-attacker-second",
+      defender: "phase18b-ws-race-defender"
+    };
+
+    const waitForMessage = (socket, predicate, description) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.removeEventListener("message", listener);
+        reject(new Error("Timed out waiting for " + description));
+      }, 5000);
+      const listener = event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        if (!predicate(message)) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", listener);
+        resolve(message);
+      };
+      socket.addEventListener("message", listener);
+    });
+
+    const watchSocket = socket => {
+      const messages = [];
+      const waiters = [];
+      socket.addEventListener("message", event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        messages.push(message);
+        for (let index = waiters.length - 1; index >= 0; index--) {
+          const waiter = waiters[index];
+          if (!waiter.predicate(message)) continue;
+          clearTimeout(waiter.timeout);
+          waiters.splice(index, 1);
+          waiter.resolve(message);
+        }
+      });
+      return {
+        messages,
+        waitFor(predicate, description) {
+          const existing = messages.find(predicate);
+          if (existing) return Promise.resolve(existing);
+          return new Promise((resolve, reject) => {
+            const waiter = { predicate, resolve, reject, timeout: null };
+            waiter.timeout = setTimeout(() => {
+              const index = waiters.indexOf(waiter);
+              if (index >= 0) waiters.splice(index, 1);
+              reject(new Error("Timed out waiting for " + description));
+            }, 5000);
+            waiters.push(waiter);
+          });
+        }
+      };
+    };
+
+    const connectPlayer = async playerId => {
+      const response = await stub.fetch(new Request(
+        baseUrl + "?lifecycle=1&playerId=" + encodeURIComponent(playerId),
+        { headers: { Upgrade: "websocket" } }
+      ));
+      expect(response.status).toBe(101);
+      const socket = response.webSocket;
+      expect(socket).toBeTruthy();
+      socket.accept();
+      const welcome = await waitForMessage(socket, message => message.messageType === "SESSION", "SESSION for " + playerId);
+      const session = JSON.parse(welcome.payloadJson);
+      expect(session.playerId).toBe(playerId);
+      expect(session.sessionToken).toBeTruthy();
+      return { socket, session, inbox: watchSocket(socket) };
+    };
+
+    const first = await connectPlayer(playerIds.first);
+    const second = await connectPlayer(playerIds.second);
+    const defender = await connectPlayer(playerIds.defender);
+    const connections = [first, second, defender];
+
+    try {
+      const heroFor = pos => ({
+        hp: 20, ht: 20, pos, shielding: 0, cooldown: 1, buffCount: 0,
+        combatBundle: JSON.stringify({
+          id: 21 + pos, time: 10, lvl: 1, exp: 0, subClass: "NONE",
+          STR: 10, HP: 20, HT: 20, pos, items: "native-inventory", buffs: [],
+          talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
+        }),
+        inventoryBundle: "native-inventory",
+        inventoryItemsJson: "[]", quickslotsJson: "[]",
+        notesBundle: "notes", questStateBundle: "quests",
+        ankhCount: 0, blessedAnkhCount: 0, gold: 0, alchemyEnergy: 5,
+        ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
+      });
+      const heroStates = new Map([
+        [playerIds.first, heroFor(9)],
+        [playerIds.second, heroFor(12)],
+        [playerIds.defender, heroFor(10)]
+      ]);
+      const levelSnapshot = {
+        schemaVersion: 1, depth: 1, width: 32, height: 32, viewDistance: 8, branch: 0,
+        entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
+        levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+        heroStateJson: "{}",
+        nativeLevelMetadataBundle: "{}",
+        tiles: Array.from({ length: 1024 }, (_, pos) => ({
+          pos, terrain: 1, passable: true, solid: false, pit: false, losBlocking: false,
+          flammable: false, secret: false, avoid: false, water: false,
+          discoverable: false, openSpace: false
+        })),
+        transitions: [], heaps: [], traps: [], blobs: [], plants: [], mobs: [],
+        visitedPositions: [], mappedPositions: []
+      };
+
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        instance.gameMode = "DEATHMATCH";
+        instance.gameStatus = "PLAYING";
+        instance.currentDepth = 1;
+        instance.currentSequence = 0;
+        instance.worldTime = 0;
+        instance.matchSeed = 123456;
+
+        const attachedSessions = state.getWebSockets().map(socket => socket.deserializeAttachment());
+        expect(attachedSessions).toHaveLength(3);
+        for (const connection of connections) {
+          expect(attachedSessions).toContainEqual({
+            playerId: connection.session.playerId,
+            sessionToken: connection.session.sessionToken
+          });
+        }
+
+        sql.exec("INSERT INTO levels (depth,width,height,entrance_pos,exit_pos,seed) VALUES (?,?,?,?,?,?) ON CONFLICT(depth) DO UPDATE SET width=excluded.width,height=excluded.height,entrance_pos=excluded.entrance_pos,exit_pos=excluded.exit_pos,seed=excluded.seed",
+          1, 32, 32, 0, 1023, 123456);
+        for (const [playerId, pos] of [
+          [playerIds.first, 9], [playerIds.second, 12], [playerIds.defender, 10]
+        ]) {
+          sql.exec("UPDATE players SET pos=?,hp=20,ht=20,state='ALIVE',connected=1,kills=0,deaths=0,score=0 WHERE player_id=?",
+            pos, playerId);
+        }
+        sql.exec("DELETE FROM level_tiles WHERE depth=?", 1);
+        for (const tile of levelSnapshot.tiles) {
+          sql.exec("INSERT INTO level_tiles (depth,pos,terrain,passable,solid,pit,los_blocking) VALUES (?,?,?,?,?,?,?)",
+            1, tile.pos, String(tile.terrain), 1, 0, 0, 0);
+        }
+
+        const metadata = [
+          ["roomLifecycleVersion", "1"],
+          ["roomCreated", "1"],
+          ["roomClosed", "0"],
+          ["roomLifecycleState", "PLAYING"],
+          ["roomOwnerId", playerIds.first],
+          ["roomCapacity", "6"],
+          ["gameMode", "DEATHMATCH"],
+          ["gameStatus", "PLAYING"],
+          ["depth", "1"],
+          ["worldTime", "0"],
+          ["currentSequence", "0"],
+          ["seed", "123456"],
+          ["levelPublisher", playerIds.defender],
+          ["levelPublisherTerm", "1"],
+          ["levelPublisherReadyTerm", "1"],
+          ["levelSnapshot:1", JSON.stringify(levelSnapshot)]
+        ];
+        for (const [key, value] of metadata) {
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, value);
+        }
+        for (const [index, playerId] of [playerIds.first, playerIds.second, playerIds.defender].entries()) {
+          const role = index === 0 ? "OWNER" : "PLAYER";
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "roomMember:" + playerId, JSON.stringify({ joinedAt: index + 1, role }));
+          sql.exec("INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "heroState:" + playerId, JSON.stringify(heroStates.get(playerId)));
+        }
+
+        expect(sql.exec("SELECT COUNT(*) AS count FROM level_tiles WHERE depth=?", 1).toArray()[0].count).toBe(1024);
+      });
+
+      const firstRequestId = "phase18b-ws-race-first-attack-001";
+      const secondRequestId = "phase18b-ws-race-second-attack-002";
+      const bowBundle = JSON.stringify({ item: {
+        __className: "com.shatteredpixel.shatteredpixeldungeon.items.weapon.melee.MeleeWeapon",
+        multiplayer_item_id: "phase18b-ws-race-shared-test-weapon", augment: "NONE"
+      }});
+      const attackEnvelope = (requestId, attackerId, attackerPos) => {
+        const attackerStateJson = JSON.stringify(heroStates.get(attackerId));
+        const defenderStateJson = JSON.stringify(heroStates.get(playerIds.defender));
+        const payload = {
+          action: "ATTACK",
+          data: {
+            targetType: "PLAYER", targetId: playerIds.defender, attackerPos,
+            attackerStateBefore: attackerStateJson,
+            targetHeroStateBefore: defenderStateJson,
+            attackWeaponMode: "EQUIPPED", attackWeaponBundle: bowBundle,
+            damageMultiplier: 1, damageBonus: 0, accuracyMultiplier: 1
+          },
+          heroStateJson: attackerStateJson
+        };
+        return JSON.stringify({
+          protocolVersion: "1.0.0", messageType: "ACTION", requestId,
+          payloadJson: JSON.stringify(payload)
+        });
+      };
+
+      first.socket.send(attackEnvelope(firstRequestId, playerIds.first, 9));
+      second.socket.send(attackEnvelope(secondRequestId, playerIds.second, 12));
+
+      const delegatedRequest = await defender.inbox.waitFor(
+        message => message.messageType === "COMBAT_REQUEST",
+        "the one delegated COMBAT_REQUEST on the defender socket"
+      );
+      const winnerRequestId = delegatedRequest.requestId;
+      expect([firstRequestId, secondRequestId]).toContain(winnerRequestId);
+      expect(JSON.parse(delegatedRequest.payloadJson)).toMatchObject({
+        attackerId: winnerRequestId === firstRequestId ? playerIds.first : playerIds.second,
+        targetType: "PLAYER",
+        targetPlayerId: playerIds.defender
+      });
+
+      const losingRequestId = winnerRequestId === firstRequestId ? secondRequestId : firstRequestId;
+      const losingAttacker = winnerRequestId === firstRequestId ? second : first;
+      const losingError = await losingAttacker.inbox.waitFor(
+        message => message.messageType === "ERROR" && message.requestId === losingRequestId,
+        "NATIVE_COMBAT_ALREADY_PENDING for the losing attacker"
+      );
+      expect(JSON.parse(losingError.payloadJson).error).toBe("NATIVE_COMBAT_ALREADY_PENDING");
+      expect(defender.inbox.messages.filter(message => message.messageType === "COMBAT_REQUEST")).toHaveLength(1);
+
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        const winningAttackerId = winnerRequestId === firstRequestId ? playerIds.first : playerIds.second;
+        const losingPlayerId = winnerRequestId === firstRequestId ? playerIds.second : playerIds.first;
+        const pendingRows = sql.exec("SELECT key,value FROM room_meta WHERE key LIKE 'pendingCombat:%'").toArray();
+        expect(pendingRows).toHaveLength(1);
+        const pending = JSON.parse(pendingRows[0].value);
+        expect(pending).toMatchObject({
+          requestId: winnerRequestId,
+          attackerId: winningAttackerId,
+          authorityId: playerIds.defender,
+          targetType: "PLAYER",
+          targetId: playerIds.defender,
+          targetLockKey: "PLAYER:" + playerIds.defender
+        });
+        expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "pendingCombatAttacker:" + winningAttackerId).toArray()[0].value)
+          .toBe(winnerRequestId);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "pendingCombatTarget:PLAYER:" + playerIds.defender).toArray()[0].value)
+          .toBe(winnerRequestId);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "pendingCombatAttacker:" + losingPlayerId).toArray())
+          .toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "pendingCombat:" + losingRequestId).toArray())
+          .toHaveLength(0);
+        expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(0);
+        expect(instance.currentSequence).toBe(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key='currentSequence'").toArray()[0].value).toBe("0");
+      });
+    } finally {
+      for (const connection of connections) {
+        try { connection.socket.close(1000, "test complete"); } catch (_) {}
+      }
+    }
+  });
   it("binds a reconnect socket to the authenticated token owner and rejects identity takeover", async () => {
     const roomId = env.MATCH_ROOM.idFromName("phase12a-session-token-owner-binding");
     const stub = env.MATCH_ROOM.get(roomId);
