@@ -909,6 +909,293 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     });
   });
 
+  it("hands publisher authority to a replacement over real WebSocketPair clients and rejects stale former-publisher results after successor recovery", async () => {
+    const roomName = "phase18b-real-websocket-publisher-handoff";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const baseUrl = "https://match.test/room/" + roomName + "/websocket";
+    const ids = {
+      oldPublisher: "phase18b-handoff-z-old-publisher",
+      nextPublisher: "phase18b-handoff-a-next-publisher",
+      attacker: "phase18b-handoff-b-attacker"
+    };
+    const requestId = "phase18b-handoff-pending-mob-combat-001";
+    const entityId = "phase18b-handoff-rat-entity-0001";
+    const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
+
+    const waitForMessage = (socket, predicate, description) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.removeEventListener("message", listener);
+        reject(new Error("Timed out waiting for " + description));
+      }, 5000);
+      const listener = event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        if (!predicate(message)) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", listener);
+        resolve(message);
+      };
+      socket.addEventListener("message", listener);
+    });
+
+    const watchSocket = socket => {
+      const messages = [];
+      const waiters = [];
+      socket.addEventListener("message", event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        messages.push(message);
+        for (let index = waiters.length - 1; index >= 0; index--) {
+          const waiter = waiters[index];
+          if (!waiter.predicate(message)) continue;
+          clearTimeout(waiter.timeout);
+          waiters.splice(index, 1);
+          waiter.resolve(message);
+        }
+      });
+      return {
+        messages,
+        waitFor(predicate, description) {
+          const existing = messages.find(predicate);
+          if (existing) return Promise.resolve(existing);
+          return new Promise((resolve, reject) => {
+            const waiter = { predicate, resolve, reject, timeout: null };
+            waiter.timeout = setTimeout(() => {
+              const index = waiters.indexOf(waiter);
+              if (index >= 0) waiters.splice(index, 1);
+              reject(new Error("Timed out waiting for " + description));
+            }, 5000);
+            waiters.push(waiter);
+          });
+        }
+      };
+    };
+
+    const connectPlayer = async (playerId, reconnectToken = null) => {
+      const headers = { Upgrade: "websocket" };
+      if (reconnectToken) headers.Authorization = "Bearer " + reconnectToken;
+      const response = await stub.fetch(new Request(
+        baseUrl + "?lifecycle=1&playerId=" + encodeURIComponent(playerId),
+        { headers }
+      ));
+      expect(response.status).toBe(101);
+      const socket = response.webSocket;
+      expect(socket).toBeTruthy();
+      socket.accept();
+      const welcome = await waitForMessage(socket, message => message.messageType === "SESSION", "SESSION for " + playerId);
+      const session = JSON.parse(welcome.payloadJson);
+      expect(session.playerId).toBe(playerId);
+      expect(session.sessionToken).toBeTruthy();
+      return { socket, session, inbox: watchSocket(socket) };
+    };
+
+    const connections = [];
+    const oldPublisher = await connectPlayer(ids.oldPublisher);
+    connections.push(oldPublisher);
+    const nextPublisher = await connectPlayer(ids.nextPublisher);
+    connections.push(nextPublisher);
+    const attacker = await connectPlayer(ids.attacker);
+    connections.push(attacker);
+
+    const heroFor = (pos, actorId) => ({
+      hp: 9, ht: 20, pos, shielding: 0, gold: 0, alchemyEnergy: 5,
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
+      cooldown: 1,
+      combatBundle: JSON.stringify({
+        id: actorId, time: 10, lvl: 1, exp: 0, subClass: "NONE", STR: 10,
+        HP: 9, HT: 20, pos, items: "native-inventory", buffs: [],
+        talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
+      }),
+      buffCount: 0
+    });
+    const heroStates = new Map([
+      [ids.oldPublisher, heroFor(9, 31)],
+      [ids.nextPublisher, heroFor(10, 32)],
+      [ids.attacker, heroFor(12, 33)]
+    ]);
+    const mobBundle = JSON.stringify({
+      mob: { __className: ratClass, id: 7, time: 9, HP: 20, HT: 20, pos: 25, max_lvl: 29, buffs: [] }
+    });
+    const savedMob = {
+      mobId: 7, entityId, name: "Rat", pos: 25, hp: 20, ht: 20, shielding: 0,
+      state: "Hunting", serializedBundle: mobBundle, buffs: [],
+      defenseSkill: 5, baseSpeed: 1, effectiveSpeed: 1, cooldown: 0,
+      targetCell: -1, targetType: "NONE", targetEntityId: "",
+      enemySeen: false, alerted: false, rewardClassName: ratClass,
+      rewardEligible: true, rewardExp: 2, rewardMaxLevel: 29,
+      rewardSpawningWeight: 1, rewardMonkEnergy: 1
+    };
+    const levelSnapshot = {
+      schemaVersion: 1, depth: 1, width: 32, height: 32, branch: 0,
+      entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
+      levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+      heroStateJson: JSON.stringify(heroStates.get(ids.oldPublisher)), nativeLevelMetadataBundle: "native-level-metadata",
+      tiles: Array.from({ length: 1024 }, (_, pos) => ({
+        pos, terrain: 1, passable: true, solid: false, pit: false, losBlocking: false,
+        flammable: false, secret: false, avoid: false, water: false,
+        discoverable: false, openSpace: false
+      })),
+      transitions: [], heaps: [], traps: [], blobs: [], plants: [],
+      mobs: [savedMob], visitedPositions: [], mappedPositions: []
+    };
+
+    try {
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        instance.gameMode = "COOP_DUNGEON";
+        instance.gameStatus = "PLAYING";
+        instance.currentDepth = 1;
+        instance.currentSequence = 0;
+        instance.worldTime = 0;
+        instance.matchSeed = 123456;
+
+        const attachedSessions = state.getWebSockets().map(socket => socket.deserializeAttachment());
+        expect(attachedSessions).toHaveLength(3);
+        for (const connection of connections) {
+          expect(attachedSessions).toContainEqual({
+            playerId: connection.session.playerId,
+            sessionToken: connection.session.sessionToken
+          });
+        }
+
+        for (const playerId of Object.values(ids)) {
+          const hero = heroStates.get(playerId);
+          sql.exec("UPDATE players SET class_name='WARRIOR',pos=?,hp=?,ht=?,state='ALIVE',connected=1 WHERE player_id=?",
+            hero.pos, hero.hp, hero.ht, playerId);
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "heroState:" + playerId, JSON.stringify(hero)
+          );
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "roomMember:" + playerId,
+            JSON.stringify({ joinedAt: playerId === ids.oldPublisher ? 1 : playerId === ids.nextPublisher ? 2 : 3,
+              role: playerId === ids.attacker ? "OWNER" : "PLAYER" })
+          );
+        }
+        sql.exec("DELETE FROM mobs WHERE depth = ?", 1);
+        sql.exec(
+          "INSERT INTO mobs (mob_id,depth,name,pos,hp,ht,state) VALUES (?,?,?,?,?,?,?)",
+          7, 1, "Rat", 25, 20, 20, "HUNTING"
+        );
+        const metadata = [
+          ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomClosed", "0"],
+          ["roomLifecycleState", "PLAYING"], ["roomOwnerId", ids.attacker],
+          ["roomCapacity", "6"], ["gameMode", "COOP_DUNGEON"],
+          ["levelPublisher", ids.oldPublisher], ["levelPublisherTerm", "4"],
+          ["levelPublisherReadyTerm", "4"], ["worldTime", "0"], ["depth", "1"],
+          ["levelSnapshot:1", JSON.stringify(levelSnapshot)],
+          ["pendingCombat:" + requestId, JSON.stringify({
+            requestId, attackerId: ids.attacker, authorityId: ids.oldPublisher,
+            targetType: "MOB", targetId: entityId, targetEntityId: entityId,
+            targetLockKey: "MOB:" + entityId, depth: 1, attackerPos: 12, targetPos: 25,
+            createdAt: Date.now()
+          })],
+          ["pendingCombatAttacker:" + ids.attacker, requestId],
+          ["pendingCombatTarget:MOB:" + entityId, requestId],
+          ["nativeMutationPending:" + ids.oldPublisher, JSON.stringify({
+            playerId: ids.oldPublisher, requestId: "old-publisher-native-mutation", actionType: "ATTACK"
+          })]
+        ];
+        for (const [key, value] of metadata) {
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, value
+          );
+        }
+      });
+
+      oldPublisher.socket.close(1000, "publisher disconnected");
+      const [replacementSnapshot, authorityChange, attackerError] = await Promise.all([
+        nextPublisher.inbox.waitFor(message => message.messageType === "SNAPSHOT", "replacement publisher snapshot"),
+        nextPublisher.inbox.waitFor(message => message.messageType === "LEVEL_PUBLISHER_CHANGED"
+          && JSON.parse(message.payloadJson).term === 5, "publisher term 5 notification"),
+        attacker.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === requestId,
+          "cancelled pending combat error")
+      ]);
+      expect(JSON.parse(replacementSnapshot.payloadJson).level.mobs[0]).toMatchObject({
+        entityId, mobId: 7, hp: 20
+      });
+      expect(JSON.parse(authorityChange.payloadJson)).toMatchObject({
+        publisherId: ids.nextPublisher, term: 5, reason: "PUBLISHER_DISCONNECTED"
+      });
+      expect(JSON.parse(attackerError.payloadJson).error).toBe("NATIVE_COMBAT_AUTHORITY_CHANGED");
+      const nextMessages = nextPublisher.inbox.messages;
+      expect(nextMessages.findIndex(message => message.messageType === "SNAPSHOT"))
+        .toBeLessThan(nextMessages.findIndex(message => message.messageType === "LEVEL_PUBLISHER_CHANGED"));
+
+      const successorRebase = {
+        ...levelSnapshot,
+        heroStateJson: JSON.stringify(heroStates.get(ids.nextPublisher)),
+        nativeRemoteHeroActorIds: [33],
+        publisherRebase: true,
+        publisherRebaseTerm: 5
+      };
+      nextPublisher.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "LEVEL_DATA", requestId: "phase18b-successor-valid-rebase",
+        payloadJson: JSON.stringify(successorRebase)
+      }));
+      const rebaseAck = await nextPublisher.inbox.waitFor(message =>
+        message.messageType === "ACK" && message.requestId === "phase18b-successor-valid-rebase",
+        "successful successor publisher rebase ACK");
+      expect(JSON.parse(rebaseAck.payloadJson)).toMatchObject({
+        accepted: true, source: "SPD_JAVA_GENERATOR", depth: 1, width: 32, height: 32
+      });
+      await runInDurableObject(stub, async (_instance, state) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray()[0].value)
+          .toBe(ids.nextPublisher);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value).toBe("5");
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherReadyTerm").toArray()[0].value).toBe("5");
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value).toBe("PLAYING");
+        const committed = JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelSnapshot:1").toArray()[0].value);
+        expect(committed.heroStateJson).toBe(JSON.stringify(heroStates.get(ids.nextPublisher)));
+        expect(committed.nativeRemoteHeroActorIds).toEqual([33]);
+        expect(committed.publisherRebase).toBeUndefined();
+        expect(committed.publisherRebaseTerm).toBeUndefined();
+      });
+      const oldReconnected = await connectPlayer(ids.oldPublisher, oldPublisher.session.sessionToken);
+      connections.push(oldReconnected);
+      oldReconnected.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "LEVEL_DATA", requestId: "phase18b-stale-old-publisher-rebase",
+        payloadJson: JSON.stringify({ publisherRebase: true, publisherRebaseTerm: 5, depth: 1 })
+      }));
+      const staleRebaseError = await oldReconnected.inbox.waitFor(message =>
+        message.messageType === "ERROR" && message.requestId === "phase18b-stale-old-publisher-rebase",
+        "stale former publisher rebase rejection");
+      expect(JSON.parse(staleRebaseError.payloadJson).error).toBe("INVALID_PUBLISHER_REBASE_GENERATION");
+
+      oldReconnected.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "ACTION", requestId,
+        payloadJson: JSON.stringify({ action: "SYNC_MOB_STATE", data: { combatRequestId: requestId } })
+      }));
+      const staleCombatError = await oldReconnected.inbox.waitFor(message =>
+        message.messageType === "ERROR" && message.requestId === requestId,
+        "stale former publisher combat result rejection");
+      expect(JSON.parse(staleCombatError.payloadJson).error).toBe("INVALID_ACTION");
+
+      await runInDurableObject(stub, async (_instance, state) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray()[0].value)
+          .toBe(ids.nextPublisher);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value).toBe("5");
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherReadyTerm").toArray()[0].value).toBe("5");
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value).toBe("PLAYING");
+        for (const key of [
+          "pendingCombat:" + requestId, "pendingCombatAttacker:" + ids.attacker,
+          "pendingCombatTarget:MOB:" + entityId, "nativeMutationPending:" + ids.oldPublisher
+        ]) expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT hp FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()[0].hp).toBe(20);
+        expect(sql.exec("SELECT sequence FROM events").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "currentSequence").toArray()[0].value).toBe("0");
+      });
+    } finally {
+      for (const connection of connections) {
+        try { connection.socket.close(1000, "test complete"); } catch (_) {}
+      }
+    }
+  });
   it("revokes a disconnected publisher without electing or broadcasting from a missing native snapshot", async () => {
     const playerId = "phase12-missing-snapshot-publisher";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName("phase12-missing-publisher-snapshot"));
