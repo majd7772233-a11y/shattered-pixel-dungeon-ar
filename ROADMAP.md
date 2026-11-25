@@ -983,8 +983,15 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 
 **Priority:** P1 · **Dependencies:** phases 13–19.
 
+### Phase 20-A — Truthful transport availability and initial room gate (local automated acceptance)
+
+- Audited the TitleScene → transport picker → setup → initial session/room handoff as one connected flow.
+- LAN and Bluetooth remain transport-only: their existing TCP/RFCOMM foundations do not supply lifecycle-v1 room roster/readiness/MATCH_START. The picker now labels those choices truthfully and explains the limitation instead of routing into a false playable setup.
+- Internet setup exposes distinct connecting, authenticating, opening-room, waiting-room, retrying and failed states. Only a confirmed lifecycle-v1 room member may advance to HeroSelect. Duplicate submit controls are guarded and pending setup sessions are cleaned up if the scene is abandoned before confirmation.
+- Added `MultiplayerConnectionFlowTest.java` (6 tests). Focused connection/reconnect run: 35/35. Full forced Gradle `test assembleDebug`: 58/58 tasks, 270 Core JUnit tests / 25 XML reports, zero failures/errors/skips. Debug APK: 35,276,200 bytes; SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.
+- Phase 20-A is a local source/test result only: no exact-head CI, deployment/service smoke, emulator/ADB rendering, LAN/Bluetooth pairing, or physical-device match is claimed. Phase 20 and Phase 21 stay OPEN; host/join clipboard UX, full lobby/world readiness states and RTL/layout work are not complete.
 ### Work items
-- [ ] Audit TitleScene, MultiplayerTransportScene and MultiplayerSetupScene as one end-to-end flow.
+- [x] Audit TitleScene, MultiplayerTransportScene and MultiplayerSetupScene as one end-to-end flow (Phase 20-A).
 - [ ] Provide clear host/join choice, room code create/join/copy, manual/discovered LAN address, Bluetooth device selection where supported, mode and capacity.
 - [ ] Show connecting, session-bound, waiting for peer, syncing world, ready, starting, retrying, disconnected and match-ended states distinctly.
 - [ ] Disable start/gameplay controls until the selected transport, session and native world are actually ready.

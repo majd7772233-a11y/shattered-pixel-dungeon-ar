@@ -12,9 +12,11 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothHostPrepara
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.InternetTransport;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransport;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlow;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NetworkTransport;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
+import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
 import com.shatteredpixel.shatteredpixeldungeon.ui.StyledButton;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndError;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndOptions;
@@ -56,6 +58,10 @@ public class MultiplayerSetupScene extends PixelScene {
     private volatile long lanDiscoveryGeneration;
     private volatile boolean sceneDestroyed;
     private boolean lanHostSelected;
+    private RenderedTextBlock connectionStatusText;
+    private boolean connectionPending;
+    private boolean connectionTransitioned;
+    private String lastConnectionStatusKey;
 
     public static boolean isValidIPv4(String ip) {
         if (ip == null) return false;
@@ -67,6 +73,9 @@ public class MultiplayerSetupScene extends PixelScene {
         super.create();
         sceneDestroyed = false;
         lanHostSelected = false;
+        connectionPending = false;
+        connectionTransitioned = false;
+        lastConnectionStatusKey = null;
         bluetoothUiGeneration++;
         if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) { targetBluetoothAddress = ""; targetBluetoothName = ""; }
 
@@ -234,6 +243,80 @@ public class MultiplayerSetupScene extends PixelScene {
         btnStart.icon(Icons.get(Icons.ENTER));
         btnStart.setRect((w - 140) / 2f, h * 0.72f, 140, 24);
         add(btnStart);
+
+        connectionStatusText = PixelScene.renderTextBlock(6);
+        connectionStatusText.maxWidth(w - 20);
+        connectionStatusText.setPos(10, h * 0.80f);
+        add(connectionStatusText);
+    }
+
+    @Override
+    public void update() {
+        super.update();
+        if (connectionPending && !sceneDestroyed && !connectionTransitioned) updateConnectionFlow();
+    }
+
+    private void updateConnectionFlow() {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        MultiplayerConnectionFlow.Stage stage = MultiplayerConnectionFlow.evaluate(
+                manager.getSessionState(), manager.getRoomLifecycleVersion(), manager.isRoomMember(),
+                manager.hasPendingRoomOperations(), manager.getSessionError(), manager.getRoomLifecycleError());
+
+        switch (stage) {
+            case CONNECTING:
+                setConnectionStatus("multiplayer_connection_connecting");
+                break;
+            case AUTHENTICATING:
+                setConnectionStatus("multiplayer_connection_authenticating");
+                break;
+            case OPENING_ROOM:
+                setConnectionStatus(isHost ? "multiplayer_connection_creating_room" : "multiplayer_connection_joining_room");
+                break;
+            case WAITING_ROOM:
+                setConnectionStatus("multiplayer_connection_waiting_room");
+                break;
+            case RETRYING:
+                setConnectionStatus("multiplayer_connection_retrying");
+                break;
+            case ROOM_CONFIRMED:
+                connectionPending = false;
+                connectionTransitioned = true;
+                ShatteredPixelDungeon.switchNoFade(HeroSelectScene.class);
+                break;
+            case UNSUPPORTED_ROOM_LIFECYCLE:
+                failConnection("multiplayer_connection_unsupported_room");
+                break;
+            case FAILED:
+            default:
+                String error = manager.getSessionError();
+                String messageKey = error != null
+                        ? MultiplayerErrorMessages.messageKey(error)
+                        : manager.getRoomLifecycleError() != null ? "connection_room_rejected" : "connection_start_failed";
+                failConnection(messageKey);
+                break;
+        }
+    }
+
+    private void setConnectionStatus(String messageKey) {
+        if (connectionStatusText == null || messageKey == null || messageKey.equals(lastConnectionStatusKey)) return;
+        lastConnectionStatusKey = messageKey;
+        connectionStatusText.text(Messages.get(messageKey));
+    }
+
+    private void setSetupControlsEnabled(boolean enabled) {
+        if (btnStart != null) btnStart.enable(enabled);
+        if (btnRoomMode != null) btnRoomMode.enable(enabled);
+        if (btnRoomCode != null) btnRoomCode.enable(enabled);
+    }
+
+    private void failConnection(String messageKey) {
+        if (!connectionPending) return;
+        connectionPending = false;
+        connectionTransitioned = false;
+        MultiplayerManager.getInstance().endSession();
+        setSetupControlsEnabled(true);
+        setConnectionStatus("multiplayer_connection_failed");
+        add(new WndError(Messages.get(messageKey == null ? "connection_start_failed" : messageKey)));
     }
 
     private static String generateRoomCode() {
@@ -244,7 +327,14 @@ public class MultiplayerSetupScene extends PixelScene {
         if (btnRoomCode != null) btnRoomCode.text(Messages.get("room_name") + " " + roomName);
     }
     private void showConnectionStartFailure(Throwable failure) {
-        add(new WndError(Messages.get(MultiplayerErrorMessages.messageKey(failure == null ? null : failure.getMessage()))));
+        String messageKey = MultiplayerErrorMessages.messageKey(failure == null ? null : failure.getMessage());
+        add(new WndError(Messages.get(messageKey)));
+    }
+
+    private void showUnsupportedTransport() {
+        String messageKey = "BLUETOOTH".equalsIgnoreCase(selectedTransportType)
+                ? "bluetooth_authority_unavailable" : "lan_authority_unavailable";
+        add(new WndError(Messages.get(messageKey)));
     }
     private void cancelLanDiscovery() {
         LANTransport.LANDiscoverySession session = lanDiscoverySession;
@@ -253,6 +343,11 @@ public class MultiplayerSetupScene extends PixelScene {
     }
 
     private void handleStartButton() {
+        if (connectionPending) return;
+        if (!MultiplayerConnectionFlow.supportsAuthoritativeRoom(selectedTransportType)) {
+            showUnsupportedTransport();
+            return;
+        }
         if (!"BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
             startMultiplayerSession();
             return;
@@ -468,6 +563,11 @@ public class MultiplayerSetupScene extends PixelScene {
         ShatteredPixelDungeon.scene().addToFront(new WndError(Messages.get(key)));
     }
     private void startMultiplayerSession() {
+        if (connectionPending) return;
+        if (!MultiplayerConnectionFlow.supportsAuthoritativeRoom(selectedTransportType)) {
+            showUnsupportedTransport();
+            return;
+        }
         NetworkTransport transport = null;
         try {
             String endpoint;
@@ -501,21 +601,31 @@ public class MultiplayerSetupScene extends PixelScene {
                 endpoint = InternetTransport.buildRoomEndpoint(roomName);
             }
 
+            connectionPending = true;
+            connectionTransitioned = false;
+            lastConnectionStatusKey = null;
+            setSetupControlsEnabled(false);
+            setConnectionStatus("multiplayer_connection_connecting");
             MultiplayerManager.getInstance().startSession(endpoint, playerId, transport, isHost);
         } catch (Exception startupFailure) {
             if (transport instanceof LANTransport || transport instanceof BluetoothTransport) {
                 try { transport.disconnect(); } catch (RuntimeException ignored) { }
             }
+            connectionPending = false;
+            setSetupControlsEnabled(true);
+            setConnectionStatus("multiplayer_connection_failed");
             showConnectionStartFailure(startupFailure);
             return;
         }
-
-        ShatteredPixelDungeon.switchNoFade(HeroSelectScene.class);
     }
 
     @Override
     public void destroy() {
         sceneDestroyed = true;
+        if (connectionPending && !connectionTransitioned) {
+            connectionPending = false;
+            MultiplayerManager.getInstance().endSession();
+        }
         bluetoothUiGeneration++;
         if (bluetoothDiscovery != null) { bluetoothDiscovery.dispose(); bluetoothDiscovery = null; }
         lanDiscoveryGeneration++;

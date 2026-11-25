@@ -4,6 +4,14 @@
 > Gameplay/test baseline: bc6c46b03fee040ff20311adb473b19ff78e9bb7; exact gameplay/test CI [43472587588 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43472587588).
 > Phase 10-A protocol contract SHA: d8938190960af64d6efc70f4625a7411bfa3b7de; exact-head CI [43485367695 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43485367695). Counts distinguish source declarations from mirrored CI executions. This is not a formal security certification or physical-device result. Always inspect the live branch HEAD and exact-head CI before future edits.
 
+## Phase 20-A — Initial connection and authoritative-room gate
+
+- `MultiplayerConnectionFlowTest.java`: **6 deterministic Core JVM tests** — Internet-only authoritative-room capability, separating transport connect from session authentication, create/join pending and waiting states, lifecycle-v1 membership-only advancement, legacy/missing/future lifecycle rejection, and retry/error/disconnect handling.
+- `MultiplayerReconnectLifecycleTest.java`: the existing **29-test** reconnect/session lifecycle suite was re-run alongside the new policy tests; total focused run **35/35**.
+- Forced full local Android/Core acceptance on the Phase 20-A worktree: `gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks` — **58/58 Gradle tasks; BUILD SUCCESSFUL; 270 Core JUnit tests across 25 XML reports; 0 failures/errors/skips**. Debug APK is 35,276,200 bytes, SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.
+- This is local test evidence only. No exact-head Actions run, Worker deployment/live service test, emulator/ADB acceptance, LAN/Bluetooth pairing or physical-device match is claimed. Backend was unchanged and not rerun in Phase 20-A; Phase 19-B's predecessor-HEAD backend evidence is recorded in its own closeout.
+- The policy prevents transport-only LAN/Bluetooth from being presented as playable and blocks HeroSelect until an authenticated lifecycle-v1 room membership is present. It does not claim native world sync or lobby readiness; those remain later Phase 20 work.
+
 
 ## Source-refactor compatibility
 
@@ -16,7 +24,8 @@ Stage 1 keeps the existing backend test files and their `./index` import path. T
 | Backend main suite | server/src/index.test.ts: 305 source it/test declarations | Generated/mirrored JavaScript is also run in CI; execution count is not a unique-scenario count |
 | Backend focused pickup suite | server/src/native-pickup-side-effect.test.ts | Focused negative/positive side-effect policy |
 | Core native integration | NativeCombatRuntimeIntegrationTest.java: 60 @Test declarations | Native SPD integration including SpiritArrow reconciliation on distinct local Actor IDs |
-| Other multiplayer JVM tests | Five files, 19 @Test methods combined | Stable IDs, level metadata, authority and NPC/item safety |
+| Other multiplayer JVM tests | Five files, 19 @Test methods combined at the historical inventory baseline | Stable IDs, level metadata, authority and NPC/item safety |
+| Phase 20-A setup flow | MultiplayerConnectionFlowTest.java: 6 @Test methods | Transport capability and lifecycle-v1 room handoff policy |
 | Arabic text handler | ArabicHandlerTest.java | Separate Arabic handler tests; not general multiplayer acceptance |
 
 Gameplay/test baseline `bc6c46b03fee040ff20311adb473b19ff78e9bb7`; exact code/test CI [43472587588 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43472587588). Backend 682 executions across eight Vitest files passed. The number includes generated/mirrored JavaScript and is not a unique-case count. Android JVM/Debug APK and three Workers-runtime SQLite tests also passed. Verify live branch HEAD and its exact-head Actions run before the next change.

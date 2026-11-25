@@ -8,6 +8,17 @@ This directory is the persistent technical map for the multiplayer project. It r
 
 All engineering pages in this set are written in English for consistency with source identifiers, protocol values, build output and the project roadmap.
 
+## Current continuation checkpoint — 2026-11-25 — Phase 20-A local acceptance; Phase 20 remains open
+
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; only permitted branch: `multiplayer-framework-core-14118577486727081892`.
+- Verified Phase 19-B source base: `ae110ee3dd8afad36aff9989a796a9d7b6308658`, with the local branch ahead of origin. Phase 20-A client changes are local, unpushed and awaiting their local commit; no new branch was created.
+- Phase 20-A makes Internet lifecycle-v1 the only advertised authoritative-room route. LAN and Bluetooth remain clearly labeled transport-only and explain why their TCP/RFCOMM foundation is not yet a playable authoritative match.
+- The initial Internet setup now waits for lifecycle-v1 room membership before moving to HeroSelect; transport connect/session handshake/create-or-join pending/waiting/failure/retry are distinct states. Setup controls are guarded against duplicate submissions; pending sessions are cleaned up if the setup scene is left early.
+- Focused Android suite: 35/35 (connection-flow + reconnect lifecycle); forced full `test assembleDebug --rerun-tasks`: BUILD SUCCESSFUL, 58/58 Gradle tasks, 270 Core JUnit tests / 25 XML reports / 0 failures, errors or skips. Debug APK: 35,276,200 bytes; SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.
+- Previous Phase 19-B base local server evidence remains: TypeScript build PASS, Vitest 492/492, real Durable Object SQLite 32/32. Backend was not edited or rerun in this client-only slice; do not represent those as execution on the Phase 20-A source commit.
+- No hosted exact-head CI, Worker deployment/live service smoke, emulator/ADB UI test, LAN/Bluetooth pairing, or physical-device match is claimed. Protected `Hero.java`, `Mob.java`, and `WorldSnapshot.java` remain unchanged.
+- Phase 20 and Phase 21 remain OPEN. Next bounded work: Phase 20-B host/join and room-code UX against the actual lifecycle-v1 operations; then Phase 21 RTL/layout/navigation and cleanup. Deployment/service checks and physical-device gates remain later roadmap phases.
+
 ## Reading order
 
 1. PROJECT_OVERVIEW.md — product scope, boundaries, terminology and current evidence.
@@ -28,8 +39,10 @@ All engineering pages in this set are written in English for consistency with so
 16. PHASE18_A_MODE_POLICY_AND_TARGET_ADMISSION.md - closed 18-A mode matrix and authoritative player-target admission.
 17. PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md - closed current-scope Phase 18-B implementation, local evidence and full producer-to-test audit; one named static-map privacy exception is deferred after Phase 22.
 18. PHASE18_B_TRUSTED_SIMULATION_GATE.md - post-Phase-22 trusted per-room native simulation gate, privacy contract and nine required acceptance tests.
+19. PHASE19_B_SURVIVAL_AUTHORITATIVE_RUN.md - closed Survival lifecycle-v1 contract and local acceptance.
+20. PHASE20_A_SETUP_CONNECTION_GATE.md - truthful transport availability and authenticated authoritative-room handoff.
 
-## Current continuation checkpoint - 2026-11-25 - Phase 18 closeout; trusted simulation deferred after Phase 22
+## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 
 - Repository / only permitted branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892.
 - Source/test baseline for this closeout: `b4b08daf9a899791c1d4bb884f33583191139f37`; the worktree was clean and the local branch was seven commits ahead of its tracking branch at closeout start. Documentation closeout is being committed locally; no push, deployment or hosted exact-head CI is claimed.
