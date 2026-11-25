@@ -1,14 +1,14 @@
-## Phase 18-B local verification - 2026-11-25
+## Phase 18 current-scope closeout verification - 2026-11-25
 
-- Branch: multiplayer-framework-core-14118577486727081892. Last committed parent HEAD: 089e2b0feba289d677c678b7112f91aaa6009702. The current connected-session/FOV follow-on and documentation are local and uncommitted. No push or exact-head CI result is claimed.
+- Branch: `multiplayer-framework-core-14118577486727081892`. Source/test baseline: `b4b08daf9a899791c1d4bb884f33583191139f37`; the documentation closeout remains local and unpushed. No hosted exact-head CI result is claimed.
 - Backend: npm run build PASS; npm test PASS, 484/484 Vitest tests across 9 files plus schema/protocol/routing/payload guards.
 - MatchRoom: 122 integration tests, included in the 484 full backend count; competitive policy suite adds 11 tests.
 - Actual Workers Durable Object SQLite: 28/28 PASS. Real WebSocketPair regressions cover target-lock contention, four-client simultaneous lethal PvP results with one MATCH_END, terminal write rejection, one-use REVIVE rollback/retry/replay/contention, publisher disconnect/handoff/rebase/reconnect and two authenticated-but-disconnected sockets denied RESYNC/RECONNECT with SESSION_NOT_ACTIVE.
 - FOV/session audit: current token plus connected=1 is required at message admission and again inside RECONNECT before snapshot creation. Dynamic event coordinates include from/to/transitionPos; visible lethal Mob events survive post-commit Mob deletion, while hidden/unknown positions fail closed. Recipient-specific snapshots, event replay suppression, reconnect and stale/disconnected sessions are covered.
-- Android/Gradle re-run on the current worktree: BUILD SUCCESSFUL, 60/60 tasks; 25 JUnit XML reports, 263 tests, zero failures/errors/skips; Debug APK 35,268,168 bytes; SHA-256 7143C1844E7748DD1491DEC2D5B527AD659D724DE0D15283F28924DF3DCFA443. No Java/Android source changed in this follow-on.
+- Android/Gradle forced re-run for closeout: `test :core:headlessTest assembleDebug --no-daemon --rerun-tasks --console=plain` - BUILD SUCCESSFUL, 60/60 actionable tasks; Core JVM 261/261 across 24 XML reports and original-SPD Headless 2/2 in one additional XML report; 263 total tests, zero failures/errors/skips. Debug APK 35,268,168 bytes; SHA-256 `7143C1844E7748DD1491DEC2D5B527AD659D724DE0D15283F28924DF3DCFA443`. No Java/Android source changed.
 - Headless integration proves original SPD generation and Actor scheduler registration, not a deployed per-room simulation service.
 - Trusted simulation gate: PHASE18_B_TRUSTED_SIMULATION_GATE.md describes the selected one-container-bound-Durable-Object/one-native-Java-process-per-room architecture and acceptance suite. Cloudflare Containers API returned HTTP 401 requiring Workers Paid; Docker CLI is absent locally. No plan upgrade, purchase, container image or service was created.
-- Static tiles, transitions, visited/mapped state, native metadata and shared seed remain exposed under participant-elected Level Publisher authority. Aggregate Phase 18 and Phase 18-B remain OPEN.
+- Static tiles, transitions, visited/mapped state, native metadata and shared seed remain exposed under participant-elected Level Publisher authority. This is the single explicit Phase 18 exception: trusted simulation and recipient-private static-map disclosure are deferred until after Phase 22; current FOV does not provide static-map secrecy.
 - No production Worker smoke, deployment, Android app launch, emulator/ADB, LAN/Wi-Fi, Bluetooth or physical two-device test is claimed. Exact-head CI remains required after commit; device/network acceptance remains Phase 23.
 ## 1. Scope
 

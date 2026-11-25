@@ -601,7 +601,7 @@ Rooms without lifecycleVersion=1 retain the legacy path. The Android in-game lob
 Co-op action admission is life-state aware: only `ALIVE` members submit normal gameplay actions; `DEAD` is restricted to a validated native unblessed-Ankh `REVIVE`; `SPECTATOR` and `LEFT` cannot act. Life transitions use validated native Hero HP and Ankh counts. Pending or incoherent dead/spectator state blocks a floor transition and cannot be mistaken for an all-eliminated roster. Match completion persists the sequenced event, `gameStatus`, lifecycle state, and publisher revocation/term advance atomically.
 
 
-## Phase 18-B - competitive life, respawn, scoring and disclosure (in progress)
+## Phase 18-B - competitive life, respawn, scoring and disclosure (current-scope implementation closed; trusted map boundary deferred)
 
 `competitive-life.ts` is the shared pure policy layer. Only a persisted `ALIVE` player with positive prior HP transitioning to zero HP is a new competitive death. The transition resolves to `RESPAWNING` in Deathmatch or `SPECTATOR` in PvP Arena. The old generic death increments remain separately gated to noncompetitive modes; PvP/Deathmatch score/death writes go through `recordCompetitiveDeath()` to avoid counting the same lethal result twice.
 

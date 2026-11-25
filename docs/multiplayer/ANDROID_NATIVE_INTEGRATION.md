@@ -544,7 +544,7 @@ The Android `MessageRouter` accepts the sequenced `PLAYER_LEFT` lifecycle event 
 LAN TCP guest admission preserves session/event ordering: after a valid HELLO, the host registers the guest for broadcast delivery, writes SESSION first, then flushes any queued lifecycle/world messages in order. This closes the race where a guest could receive SESSION and then miss a peer's immediate PLAYER_LEFT. The queue is bounded to 64 pending frames; overload fails the peer closed rather than growing without limit.
 
 
-### 4.12 Phase 18-B - native Deathmatch respawn client path (in progress)
+### 4.12 Phase 18-B - native Deathmatch respawn client path (current-scope implementation closed; static-map privacy deferred)
 
 The client receives optional `ownRespawnId` only in its own recipient-filtered full SNAPSHOT. `MultiplayerManager.tryDeathmatchRespawn()` checks active Deathmatch state and a zero-HP local Hero, captures the native Hero snapshot/Buffs, and asks `Dungeon.level.randomRespawnCell(hero)` for a native safe cell. It restores full HP through existing `Hero.live()` behavior and sends the existing `NetworkActionType.REVIVE` with `revivalKind=DEATHMATCH_RESPAWN`, the exact UUID grant, native pre/post HP/HT/position/shield/Buff fields and unchanged Ankh counters.
 

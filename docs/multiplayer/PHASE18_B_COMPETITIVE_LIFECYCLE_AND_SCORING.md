@@ -1,9 +1,9 @@
 # Phase 18-B - Competitive life, scoring, visibility and match resolution
 
-**Status: IN PROGRESS - implementation and local automated checks are advancing; parent Phase 18 remains OPEN.**
+**Status: CLOSED for the agreed current scope and local automated acceptance.** Full static-map confidentiality is not implemented and is explicitly deferred until after Phase 22; this closeout covers competitive life, scoring, dynamic disclosure, race handling and match resolution only.
 
 **Repository checkpoint:** `majd7772233-a11y/shattered-pixel-dungeon-ar`, permitted branch `multiplayer-framework-core-14118577486727081892`.
-**Last committed baseline:** `089e2b0feba289d677c678b7112f91aaa6009702`. The terminal-state gate, MATCH_END cleanup expansion, actual WebSocketPair lethal/REVIVE tests, Native SPD Headless source set, CI workflow update and evidence changes are local and uncommitted on the same permitted branch. No push, exact-head CI, PR, merge or deployment is claimed.
+**Last verified source/test baseline:** `b4b08daf9a899791c1d4bb884f33583191139f37`. The closeout changes are documentation-only; no push, deployment, PR, merge or exact-head hosted CI is claimed. The local branch was seven commits ahead of its tracking branch at the start of this closeout.
 
 ## Scope carried from the roadmap
 
@@ -16,7 +16,7 @@ Phase 18-B implements the selected free-for-all PvP Arena and Deathmatch rules w
 - A real Workers Durable Object/SQLite test connects two WebSocketPair clients, flips their durable connected flags to zero while leaving the token current, then proves RESYNC and RECONNECT both return SESSION_NOT_ACTIVE without exposing the full native Snapshot or consuming a pending respawn grant.
 - Event FOV now validates the native from/to/transitionPos aliases in addition to source/attacker/target/destination, collateral Mob and loot coordinates. A confirmed lethal Mob event uses its committed target cell after the Mob has been removed from post-commit SQL/Snapshot; unknown living Mob identities remain fail-closed.
 - FOV dynamic-disclosure coverage now includes visible/unseen target boundaries, hidden source/attacker, movement aliases, terminal Mob deletion, collateral/loot, missing recipient origin, disconnected/stale sockets, per-recipient snapshots, reconnect and RESYNC replay/fallback paths.
-- Evidence: backend TypeScript build PASS; npm test 484/484 across 9 files plus all static schema/protocol/routing/payload guards; MatchRoom integration 122; real Workers Durable Object SQLite 28/28. Exact-head GitHub Actions has not run on this uncommitted follow-on.
+- Evidence: backend TypeScript build PASS; npm test 484/484 across 9 files plus all six static schema/protocol/routing/payload guards; MatchRoom integration 122/122 (combined mode-policy + MatchRoom 133/133); real Workers Durable Object SQLite 28/28. Local checks were re-run on the source baseline above. The closeout is not pushed, so no exact-head hosted Actions run is claimed.
 ## Implemented in the current worktree
 
 ### Life transitions and score accounting
@@ -25,6 +25,23 @@ Phase 18-B implements the selected free-for-all PvP Arena and Deathmatch rules w
 - `MatchRoomSnapshots.recordCompetitiveDeath()` is wired into the live native lethal paths covered here: delegated PvP combat (including retaliation on the attacker), delegated Mob retaliation, direct Level-Publisher Mob attacks (including lethal retaliation), Mob-to-player damage and native Poison/environment damage. FFA player-target attacks are routed to the target client as combat authority and return through `SYNC_PLAYER_COMBAT`; the direct player-target `ATTACK` fallback is not the normal FFA producer. Only validated player-vs-player lethal combat names a killer; Mob/environment deaths do not invent one.
 - Competitive deaths increment durable `players.deaths`; a validated opponent increments `players.kills` and `players.score`. Noncompetitive legacy death accounting remains separately gated to avoid double counting.
 - Deathmatch's ten-kill limit and deterministic result ordering are centralized: score descending, kills descending, deaths ascending, stable player ID. PvP ends when one `ALIVE` player remains; simultaneous elimination is a draw.
+
+### Producer-specific competitive death and secondary-effect audit (closed 2026-11-25)
+
+The audit enumerated every live `recordCompetitiveDeath()` call in `server/src/match-room/actions.ts` (eight call sites) and followed its pre-state, native result, post-state merge, transaction and mode-specific outcome. Existing tests cover every producer branch; this was a source-to-test audit, not an inference from test names alone.
+
+| Source branch | Producer / lethal side effect | Focused regression evidence |
+|---|---|---|
+| `actions.ts:998` | Native world-mutation result; Hero may die to a native environment/world tick | Real DO tests `records lethal environmental MOVE as a Deathmatch respawn...` and `records lethal environmental MOVE as PvP Arena spectator elimination...`; mode-specific state, grant and MATCH_END assertions |
+| `actions.ts:1480` | Delegated `SYNC_PLAYER_COMBAT`: target/defender death attributed to the validated attacker | `commits one delegated lethal PvP result to Deathmatch score...`; `commits a delegated lethal PvP Arena result as spectator elimination...`; simultaneous lethal result and score-limit race tests |
+| `actions.ts:1493` | Same delegated PvP result: the attacking Hero can also die from native retaliation/secondary effects | `records an attacker-only native retaliation death with a living PvP defender in $mode`; `commits simultaneous PvP attacker and defender deaths as one durable draw` |
+| `actions.ts:1682` | Delegated Mob combat completion (`SYNC_MOB_STATE`): Mob retaliation/secondary effect kills the attacking player | `records lethal Mob retaliation from a delegated SpiritArrow result as one $mode death`; Deathmatch and PvP Arena cases plus duplicate-result replay assertions |
+| `actions.ts:2284` | Publisher `SYNC_HERO_STATE` Poison/environment Buff tick, including LifeLink Mob damage and a lethal Hero result | `commits the publisher's complete LifeLink batch and Hero death in one ACTION transaction for $mode`; `commits the linked Mob event before Hero death and claims its reward once`; non-publisher, malformed heap, rollback and replay regressions |
+| `actions.ts:2487` | Publisher Mob-to-player damage (`SYNC_HERO_STATE`, `sourceType=MOB`) | `records a lethal publisher-authoritative Mob-to-player hit as one $mode death`; Deathmatch and PvP Arena cases plus duplicate completion |
+| `actions.ts:3159` | Legacy/direct player-target `ATTACK` fallback. It is not the normal lifecycle-v1 FFA route: valid request-ID attacks are admitted at `actions.ts:2973-3058`, locked and forwarded as `COMBAT_REQUEST` to the defender, then completed through `SYNC_PLAYER_COMBAT` (`:1480/:1493`). | Admission regressions prove that valid FFA attacks are forwarded only after both living room members/native pre-states are verified, and that client-inline lethal values cannot short-circuit target authority (`lifelink-death.integration.test.ts`, `forwards PvP combat only...` and `never applies a client-inline lethal result...`). The fallback is tracked as a distinct compatibility branch, not counted as the normal FFA lethal producer. |
+| `actions.ts:3346` | Direct native Level Publisher `ATTACK` against a Mob; attacker post-state can change from thorns, LifeLink or weapon procs, including lethal self-death | `records lethal Mob retaliation for a direct native Level Publisher attack in $mode`; Deathmatch/PvP cases assert one death, owner-only grant/snapshot, no other-player grant and exact-once replay |
+
+The noncompetitive `deaths = deaths + 1` fallbacks at `actions.ts:1007,1508,2300,2532,3361` remain separate compatibility paths used only when the competitive transition helper does not own the transition; they are not additional competitive producers. `MatchRoomSnapshots.recordCompetitiveDeath()` is the single durable competitive counter path. PvP mutual elimination/draw, simultaneous MATCH_END race, ticket ownership/cancellation, replay with a fresh request ID, and score/result persistence are covered separately. No enabled source producer remained unmapped at this audit checkpoint. The legacy direct PLAYER-target fallback at `:3159` is not treated as a normal FFA producer because lifecycle-v1 attacks with a valid native request ID return through target-authority delegation before reaching that branch; the negative/forwarding tests protect that boundary.
 
 ### Deathmatch native respawn and one-use authorization
 
@@ -79,13 +96,13 @@ The isolated `:core:headlessTest` suite is now part of both local verification a
 
 The real SQLite suite prints expected constructor exception logs for cases that deliberately restore corrupt/incomplete durable rooms; the test suite itself exits successfully at 28/28. Coverage includes Deathmatch score tie-break and one MATCH_END across eviction, private respawn-grant rollback and one-use consume through an actual WebSocketPair, target-lock race through three real clients, simultaneous lethal-result race through four real clients, post-end LEVEL_DATA/LEVEL_READY rejection, native MOVE environmental-death commits in Deathmatch and PvP Arena with their distinct life-state/grant/terminal-event semantics, and a three-client publisher-disconnect handoff that checks snapshot/authority-notification order, ticket and mutation-reservation cleanup, authenticated former-publisher reconnect, stale-term rebase rejection and successful successor rebase and lifecycle recovery to PLAYING, then delayed old-publisher mutation rejection after recovery.
 
-## Remaining work before Phase 18-B acceptance
+## Explicit deferred scope after Phase 22
 
-1. Finish the producer-specific secondary-retaliation/self-death audit. Existing regressions cover delegated PvP retaliation, publisher Mob attacks and retaliation, Poison/LifeLink and environmental deaths, mutual PvP elimination/draw, simultaneous terminal results and cross-ticket isolation. Do not claim complete coverage until every enabled producer and combined secondary effect has been mapped to a source branch and tested.
+The source-to-test audit above closes the remaining producer-specific retaliation/self-death review. There is no further competitive death producer or secondary-effect branch left unclassified in the current Worker source.
 
-2. Implement the trusted non-player SPD simulation and recipient-private static-map protocol. The selected per-room Java Headless/container architecture, service contract, privacy rules, nine end-to-end acceptance tests and current environment blockers are recorded in PHASE18_B_TRUSTED_SIMULATION_GATE.md. This cannot be implemented/deployed in the current environment: the Cloudflare Containers API returned HTTP 401 requiring Workers Paid, and the development machine has no Docker CLI. No purchase, container or service was created. Current competitive snapshots still expose complete static tiles, transitions, visited/mapped positions, native metadata and the shared generation seed to the elected player publisher.
+The only deferred Phase 18-B feature is the trusted non-player SPD simulation and recipient-private static-map protocol. The selected per-room Java Headless/container architecture, service contract, privacy rules, nine end-to-end acceptance tests and prerequisites are recorded in `PHASE18_B_TRUSTED_SIMULATION_GATE.md`. Resume it only after Phase 22 closes. Until that follow-up passes, the elected player Level Publisher still receives the full native static tiles, transitions, visited/mapped positions, native metadata and shared generation seed; dynamic FOV filtering must not be described as static-map secrecy.
 
-3. Re-run exact-head hosted CI after committing. Local PASS is not a substitute for a matching GitHub Actions run.
+Local source acceptance is green as recorded above. Hosted exact-head Actions has not been run for this unpushed documentation closeout; no push was made. Phase 22 retains the exact-SHA and deployed-service preflight, while physical-device acceptance remains Phase 23.
 ## Explicit boundaries
 
 - PvP server-side elimination/action restriction is implemented; a polished spectator camera/follow UI is not claimed and belongs with the multiplayer UX work where applicable.

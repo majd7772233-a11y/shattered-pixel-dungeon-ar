@@ -26,22 +26,21 @@ All engineering pages in this set are written in English for consistency with so
 14. PHASE16_BLUETOOTH_TRANSPORT.md — 16A/16B RFCOMM, discovery, permission/host visibility consent, peer picker, tests and deferred hardware acceptance.
 15. PHASE17_A_AUTHORITATIVE_COOP_LIFECYCLE.md - 17-A authoritative room status, readiness proofs, publisher recovery and Android gameplay gating.
 16. PHASE18_A_MODE_POLICY_AND_TARGET_ADMISSION.md - closed 18-A mode matrix and authoritative player-target admission.
-17. PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md - active 18-B implementation, local evidence, security/visibility boundary and remaining acceptance work.
-18. PHASE18_B_TRUSTED_SIMULATION_GATE.md - selected per-room native simulation architecture, privacy contract, acceptance tests and verified external runtime blockers.
+17. PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md - closed current-scope Phase 18-B implementation, local evidence and full producer-to-test audit; one named static-map privacy exception is deferred after Phase 22.
+18. PHASE18_B_TRUSTED_SIMULATION_GATE.md - post-Phase-22 trusted per-room native simulation gate, privacy contract and nine required acceptance tests.
 
-## Current continuation checkpoint - 2026-11-25 - Phase 18-B dynamic FOV work complete; static-map authority blocked
+## Current continuation checkpoint - 2026-11-25 - Phase 18 closeout; trusted simulation deferred after Phase 22
 
 - Repository / only permitted branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892.
-- Last committed HEAD at start of this follow-on: 089e2b0feba289d677c678b7112f91aaa6009702. Current Worker/test/docs follow-on remains local and uncommitted; no push, deployment or exact-head CI claimed.
-- Backend evidence: TypeScript build PASS; npm test 484/484 across 9 files plus protocol/schema/routing/payload guards; MatchRoom integration 122 tests.
-- Actual Workers Durable Object SQLite: 28/28 PASS. Real WebSocketPair coverage includes target-lock race, four-client lethal MATCH_END contention, terminal mutation rejection, REVIVE rollback/retry/replay/contention, publisher disconnect/handoff/rebase/reconnect, and token-current-but-disconnected RESYNC/RECONNECT rejection without snapshot/grant disclosure.
-- Dynamic FOV audit is locally complete for current sources: authenticated connected sessions only; event checks cover source/attacker/target/destination, from/to/transitionPos, collateral Mob/loot, missing origin, deleted lethal Mob, snapshots, replay and reconnect. Static map privacy is not complete.
-- Android/Gradle re-run on this current worktree: BUILD SUCCESSFUL, 60/60 tasks; 25 JUnit XML reports, 263 tests, zero failures/errors/skips; Debug APK 35,268,168 bytes; SHA-256 7143C1844E7748DD1491DEC2D5B527AD659D724DE0D15283F28924DF3DCFA443. No Java/Android source changed.
-- Architecture decision and acceptance gate: PHASE18_B_TRUSTED_SIMULATION_GATE.md. One isolated original SPD Java Headless process per room, routed through a container-bound Durable Object; room durability/revision fences remain server-owned; the full world/seed never goes to participants.
-- Verified blockers: Cloudflare Containers application API returned HTTP 401 with an explicit Workers Paid entitlement requirement; no Docker CLI is installed. No plan upgrade or purchase was made and no container/image/service was deployed.
-- Static tiles/transitions/visited state/native metadata/shared seed remain exposed under the player-elected Level Publisher. Phase 18-B and aggregate Phase 18 remain OPEN until a trusted non-player simulation authority and recipient-private map protocol pass real container/Worker acceptance.
-- Existing source audit covers delegated PvP retaliation, publisher Mob attack/retaliation, Poison/LifeLink/environmental deaths, simultaneous mutual elimination/draw, lethal-result races and cross-ticket isolation; a final producer-specific secondary-retaliation/self-death audit remains.
-- No production Worker smoke, Android app launch, emulator/ADB, LAN/Wi-Fi, Bluetooth or physical two-device gameplay. User-reserved device/network acceptance remains Phase 23.
+- Source/test baseline for this closeout: `b4b08daf9a899791c1d4bb884f33583191139f37`; the worktree was clean and the local branch was seven commits ahead of its tracking branch at closeout start. Documentation closeout is being committed locally; no push, deployment or hosted exact-head CI is claimed.
+- Phase 18-A remains closed. Phase 18-B is now CLOSED for the agreed current scope: competitive life/respawn, scoring, deterministic match resolution, dynamic FOV and all competitive death producers are mapped to tests.
+- Producer-specific audit enumerated all eight live `recordCompetitiveDeath()` call sites in `server/src/match-room/actions.ts`, mapped each to its native result branch and focused integration evidence, and verified the separate noncompetitive death-count fallback paths. No source producer remains unmapped; details are in `PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md`.
+- Backend TypeScript build PASS; npm test 484/484 across 9 files plus six protocol/schema/routing/payload guards; MatchRoom integration 122/122 (mode-policy + MatchRoom 133/133); real Workers Durable Object SQLite/WebSocketPair 28/28.
+- Android forced rerun: Gradle `test :core:headlessTest assembleDebug --no-daemon --rerun-tasks --console=plain` BUILD SUCCESSFUL, 60/60 tasks; 263 tests (261 Core JVM + 2 original-SPD Headless), zero failures/errors/skips; Debug APK 35,268,168 bytes; SHA-256 `7143C1844E7748DD1491DEC2D5B527AD659D724DE0D15283F28924DF3DCFA443`.
+- Explicit exception: static tiles, transitions, visited/mapped state, native metadata and shared seed remain exposed to the participant-elected Level Publisher. No static-map secrecy claim. Trusted per-room SPD simulation and recipient-private map disclosure are deferred until AFTER Phase 22; resume `PHASE18_B_TRUSTED_SIMULATION_GATE.md` then, before declaring that security property delivered.
+- Phase 22 keeps its exact-SHA and deployed-service preflight; no hosted exact-head Actions result or production Worker smoke is claimed because this closeout is not pushed. Phase 23 physical-device/network acceptance remains user-led.
+- No Android app launch/emulator/ADB, LAN/Wi-Fi, Bluetooth or physical two-device test was run. Protected `Hero.java`, `Mob.java` and `WorldSnapshot.java` remain untouched.
+
 ## Historical checkpoint — Phase 14-B3 local follow-on; runtime gates deferred
 
 - Phase 14-A is CLOSED. Phase 14-B1 callback/transport ownership and 14-B2 render-thread dispatch are CLOSED with exact-head CI. Phase 14-B3 implementation and local automated verification are current; parent 14-B and Phase 14 remain OPEN.
@@ -194,4 +193,4 @@ Phase 17-B defines Ankh-based revival, spectator restrictions, voluntary-leave/r
 ## Phase 18 - PvP and Deathmatch enforcement
 
 - [Phase 18-A: authoritative mode policy and target admission](PHASE18_A_MODE_POLICY_AND_TARGET_ADMISSION.md)
-- Phase 18-B: competitive life/respawn, kill/death scoring, visibility audit, deterministic races and final match resolution. Implementation is in progress; see `PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md` for current local evidence and remaining gates.
+- Phase 18-B: CLOSED for the agreed current scope and local automated acceptance. Trusted non-player SPD simulation and participant-private static-map disclosure are explicitly deferred until after Phase 22; see `PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md`.

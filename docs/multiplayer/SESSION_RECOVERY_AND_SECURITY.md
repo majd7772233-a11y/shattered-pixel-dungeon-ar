@@ -353,7 +353,7 @@ The Android `ConnectivityManager.NetworkCallback` captures a `connectivityMonito
 An unexpected disconnect preserves room membership and life state so an existing member may reconnect without being resurrected or promoted from `SPECTATOR` to `ALIVE`. A voluntary LEAVE deletes membership/readiness, persists `LEFT` and `connected = 0`, emits `PLAYER_LEFT`, and closes the socket; the old membership/session cannot rejoin the same room. Publisher failover is allowed only to an eligible ALIVE member, with fresh current-term readiness after lobby re-election.
 
 
-## 18. Phase 18-B - competitive life authorization and replay safety (in progress)
+## 18. Phase 18-B - competitive life authorization and replay safety (current-scope implementation closed; static-map privacy deferred)
 
 A Deathmatch lethal transition creates one server-generated UUID under `room_meta.pendingRespawn:<playerId>`, bound to the current depth and the sequence that records the death. Only the matching recipient snapshot carries `ownRespawnId`; the token is not copied into the shared player roster or other players' snapshots. `REVIVE` admission permits a non-ALIVE actor only when the action kind is `DEATHMATCH_RESPAWN`, the trusted player row is `RESPAWNING` with HP zero and the submitted token exactly matches the pending grant.
 

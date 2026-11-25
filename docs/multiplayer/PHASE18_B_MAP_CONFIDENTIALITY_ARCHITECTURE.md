@@ -1,6 +1,6 @@
 # Phase 18-B map confidentiality architecture gate
 
-**Status: BLOCKING; no masking implementation is accepted.** This note records why the current client-publisher model cannot provide competitive static-map secrecy and the architecture required to do so.
+**Status: DEFERRED UNTIL AFTER PHASE 22; no masking implementation is accepted.** Phase 18-B is closed for its agreed current scope, but this page remains the explicit future gate for competitive static-map secrecy. The current client-publisher model cannot provide it.
 
 ## Verified properties of the current implementation
 
@@ -51,4 +51,4 @@ The intended Cloudflare integration uses the Durable Object Container API and a 
 The dynamic FOV audit has continued independently of the static-map blocker: native from/to/transitionPos positions are now included in event checks; confirmed lethal-Mob events remain visible after the Mob has been removed from committed world storage; token-current but disconnected sockets cannot request RESYNC/RECONNECT snapshots; and handleReconnect repeats the connected-state guard before replay/snapshot construction. These improvements do not change the static-world confidentiality decision.
 ## Current decision
 
-Do not change the existing full native snapshot into a fake complete array of placeholder cells. Keep the present limited FOV guarantee accurately described as dynamic-entity/event filtering only, with the 2026-11-25 coordinate-alias, deleted-lethal-Mob and disconnected-session gates documented above. Phase 18-B and aggregate Phase 18 remain open until the non-player native simulation boundary and recipient-private map contract are implemented and verified.
+Do not change the existing full native snapshot into a fake complete array of placeholder cells. Keep the present limited FOV guarantee accurately described as dynamic-entity/event filtering only, with the 2026-11-25 coordinate-alias, deleted-lethal-Mob and disconnected-session gates documented above. The agreed Phase 18-B closeout does not mark this privacy property complete. Resume the non-player native simulation boundary and recipient-private map contract only after Phase 22 closes; keep static-map privacy explicitly unavailable until the implementation and real acceptance tests pass.

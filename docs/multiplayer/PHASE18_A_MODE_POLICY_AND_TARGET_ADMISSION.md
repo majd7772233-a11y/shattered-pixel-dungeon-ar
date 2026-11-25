@@ -1,6 +1,6 @@
 # Phase 18-A - Authoritative mode policy and target admission
 
-**Status:** CLOSED for implementation and automated acceptance. Source commit `f81c6bfb1510c22a724dbb11c326ade85d0789c0` passed exact-head GitHub Actions [run 44943258563](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/44943258563), 3/3 jobs. Phase 18-B has not started.
+**Status:** CLOSED for implementation and automated acceptance. Source commit `f81c6bfb1510c22a724dbb11c326ade85d0789c0` passed exact-head GitHub Actions [run 44943258563](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/44943258563), 3/3 jobs. Phase 18-B was subsequently implemented and closed for its agreed current scope on 2026-11-25; its trusted simulation/static-map privacy exception is deferred until after Phase 22. See `PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md`.
 
 ## Scope
 

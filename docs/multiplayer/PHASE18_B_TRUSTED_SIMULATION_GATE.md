@@ -1,6 +1,6 @@
 # Phase 18-B — Trusted native simulation gate
 
-**Status: BLOCKED — architecture is selected, but the account/runtime prerequisites are unavailable. This document is a gate, not a claim that a server simulation service exists.**
+**Status: DEFERRED UNTIL AFTER PHASE 22.** Architecture and acceptance requirements are documented, but no trusted simulation service exists. Do not start provisioning or deployment as part of the Phase 18-B current-scope closeout.
 
 ## Why the current Level Publisher cannot satisfy competitive map secrecy
 
@@ -54,7 +54,7 @@ Co-op and Survival may retain their documented shared-map behavior; mode policy 
 
 ## Required release/acceptance tests
 
-The phase cannot close until all of these run against the actual Java container and real Worker/Durable Object path:
+The trusted simulation and static-map privacy property cannot be marked complete until these run against the actual Java container and real Worker/Durable Object path after Phase 22:
 
 1. Two named rooms run concurrently with different fixed seeds and prove there is no cross-room Dungeon/Actor/RNG/world-state contamination.
 2. A room generates a real SPD floor, processes player intents and Mob/AI turns on the server, and returns deterministic results for fixed seed + command sequence.
@@ -73,4 +73,4 @@ The phase cannot close until all of these run against the actual Java container 
 - The development machine has no Docker-compatible CLI/engine, so local Container development and building a Dockerfile-backed image are unavailable. Cloudflare can deploy an already-published registry image without Docker at deploy time, but no prebuilt SPD image exists or has been published. See https://developers.cloudflare.com/containers/guides/local-dev/ and https://developers.cloudflare.com/containers/guides/deploy/.
 - No container application, Java simulation service, image, or live service was deployed or created during this phase.
 
-**Closure rule:** do not mark Phase 18-B or aggregate Phase 18 complete until the trusted native simulation, recipient-private static-map disclosure, and the real container/Worker acceptance suite above are implemented and verified. Local Headless generation and current player-publisher FOV tests are useful prerequisite evidence only.
+**Deferred completion rule:** Phase 18-B may close for the explicitly agreed current scope, with static-map confidentiality marked unavailable and deferred. After Phase 22 closes, this gate becomes active again. Do not claim competitive static-map secrecy or close this security property until the trusted native simulation, recipient-private map disclosure and the real container/Worker acceptance suite above are implemented and verified. Local Headless generation and player-publisher FOV tests are prerequisite evidence only, not substitutes for that service.
