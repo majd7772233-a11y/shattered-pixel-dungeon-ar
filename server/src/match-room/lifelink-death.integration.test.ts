@@ -132,6 +132,19 @@ class MemoryMatchRoomSql {
       const row = this.players.get(String(args[0]));
       return this.cursor(row && Number(row.connected) === 1 ? [{ session_token: row.session_token }] : []);
     }
+    if (query === "SELECT session_token,connected FROM players WHERE player_id = ?") {
+      const row = this.players.get(String(args[0]));
+      return this.cursor(row ? [{
+        session_token: row.session_token, connected: row.connected === undefined ? 1 : row.connected
+      }] : []);
+    }
+    if (query === "SELECT player_id,session_token,connected FROM players WHERE player_id = ?") {
+      const row = this.players.get(String(args[0]));
+      return this.cursor(row ? [{
+        player_id: row.player_id, session_token: row.session_token,
+        connected: row.connected === undefined ? 1 : row.connected
+      }] : []);
+    }
     if (query === "SELECT session_token FROM players WHERE player_id = ?") {
       const row = this.players.get(String(args[0]));
       return this.cursor(row ? [{ session_token: row.session_token }] : []);
@@ -2561,6 +2574,50 @@ describe("MatchRoom lethal Poison LifeLink event pipeline", () => {
     expect(event.messageType).toBe("EVENT_BATCH");
   });
 
+  it("keeps a visible lethal Mob event visible after the committed target is removed from the world", () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = "PVP_ARENA";
+    delete fixture.room.broadcastWithFOV;
+    const lineOfSight = vi.spyOn(fixture.room, "hasLineOfSight").mockReturnValue(true);
+
+    const snapshot = JSON.parse(String(fixture.sql.roomMeta.get("levelSnapshot:1")));
+    snapshot.mobs = [];
+    fixture.sql.roomMeta.set("levelSnapshot:1", JSON.stringify(snapshot));
+    fixture.sql.mobs.delete(7);
+
+    fixture.room.broadcastWithFOV(ATTACKER_ID, "PLAYER_ATTACKED", {
+      attackerId: ATTACKER_ID, attackerPos: 9, sourcePos: 9,
+      targetId: ENTITY_ID, targetType: "MOB",
+      targetPos: 17, targetPosAfter: 17, targetHpBefore: 1, targetHp: 0
+    }, fixture.authorityWs);
+
+    expect(lineOfSight).toHaveBeenCalledWith(9, 17, 1);
+    expect(fixture.senderWs.send).toHaveBeenCalledTimes(1);
+    const event = JSON.parse(String(fixture.senderWs.send.mock.calls[0][0]));
+    expect(event.messageType).toBe("EVENT_BATCH");
+    expect(JSON.parse(String(event.payloadJson))).toMatchObject([
+      { eventType: "PLAYER_ATTACKED", action: { targetId: ENTITY_ID, targetHp: 0, targetPos: 17 } }
+    ]);
+  });
+  it("applies native from, to and transition positions to competitive event visibility", () => {
+    const fixture = makeSpiritArrowForwardFixture();
+    fixture.room.gameMode = "PVP_ARENA";
+    delete fixture.room.broadcastWithFOV;
+    const visible = vi.spyOn(fixture.room, "isCompetitiveCellVisible")
+      .mockImplementation((_origin, position) => position !== 501);
+
+    fixture.room.broadcastWithFOV(ATTACKER_ID, "PLAYER_MOVED", {
+      from: 9, to: 12, transitionPos: 501
+    }, fixture.authorityWs);
+
+    expect(visible).toHaveBeenCalledWith(9, 12, 1);
+    expect(visible).toHaveBeenCalledWith(9, 501, 1);
+    expect(fixture.senderWs.send).toHaveBeenCalledTimes(1);
+    const response = JSON.parse(String(fixture.senderWs.send.mock.calls[0][0]));
+    expect(JSON.parse(String(response.payloadJson))).toEqual([
+      { sequence: fixture.room.currentSequence, eventType: "EVENT_SKIPPED" }
+    ]);
+  });
   it("rejects a changed requestId payload while native combat is pending", async () => {
     const fixture = makeSpiritArrowForwardFixture();
     const requestId = "phase11b-pending-request-id-001";
@@ -3674,7 +3731,8 @@ describe("Phase 11-A event ordering and replay characterization", () => {
     const fixture = makeNonlethalPoisonFixture();
     const player = fixture.sql.players.get(PLAYER_ID)!;
     player.session_token = fixture.session.sessionToken;
-    player.connected = 0;
+    // The reconnect handler runs after the new WebSocket has been accepted and marked connected.
+    player.connected = 1;
     fixture.sql.roomMeta.set("levelPublisher", "another-publisher-002");
     fixture.sql.events = retainedEvents.map(event => ({ ...event }));
     fixture.room.currentSequence = currentSequence;
@@ -4635,6 +4693,7 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     hp: number;
     ankhCount?: number;
     blessedAnkhCount?: number;
+    connected?: number;
   }>) {
     const sql = new MemoryMatchRoomSql();
     sql.roomMeta.set("roomLifecycleVersion", "1");
@@ -4652,7 +4711,7 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
         hp: member.hp,
         ht: 20,
         ready: 0,
-        connected: 1,
+        connected: member.connected ?? 1,
         state: member.state,
         kills: 0,
         deaths: 0
@@ -4847,7 +4906,7 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
 
   it("allows a DEAD room member with an unblessed Ankh to reconnect without changing life-state", async () => {
     const { sql, room } = roomWithMembers([
-      { playerId: "phase17b-reconnect-dead", state: "DEAD", hp: 0, ankhCount: 1 }
+      { playerId: "phase17b-reconnect-dead", state: "DEAD", hp: 0, ankhCount: 1, connected: 1 }
     ]);
     const ws = { send: vi.fn() };
     (room as any).buildSnapshotMessage = vi.fn(() => "authoritative-snapshot");
@@ -4868,6 +4927,28 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
     expect(ws.send.mock.calls[0][0]).toBe("authoritative-snapshot");
   });
 
+  it("refuses to build a reconnect snapshot when the matching session is marked disconnected", async () => {
+    const { room } = roomWithMembers([
+      { playerId: "phase17b-reconnect-offline", state: "ALIVE", hp: 20, connected: 0 }
+    ]);
+    const ws = { send: vi.fn() };
+    (room as any).buildSnapshotMessage = vi.fn(() => "must-not-send");
+
+    await (room as any).handleReconnect(ws, {
+      protocolVersion: "1.0.0",
+      messageType: "RECONNECT",
+      requestId: "phase17b-offline-reconnect",
+      payloadJson: JSON.stringify({ lastSequence: 0 })
+    }, {
+      playerId: "phase17b-reconnect-offline",
+      sessionToken: "phase17b-session-phase17b-reconnect-offline"
+    });
+
+    const response = JSON.parse(String(ws.send.mock.calls[0][0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("SESSION_NOT_ACTIVE");
+    expect((room as any).buildSnapshotMessage).not.toHaveBeenCalled();
+  });
   it("rejects reconnect after voluntary leave without restoring room membership", async () => {
     const { sql, room } = roomWithMembers([]);
     sql.players.set("phase17b-reconnect-left", {
@@ -4878,7 +4959,7 @@ describe("Phase 17-B Co-op lifecycle integration", () => {
       hp: 10,
       ht: 20,
       ready: 0,
-      connected: 0,
+      connected: 1,
       state: "LEFT",
       kills: 0,
       deaths: 0

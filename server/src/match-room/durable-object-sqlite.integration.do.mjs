@@ -909,6 +909,137 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     });
   });
 
+  it("rejects RESYNC and RECONNECT from authenticated sockets whose durable player row is disconnected", async () => {
+    const roomName = "phase18-fov-disconnected-inbound-snapshot-gate";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const baseUrl = "https://match.test/room/" + roomName + "/websocket";
+    const playerIds = {
+      resync: "phase18-fov-disconnected-resync",
+      reconnect: "phase18-fov-disconnected-reconnect"
+    };
+    const waitForMessage = (socket, predicate, description) => new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        socket.removeEventListener("message", listener);
+        reject(new Error("Timed out waiting for " + description));
+      }, 5000);
+      const listener = event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch (_) { return; }
+        if (!predicate(message)) return;
+        clearTimeout(timeout);
+        socket.removeEventListener("message", listener);
+        resolve(message);
+      };
+      socket.addEventListener("message", listener);
+    });
+    const connect = async playerId => {
+      const response = await stub.fetch(new Request(
+        baseUrl + "?lifecycle=1&playerId=" + encodeURIComponent(playerId),
+        { headers: { Upgrade: "websocket" } }
+      ));
+      expect(response.status).toBe(101);
+      const socket = response.webSocket;
+      expect(socket).toBeTruthy();
+      socket.accept();
+      const welcome = await waitForMessage(socket, message => message.messageType === "SESSION",
+        "SESSION for " + playerId);
+      const session = JSON.parse(welcome.payloadJson);
+      expect(session.playerId).toBe(playerId);
+      expect(session.sessionToken).toBeTruthy();
+      return { socket, session };
+    };
+
+    const resyncClient = await connect(playerIds.resync);
+    const reconnectClient = await connect(playerIds.reconnect);
+    try {
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        instance.gameMode = "DEATHMATCH";
+        instance.gameStatus = "PLAYING";
+        instance.currentDepth = 1;
+        instance.currentSequence = 7;
+        instance.worldTime = 0;
+        instance.matchSeed = 918273;
+        const lifecycle = [
+          ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomClosed", "0"],
+          ["roomLifecycleState", "PLAYING"], ["roomOwnerId", playerIds.resync],
+          ["roomCapacity", "6"], ["gameMode", "DEATHMATCH"], ["depth", "1"],
+          ["levelSnapshot:1", JSON.stringify({
+            schemaVersion: 1, depth: 1, width: 32, height: 32, viewDistance: 8, branch: 0,
+            entrancePos: 0, exitPos: 1023, seed: 918273, locked: false, feeling: "NONE",
+            levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+            heroStateJson: "{}", nativeLevelMetadataBundle: '{"privateNativeMeta":"must-not-leak"}',
+            tiles: Array.from({ length: 1024 }, (_, pos) => ({
+              pos, terrain: pos === 777 ? 91 : 1, passable: true, solid: false,
+              pit: false, losBlocking: false, flammable: false, secret: false,
+              avoid: false, water: false, discoverable: false, openSpace: false
+            })),
+            transitions: [], heaps: [], traps: [], blobs: [], plants: [], mobs: [],
+            visitedPositions: [], mappedPositions: []
+          })],
+          ["pendingRespawn:" + playerIds.resync, JSON.stringify({
+            respawnId: "private-disconnected-respawn-grant-918273", depth: 1, sequence: 7
+          })]
+        ];
+        for (const [key, value] of lifecycle) {
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, value
+          );
+        }
+        for (const playerId of Object.values(playerIds)) {
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "roomMember:" + playerId, JSON.stringify({ joinedAt: 1, role: "PLAYER" })
+          );
+          sql.exec(
+            "UPDATE players SET class_name='WARRIOR',pos=100,hp=20,ht=20,state='ALIVE',connected=0 WHERE player_id=?",
+            playerId
+          );
+          expect(sql.exec("SELECT session_token,connected FROM players WHERE player_id=?", playerId)
+            .toArray()[0]).toMatchObject({
+              session_token: playerId === playerIds.resync
+                ? resyncClient.session.sessionToken : reconnectClient.session.sessionToken,
+              connected: 0
+            });
+        }
+      });
+
+      resyncClient.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "RESYNC", requestId: "phase18-fov-disconnected-resync-frame",
+        payloadJson: JSON.stringify({})
+      }));
+      const resyncError = await waitForMessage(resyncClient.socket, message =>
+        message.messageType === "ERROR" && message.requestId === "phase18-fov-disconnected-resync-frame",
+      "disconnected RESYNC rejection");
+      expect(JSON.parse(resyncError.payloadJson).error).toBe("SESSION_NOT_ACTIVE");
+
+      reconnectClient.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "RECONNECT", requestId: "phase18-fov-disconnected-reconnect-frame",
+        payloadJson: JSON.stringify({ lastSequence: 0 })
+      }));
+      const reconnectError = await waitForMessage(reconnectClient.socket, message =>
+        message.messageType === "ERROR" && message.requestId === "phase18-fov-disconnected-reconnect-frame",
+      "disconnected RECONNECT rejection");
+      expect(JSON.parse(reconnectError.payloadJson).error).toBe("SESSION_NOT_ACTIVE");
+
+      await runInDurableObject(stub, async (_instance, state) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT sequence FROM events").toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?",
+          "pendingRespawn:" + playerIds.resync).toArray()).toHaveLength(1);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?",
+          "levelSnapshot:1").toArray()[0].value).toContain("privateNativeMeta");
+        expect(sql.exec("SELECT connected FROM players WHERE player_id = ?", playerIds.resync)
+          .toArray()[0].connected).toBe(0);
+        expect(sql.exec("SELECT connected FROM players WHERE player_id = ?", playerIds.reconnect)
+          .toArray()[0].connected).toBe(0);
+      });
+    } finally {
+      try { resyncClient.socket.close(1000, "test complete"); } catch (_) {}
+      try { reconnectClient.socket.close(1000, "test complete"); } catch (_) {}
+    }
+  });
   it("hands publisher authority to a replacement over real WebSocketPair clients and rejects stale former-publisher results after successor recovery", async () => {
     const roomName = "phase18b-real-websocket-publisher-handoff";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));

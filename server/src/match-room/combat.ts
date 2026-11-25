@@ -220,7 +220,7 @@ export class MatchRoomCombat extends MatchRoomPersistence {
     // of the event unless every coordinate embedded in its payload is visible to the recipient.
     const disclosedPositionFields = [
       "pos", "toPos", "targetPos", "targetPosBefore", "targetPosAfter",
-      "sourcePos", "sourceMobPosBefore", "sourceMobPosAfter", "attackerPos", "fromPos", "startPos", "itemPos"
+      "sourcePos", "sourceMobPosBefore", "sourceMobPosAfter", "attackerPos", "fromPos", "from", "to", "transitionPos", "startPos", "itemPos"
     ];
     const disclosedPositions: number[] = [];
     let disclosedPositionsValid = true;
@@ -333,6 +333,17 @@ export class MatchRoomCombat extends MatchRoomPersistence {
       }
     }
 
+    // A lethal native Mob is removed from the post-commit table/snapshot before event fan-out.
+    // Use the committed result cell only for a confirmed zero-HP Mob; living unknown IDs
+    // continue to fail closed rather than trusting an unverified client-supplied coordinate.
+    if (targetPos < 0 && targetType === "MOB" && Number(actionPayload.targetHp) === 0) {
+      const committedDeathCell = Number(
+        actionPayload.targetPos ?? actionPayload.targetPosAfter ?? actionPayload.targetPosBefore
+      );
+      if (Number.isSafeInteger(committedDeathCell) && committedDeathCell >= 0) {
+        targetPos = committedDeathCell;
+      }
+    }
     // WebSocket implementations may wrap the same accepted socket. Exclude by both
     // object identity and authenticated player identity so the action author never receives
     // its own sequenced EVENT_BATCH as a second copy of the request.

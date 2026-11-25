@@ -323,13 +323,19 @@ export class MatchRoomActions extends MatchRoomSnapshots {
         throw new Error("INVALID_RECONNECT_PAYLOAD");
       }
       const playerRow = this.sql.exec(
-        "SELECT player_id FROM players WHERE player_id = ? AND session_token = ?",
-        session.playerId, session.sessionToken
+        "SELECT player_id,session_token,connected FROM players WHERE player_id = ?",
+        session.playerId
       ).toArray();
-      if (playerRow.length !== 1) {
+      if (playerRow.length !== 1 || String(playerRow[0].session_token || "") !== session.sessionToken) {
         ws.send(JSON.stringify({ protocolVersion: "1.0.0", messageType: "ERROR",
           requestId: msg.requestId, sequence: this.currentSequence,
           payloadJson: JSON.stringify({ error: "SESSION_REPLACED" }) }));
+        return;
+      }
+      if (Number(playerRow[0].connected) !== 1) {
+        ws.send(JSON.stringify({ protocolVersion: "1.0.0", messageType: "ERROR",
+          requestId: msg.requestId, sequence: this.currentSequence,
+          payloadJson: JSON.stringify({ error: "SESSION_NOT_ACTIVE" }) }));
         return;
       }
       if (this.isRoomLifecycleEnabled() && !this.isRoomMember(session.playerId)) {

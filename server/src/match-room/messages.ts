@@ -59,7 +59,7 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
       // A superseded socket may still deliver frames after a newer authenticated reconnect.
       // The durable row's current token, not the stale attachment alone, decides session ownership.
       const activeSession = this.sql.exec(
-        "SELECT session_token FROM players WHERE player_id = ?", session.playerId
+        "SELECT session_token,connected FROM players WHERE player_id = ?", session.playerId
       ).toArray();
       if (activeSession.length !== 1
           || String(activeSession[0].session_token || "") !== session.sessionToken) {
@@ -68,6 +68,13 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
         return;
       }
 
+      if (Number(activeSession[0].connected) !== 1) {
+        // A matching credential alone is not a live socket lease. A closed/left player
+        // must not be able to request a private RESYNC/RECONNECT snapshot with an old socket.
+        this.sendProtocolError(ws, requestId, "SESSION_NOT_ACTIVE");
+        try { ws.close(4002, "Session is not active"); } catch (_) {}
+        return;
+      }
       // Never trust senderId from the frame; the accepted WebSocket attachment is authoritative.
       msg.senderId = session.playerId;
 
