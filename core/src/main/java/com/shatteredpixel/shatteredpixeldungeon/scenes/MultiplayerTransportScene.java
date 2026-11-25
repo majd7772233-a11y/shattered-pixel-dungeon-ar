@@ -4,7 +4,9 @@ import com.shatteredpixel.shatteredpixeldungeon.Chrome;
 import com.shatteredpixel.shatteredpixeldungeon.ShatteredPixelDungeon;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlow;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerScreenLayout;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
+import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
 import com.shatteredpixel.shatteredpixeldungeon.ui.StyledButton;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndTitledMessage;
 import com.watabou.noosa.Camera;
@@ -18,6 +20,16 @@ public class MultiplayerTransportScene extends PixelScene {
         int w = Camera.main.width;
         int h = Camera.main.height;
 
+        RenderedTextBlock title = PixelScene.renderTextBlock(Messages.get("multiplayer_title"), 9);
+        title.maxWidth((int) MultiplayerScreenLayout.contentWidth(w));
+        title.setPos(MultiplayerScreenLayout.centeredX(w, title.width()), h * 0.10f);
+        PixelScene.align(title);
+        add(title);
+
+        float buttonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 200f);
+        float buttonX = MultiplayerScreenLayout.centeredX(w, buttonWidth);
+        float buttonHeight = 28f;
+
         StyledButton btnInternet = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("internet_mode")) {
             @Override
             protected void onClick() {
@@ -26,7 +38,8 @@ public class MultiplayerTransportScene extends PixelScene {
             }
         };
         btnInternet.icon(Icons.get(Icons.ENTER));
-        btnInternet.setRect((w - 160) / 2f, h * 0.3f, 160, 24);
+        btnInternet.multiline = true;
+        btnInternet.setRect(buttonX, h * 0.28f, buttonWidth, buttonHeight);
         add(btnInternet);
 
         StyledButton btnLAN = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("lan_mode_transport_only")) {
@@ -36,7 +49,8 @@ public class MultiplayerTransportScene extends PixelScene {
             }
         };
         btnLAN.icon(Icons.get(Icons.ENTER));
-        btnLAN.setRect((w - 160) / 2f, h * 0.45f, 160, 24);
+        btnLAN.multiline = true;
+        btnLAN.setRect(buttonX, h * 0.47f, buttonWidth, buttonHeight);
         add(btnLAN);
 
         StyledButton btnBluetooth = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("bluetooth_mode_transport_only")) {
@@ -46,7 +60,8 @@ public class MultiplayerTransportScene extends PixelScene {
             }
         };
         btnBluetooth.icon(Icons.get(Icons.PREFS));
-        btnBluetooth.setRect((w - 160) / 2f, h * 0.6f, 160, 24);
+        btnBluetooth.multiline = true;
+        btnBluetooth.setRect(buttonX, h * 0.66f, buttonWidth, buttonHeight);
         add(btnBluetooth);
     }
 
