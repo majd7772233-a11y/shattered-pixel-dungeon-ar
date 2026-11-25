@@ -5,6 +5,7 @@ import { isValidNativeFallLanding, isValidNativeFallDestinationSnapshot, canFina
 import { MatchRoomCombat } from "./combat";
 import { hasPendingCoopRevival as hasPendingCoopRevivalForRoster, shouldEndCoopMatch, type CoopLifeParticipant } from "./life-state";
 import { resolveCompetitiveDeath, resolveCompetitiveMatchResult, type CompetitiveScoreRow } from "./competitive-life";
+import { resolveSurvivalDepthLimitResult, resolveSurvivalMatchResult, type SurvivalScoreRow } from "./survival-life";
 
 export class MatchRoomSnapshots extends MatchRoomCombat {
   /** Build and enforce the one canonical full-snapshot wire representation. */
@@ -201,7 +202,7 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     return participants;
   }
 
-  private roomMetaValueForLifecycle(key: string): string | null {
+  protected roomMetaValueForLifecycle(key: string): string | null {
     const row = this.sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray()[0];
     return row && row.value !== null && row.value !== undefined ? String(row.value) : null;
   }
@@ -296,6 +297,17 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     this.currentDepth = pending.depth;
     this.sql.exec("INSERT INTO room_meta (key,value) VALUES ('depth',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
       String(this.currentDepth));
+    if (this.gameMode === "SURVIVAL") {
+      const previousMaxDepth = Number(this.roomMetaValueForLifecycle("survivalMaxDepth"));
+      if (!Number.isSafeInteger(previousMaxDepth) || previousMaxDepth < 1 || previousMaxDepth > 100) {
+        throw new Error("SURVIVAL_DEPTH_CHECKPOINT_INVALID");
+      }
+      const maxDepth = Math.max(previousMaxDepth, this.currentDepth);
+      this.sql.exec(
+        "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "survivalMaxDepth", String(maxDepth)
+      );
+    }
     for (const ready of readyStates) {
       this.sql.exec("UPDATE players SET pos = ?, hp = ?, ht = ?, state = ? WHERE player_id = ?",
         newPos, ready.hero.hp, ready.hero.ht, ready.hero.hp > 0 ? "ALIVE" : "DEAD", ready.playerId);
@@ -306,6 +318,16 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     this.sql.exec("DELETE FROM room_meta WHERE key = 'transitionPending'");
     this.sql.exec("DELETE FROM room_meta WHERE key LIKE 'transitionReady:%'");
     this.state.storage.deleteAlarm().catch(() => {});
+    if (this.gameMode === "SURVIVAL" && this.currentDepth === 100) {
+      const resultMessage = this.state.storage.transactionSync((): NetworkMessage => {
+        const result = this.checkMatchEndCondition(true);
+        if (!result) throw new Error("SURVIVAL_DEPTH_LIMIT_RESULT_UNAVAILABLE");
+        return result;
+      });
+      this.broadcast(resultMessage);
+      this.onMatchEndCommitted();
+      return;
+    }
     this.broadcastCurrentSnapshot(null);
   }
 
@@ -472,7 +494,35 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     }
   }
 
-  protected checkMatchEndCondition(): NetworkMessage | null {
+  private survivalScoreRows(): SurvivalScoreRow[] | null {
+    const roster = this.sql.exec(
+      "SELECT key,value FROM room_meta WHERE substr(key,1,20) = ? ORDER BY key ASC", "survivalParticipant:"
+    ).toArray();
+    if (roster.length < 2 || roster.length > 4) return null;
+    const rows: SurvivalScoreRow[] = [];
+    const seen = new Set<string>();
+    for (const item of roster) {
+      const key = String(item.key || "");
+      const playerId = key.startsWith("survivalParticipant:")
+        ? key.slice("survivalParticipant:".length) : "";
+      if (!playerId || playerId.length > 128 || String(item.value || "") !== "1" || seen.has(playerId)) return null;
+      seen.add(playerId);
+      const player = this.sql.exec(
+        "SELECT player_id,kills,deaths,score,state FROM players WHERE player_id = ?", playerId
+      ).toArray()[0];
+      if (!player || String(player.player_id || "") !== playerId) return null;
+      rows.push({
+        playerId,
+        kills: Number(player.kills),
+        deaths: Number(player.deaths),
+        score: Number(player.score),
+        state: String(player.state || "UNKNOWN")
+      });
+    }
+    return rows;
+  }
+
+  protected checkMatchEndCondition(survivalDepthLimitReached: boolean = false): NetworkMessage | null {
     if (this.gameStatus === "ENDED") return null;
     let matchEndPayload: Record<string, unknown> | null = null;
     if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
@@ -500,6 +550,17 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
       }
     }
 
+    if (this.gameMode === "SURVIVAL" && this.isRoomLifecycleEnabled()
+        && this.roomMetaValueForLifecycle("roomCreated") === "1"
+        && this.roomMetaValueForLifecycle("survivalRulesVersion") === "1") {
+      const rows = this.survivalScoreRows();
+      const maxDepth = Number(this.roomMetaValueForLifecycle("survivalMaxDepth"));
+      const result = rows && (survivalDepthLimitReached
+        ? resolveSurvivalDepthLimitResult(rows, maxDepth)
+        : resolveSurvivalMatchResult(rows, maxDepth));
+      if (result) matchEndPayload = result as unknown as Record<string, unknown>;
+    }
+
     if (!matchEndPayload) return null;
     const previousSequence = this.currentSequence;
     const previousGameStatus = this.gameStatus;
@@ -513,7 +574,7 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
           "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           "roomLifecycleState", "ENDED"
         );
-        if (this.gameMode === "COOP_DUNGEON") {
+        if (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL") {
           const currentPublisherTerm = this.currentLevelPublisherTerm();
           if (currentPublisherTerm < 0 || currentPublisherTerm >= Number.MAX_SAFE_INTEGER) {
             throw new Error("INVALID_LEVEL_PUBLISHER_TERM");
@@ -527,7 +588,7 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
         }
       }
       this.currentSequence++;
-      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
+      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA" || this.gameMode === "SURVIVAL") {
         this.sql.exec(
           "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
           "matchResult", JSON.stringify(matchEndPayload)
@@ -542,7 +603,7 @@ export class MatchRoomSnapshots extends MatchRoomCombat {
     } catch (error) {
       this.currentSequence = previousSequence;
       this.gameStatus = previousGameStatus;
-      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA") {
+      if (this.gameMode === "DEATHMATCH" || this.gameMode === "PVP_ARENA" || this.gameMode === "SURVIVAL") {
         this.sql.exec("DELETE FROM room_meta WHERE key = ?", "matchResult");
       }
       throw error;

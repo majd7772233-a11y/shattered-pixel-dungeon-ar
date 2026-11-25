@@ -45,11 +45,11 @@ export function isMatchGameMode(mode: unknown): mode is MatchGameMode {
 
 /**
  * Modes that are known to the durable schema are not necessarily playable.
- * SURVIVAL remains recognizable so an old room can be recovered and exited,
- * but it cannot be created or played until its complete run model is implemented.
+ * SURVIVAL is playable only through the versioned lifecycle and durable run contract;
+ * legacy rooms without that contract remain fail-closed at admission and message ingress.
  */
-export function isPlayableMatchGameMode(mode: unknown): mode is Exclude<MatchGameMode, "SURVIVAL"> {
-  return isMatchGameMode(mode) && mode !== "SURVIVAL";
+export function isPlayableMatchGameMode(mode: unknown): mode is MatchGameMode {
+  return isMatchGameMode(mode);
 }
 
 export function getMatchModeRules(mode: unknown): MatchModeRules | null {

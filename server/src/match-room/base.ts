@@ -153,7 +153,7 @@ export class MatchRoomBase {
     const owner = this.sql.exec(
       "SELECT value FROM room_meta WHERE key = 'levelPublisher'").toArray()[0];
     if (!owner || typeof owner.value !== "string" || !owner.value) return false;
-    if (this.gameMode === "COOP_DUNGEON" && this.isRoomLifecycleEnabled()) {
+    if ((this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL") && this.isRoomLifecycleEnabled()) {
       const publisher = this.sql.exec(
         "SELECT state,connected FROM players WHERE player_id = ?", String(owner.value)
       ).toArray()[0];

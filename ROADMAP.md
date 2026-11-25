@@ -40,7 +40,7 @@ The old ten-phase plan contained 88 primary work items, several of which spanned
 | 16 | Bluetooth transport or truthful unavailability | Open |
 | 17 | Co-op rules and shared match lifecycle | Open |
 | 18 | PvP and Deathmatch enforcement | Open |
-| 19 | Survival mode enforcement | In progress (19-A) |
+| 19 | Survival mode enforcement | Complete (19-A + 19-B; local automated acceptance) |
 | 20 | Truthful host/join/setup UX | Open |
 | 21 | Localization, RTL/layout, navigation and cleanup | Open |
 | 22 | Automated cross-layer verification and deployed-service preflight | Open |
@@ -943,7 +943,7 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 
 **Priority:** P1 | **Dependencies:** Phase 17 and the shared protocol/recovery path.
 
-**Aggregate status:** IN PROGRESS. Phase 19 is split into two separately verifiable slices, 19-A and 19-B. Completing 19-A does not enable Survival; the mode remains explicitly unsupported until 19-B implements and validates a complete run.
+**Aggregate status:** COMPLETE for implementation and local automated acceptance (19-A + 19-B, 2026-11-25). Versioned Survival is playable only under survivalRulesVersion=1; legacy descriptor-only rooms remain fail-closed. The later Phase 22 deployed-service preflight and Phase 23 user-led physical-device playtest remain open global project gates.
 
 ### Phase 19-A - Fail-closed baseline and safe disabling
 
@@ -958,25 +958,27 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 
 **19-A acceptance boundary:** legacy Survival metadata remains identifiable for safe exit/recovery, but no participant can create, join, start or mutate a Survival run. PING is allowed only after normal active-session authentication; LEAVE remains available for safe exit. This slice does not define or claim Survival progression, scoring, match results or gameplay.
 
-### Phase 19-B - Full authoritative Survival run (NOT STARTED)
+### Phase 19-B - Full authoritative Survival run
 
-- [ ] Define the complete rules contract: run limits, room capacity, progression, scoring, end conditions and tie/result policy.
-- [ ] Define death, continuation, spectator, respawn, voluntary leave, reconnect and rejoin behavior; do not inherit Co-op behavior accidentally.
-- [ ] Implement server-authoritative progression and results with exactly-once persistence and recovery across retries, reconnect, publisher/authority handoff and Durable Object eviction.
-- [ ] Implement Android authoritative mode/state/result binding, stale-result rejection and clear terminal-state presentation.
-- [ ] Add positive/negative MatchRoom and real Durable Object tests for score changes, terminal races, duplicate/replay, reconnect, handoff, eviction and recovery.
-- [ ] Add SURVIVAL to the playable-mode gate only after all 19-B acceptance criteria and cross-layer tests pass.
+- [x] Define the complete rules contract: 2-4 player frozen roster, 100-floor cap, one point per native Mob kill, one-life spectator state, terminal conditions and deterministic tie-break.
+- [x] Define Survival-specific death/continuation/spectator/respawn/leave/reconnect/rejoin policy: no respawn or revival; disconnect is recoverable; explicit leave is terminal; only existing cohort members may resume.
+- [x] Implement server-authoritative scoring, progression and immutable results; persist reward receipts, counters, terminal events and results transactionally with retry/idempotence and Durable Object recovery. Reuse the existing authenticated reconnect and publisher-handoff lifecycle.
+- [x] Implement Android version-1 mode/state validation, immutable result validation, conflicting/stale replay rejection, one-time presentation and Arabic/English terminal results UI.
+- [x] Add server rule tests and real Workers Durable Object SQLite tests for versioned admission/legacy rejection, score receipts, transaction rollback/retry, terminal results, eviction and recovery; existing real lifecycle integration tests cover reconnect/session replacement and publisher authority handoff.
+- [x] Admit SURVIVAL only when survivalRulesVersion=1; legacy descriptor-only rooms remain restricted to authenticated PING/LEAVE.
 
-**19-B activation gate:** Survival remains disabled until the run model, authoritative result contract, persistence/recovery semantics, Android state flow and real Durable Object acceptance are all complete. A descriptor or UI selector is not evidence of a playable mode.
+**19-B activation gate:** PASSED for local automated acceptance. The server creates and runs only version-1 Survival rooms; older rooms fail closed. TypeScript build, 492 backend tests plus protocol guards, 32 real Workers Durable Object SQLite tests, 264 JUnit tests and Android Debug APK packaging passed. Deployment/hosted exact-head CI and physical-device gameplay are not claimed and remain in later Phase 22/23 scope.
 
 ### Aggregate Phase 19 acceptance
 
-- [ ] Survival is either fully enforced end-to-end or disabled as unsupported; descriptor-only support is never treated as playable.
-- [ ] All participants converge on the same progression, score and terminal result after reconnect and durable recovery.
-- [ ] Death/continuation/leave/rejoin policy is explicit, authoritative and exactly-once.
-- [ ] No unsupported path silently falls back to Co-op or fabricates success.
+- [x] Version-1 Survival is enforced by server and Android; legacy descriptor-only Survival and unknown modes fail closed without Co-op fallback.
+- [x] Original participants use one persisted progression/score/result state; committed terminal results survive reconnect and Durable Object recovery.
+- [x] Death, spectator, explicit leave, disconnect and existing-session reconnect semantics are explicit and server-enforced.
+- [x] Unsupported versions/legacy rooms/unknown modes fail closed; no silent Co-op fallback or client-authored score/result is accepted.
 
 
+
+**19-B closeout evidence:** See docs/multiplayer/PHASE19_B_SURVIVAL_AUTHORITATIVE_RUN.md for the complete rules contract, state/result model, security boundaries and local test evidence. Debug APK SHA-256: 6AA5BBF9ACADDBAFC3253B98E8AFA1183196F1AAF93AFE28977F9E5133FBF1E3 (37,106,357 bytes). No Worker deployment, remote smoke test or physical-device playtest is claimed.
 ## Phase 20 — Truthful Host/Join and Setup UX
 
 **Priority:** P1 · **Dependencies:** phases 13–19.

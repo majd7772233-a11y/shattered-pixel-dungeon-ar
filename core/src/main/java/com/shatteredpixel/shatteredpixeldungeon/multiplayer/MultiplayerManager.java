@@ -65,6 +65,7 @@ public class MultiplayerManager implements TransportCallback {
    private GameMode currentGameMode = new CoopMode();
    private boolean authoritativeGameModeResolved;
    private volatile String matchResultJson;
+   private boolean matchResultPresented;
    private volatile SessionState sessionState;
    private volatile String sessionError;
    private volatile int roomLifecycleVersion;
@@ -133,6 +134,7 @@ public class MultiplayerManager implements TransportCallback {
       if ("COOP_DUNGEON".equals(modeName)) return new CoopMode();
       if ("PVP_ARENA".equals(modeName)) return new PvPMode();
       if ("DEATHMATCH".equals(modeName)) return new DeathmatchMode();
+      if ("SURVIVAL".equals(modeName)) return new SurvivalMode();
       return null;
    }
 
@@ -168,6 +170,73 @@ public class MultiplayerManager implements TransportCallback {
       return this.matchResultJson != null || this.sessionState == SessionState.ENDED;
    }
 
+   /** Claims the one-time Survival result presentation after the result has been validated. */
+   public synchronized boolean claimMatchResultPresentation() {
+      if (this.matchResultJson == null || this.matchResultPresented
+            || this.currentGameMode == null || !"SURVIVAL".equals(this.currentGameMode.getModeName())) {
+         return false;
+      }
+      this.matchResultPresented = true;
+      return true;
+   }
+
+   private static boolean isValidSurvivalMatchEndResult(JsonValue result) {
+      if (result == null || !result.isObject()) return false;
+      String reason = jsonString(result.get("reason"));
+      String winnerId = jsonString(result.get("winnerId"));
+      String tieBreak = jsonString(result.get("tieBreak"));
+      JsonValue draw = result.get("draw");
+      JsonValue scoreLimit = result.get("scoreLimit");
+      int maxDepth = jsonNonNegativeInt(result.get("maxDepth"));
+      int totalMobs = jsonNonNegativeInt(result.get("totalMobsDefeated"));
+      JsonValue scores = result.get("scores");
+      if (!("ALL_PLAYERS_ELIMINATED".equals(reason) || "DEPTH_LIMIT_REACHED".equals(reason))
+            || winnerId == null || winnerId.isEmpty()
+            || !"SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC".equals(tieBreak)
+            || draw == null || !draw.isBoolean() || draw.asBoolean()
+            || scoreLimit == null || !scoreLimit.isNull()
+            || maxDepth < 1 || maxDepth > 100 || totalMobs < 0
+            || scores == null || !scores.isArray() || scores.size < 2 || scores.size > 4) return false;
+
+      java.util.HashSet<String> playerIds = new java.util.HashSet<>();
+      String firstPlayerId = null;
+      String previousPlayerId = null;
+      int previousScore = Integer.MAX_VALUE;
+      int previousDeaths = -1;
+      int aliveCount = 0;
+      long totalKills = 0L;
+      for (JsonValue row = scores.child; row != null; row = row.next) {
+         if (!row.isObject()) return false;
+         String playerId = jsonString(row.get("playerId"));
+         int kills = jsonNonNegativeInt(row.get("kills"));
+         int deaths = jsonNonNegativeInt(row.get("deaths"));
+         int score = jsonNonNegativeInt(row.get("score"));
+         String state = jsonString(row.get("state"));
+         if (playerId == null || playerId.isEmpty() || playerId.length() > 128
+               || !playerIds.add(playerId) || kills < 0 || deaths < 0 || score != kills) return false;
+         if ("ALL_PLAYERS_ELIMINATED".equals(reason)) {
+            if (!("SPECTATOR".equals(state) || "LEFT".equals(state))) return false;
+         } else if (!("ALIVE".equals(state) || "SPECTATOR".equals(state) || "LEFT".equals(state))) {
+            return false;
+         }
+         if ("ALIVE".equals(state)) aliveCount++;
+         if (firstPlayerId == null) firstPlayerId = playerId;
+         if (previousPlayerId != null) {
+            boolean outOfOrder = score > previousScore
+                  || score == previousScore && deaths < previousDeaths
+                  || score == previousScore && deaths == previousDeaths && playerId.compareTo(previousPlayerId) < 0;
+            if (outOfOrder) return false;
+         }
+         previousPlayerId = playerId;
+         previousScore = score;
+         previousDeaths = deaths;
+         totalKills += kills;
+         if (totalKills > Integer.MAX_VALUE) return false;
+      }
+      if (!winnerId.equals(firstPlayerId) || totalKills != totalMobs) return false;
+      if ("ALL_PLAYERS_ELIMINATED".equals(reason)) return aliveCount == 0;
+      return maxDepth == 100 && aliveCount > 0;
+   }
    /** Validates the complete competitive result without mutating session state. */
    public synchronized boolean isValidMatchEndResult(String resultJson) {
       return isValidMatchEndResult(resultJson, this.currentGameMode == null ? null : this.currentGameMode.getModeName());
@@ -175,11 +244,20 @@ public class MultiplayerManager implements TransportCallback {
 
    /** Validates against a server-authored mode before that mode is committed locally. */
    public synchronized boolean isValidMatchEndResult(String resultJson, String expectedMode) {
-      if (resultJson == null || resultJson.isEmpty() || !canApplyAuthoritativeGameMode(expectedMode)) return false;
+      if (resultJson == null || resultJson.isEmpty() || expectedMode == null) return false;
       try {
          JsonValue result = new JsonReader().parse(resultJson);
          if (result == null || !result.isObject()) return false;
          String mode = jsonString(result.get("gameMode"));
+         if ("SURVIVAL".equals(expectedMode)) {
+            if (!"SURVIVAL".equals(mode)
+                  || this.authoritativeGameModeResolved && (this.currentGameMode == null
+                     || !"SURVIVAL".equals(this.currentGameMode.getModeName()))) return false;
+            String normalizedSurvivalResult = result.toString();
+            return (this.matchResultJson == null || this.matchResultJson.equals(normalizedSurvivalResult))
+                  && isValidSurvivalMatchEndResult(result);
+         }
+         if (!canApplyAuthoritativeGameMode(expectedMode)) return false;
          String reason = jsonString(result.get("reason"));
          String tieBreak = jsonString(result.get("tieBreak"));
          JsonValue winnerValue = result.get("winnerId");
@@ -239,8 +317,15 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public synchronized boolean applyMatchEndResult(String resultJson, String expectedMode) {
-      if (!isValidMatchEndResult(resultJson, expectedMode)
-            || !applyAuthoritativeGameMode(expectedMode)) return false;
+      if (!isValidMatchEndResult(resultJson, expectedMode)) return false;
+      if ("SURVIVAL".equals(expectedMode)) {
+         if (this.authoritativeGameModeResolved) {
+            if (this.currentGameMode == null || !"SURVIVAL".equals(this.currentGameMode.getModeName())) return false;
+         } else {
+            this.currentGameMode = new SurvivalMode();
+            this.authoritativeGameModeResolved = true;
+         }
+      } else if (!applyAuthoritativeGameMode(expectedMode)) return false;
       String normalized = new JsonReader().parse(resultJson).toString();
       if (this.matchResultJson != null) return this.matchResultJson.equals(normalized);
       this.matchResultJson = normalized;
@@ -581,6 +666,7 @@ public class MultiplayerManager implements TransportCallback {
       this.nativeWorldTurnCounter = 0L;
       this.authoritativeSeed = null;
       this.matchResultJson = null;
+      this.matchResultPresented = false;
       this.authoritativeGameModeResolved = false;
       this.clearPendingUnblessedAnkhRevival();
       WorldSnapshot.clearAppliedSnapshot();
@@ -718,6 +804,7 @@ public class MultiplayerManager implements TransportCallback {
       nativeWorldTurnCounter = 0L;
       authoritativeSeed = null;
       matchResultJson = null;
+      matchResultPresented = false;
       authoritativeGameModeResolved = false;
       clearPendingUnblessedAnkhRevival();
       WorldSnapshot.clearAppliedSnapshot();
@@ -1042,6 +1129,14 @@ public class MultiplayerManager implements TransportCallback {
                return;
             }
             incomingMode = modeValue.asString();
+            if ("SURVIVAL".equals(incomingMode)) {
+               JsonValue survivalVersion = authoritativePayload.get("survivalRulesVersion");
+               if (survivalVersion == null || !survivalVersion.isNumber() || survivalVersion.asInt() != 1) {
+                  this.roomLifecycleError = "UNSUPPORTED_GAME_MODE";
+                  notifyRoomLobbyStateChanged();
+                  return;
+               }
+            }
             if (!canApplyAuthoritativeGameMode(incomingMode)) {
                this.roomLifecycleError = isSupportedAuthoritativeGameMode(incomingMode)
                      ? "GAME_MODE_MISMATCH" : "UNSUPPORTED_GAME_MODE";
@@ -1120,6 +1215,14 @@ public class MultiplayerManager implements TransportCallback {
             } else if ("ENDED".equals(this.roomStatus)) {
                this.sessionState = MultiplayerManager.SessionState.ENDED;
                notifyRoomLobbyStateChanged();
+               if ("SURVIVAL".equals(incomingMode)) {
+                  JsonValue result = payload.get("matchResult");
+                  if (result == null || !result.isObject() || !applyMatchEndResult(result.toString(), "SURVIVAL")) {
+                     this.roomLifecycleError = "INVALID_MATCH_RESULT";
+                     notifyRoomLobbyStateChanged();
+                     return;
+                  }
+               }
             } else if ("SUSPENDED".equals(this.roomStatus)) {
                this.sessionState = MultiplayerManager.SessionState.SUSPENDED;
                notifyRoomLobbyStateChanged();
@@ -1155,6 +1258,14 @@ public class MultiplayerManager implements TransportCallback {
             JsonValue payload = (new JsonReader()).parse(message.payloadJson);
             if (payload == null || !payload.isObject()) throw new IllegalArgumentException("INVALID_MATCH_START");
             JsonValue modeValue = payload.get("gameMode");
+            if (modeValue != null && modeValue.isString() && "SURVIVAL".equals(modeValue.asString())) {
+               JsonValue survivalVersion = payload.get("survivalRulesVersion");
+               if (survivalVersion == null || !survivalVersion.isNumber() || survivalVersion.asInt() != 1) {
+                  this.roomLifecycleError = "UNSUPPORTED_GAME_MODE";
+                  notifyRoomLobbyStateChanged();
+                  return;
+               }
+            }
             if (modeValue != null) {
                if (!modeValue.isString() || !canApplyAuthoritativeGameMode(modeValue.asString())) {
                   this.roomLifecycleError = modeValue.isString() && isSupportedAuthoritativeGameMode(modeValue.asString())

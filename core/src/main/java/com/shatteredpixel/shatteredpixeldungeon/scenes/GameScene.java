@@ -860,6 +860,7 @@ public class GameScene extends PixelScene {
 
 		super.update();
 		com.shatteredpixel.shatteredpixeldungeon.windows.WndMultiplayerLobby.tick();
+	com.shatteredpixel.shatteredpixeldungeon.windows.WndSurvivalResult.showIfNeeded();
 
 		if (notifyDelay > 0) notifyDelay -= Game.elapsed;
 

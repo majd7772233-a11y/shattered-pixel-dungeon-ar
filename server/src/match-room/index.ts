@@ -202,7 +202,7 @@ export class MatchRoom extends MatchRoomMessages {
 
         // Keep the public Co-op lifecycle aligned with publisher availability. A replacement
         // is only RECOVERING until its current generation commits a validated native rebase.
-        if (this.isRoomLifecycleEnabled() && this.gameMode === "COOP_DUNGEON"
+        if (this.isRoomLifecycleEnabled() && (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL")
             && this.gameStatus === "PLAYING") {
           this.sql.exec(
             "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -417,7 +417,7 @@ export class MatchRoom extends MatchRoomMessages {
         const roomOwnerRow = lifecycleEnabled
           ? this.sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomOwnerId").toArray()[0]
           : null;
-        const canPromoteCoopRoomMember = lifecycleEnabled && this.gameMode === "COOP_DUNGEON"
+        const canPromoteCoopRoomMember = lifecycleEnabled && (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL")
           && this.isRoomMember(playerId)
           && (this.gameStatus === "PLAYING" || String(roomOwnerRow?.value || "") === playerId);
         if (!publisherRow && (!lifecycleEnabled || canPromoteCoopRoomMember)) {
@@ -472,7 +472,7 @@ export class MatchRoom extends MatchRoomMessages {
             } else {
               this.sql.exec("DELETE FROM room_meta WHERE key = ?", "levelPublisherReadyTerm");
             }
-            if (lifecycleEnabled && this.gameMode === "COOP_DUNGEON" && this.gameStatus === "PLAYING") {
+            if (lifecycleEnabled && (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL") && this.gameStatus === "PLAYING") {
               this.sql.exec(
                 "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 "roomLifecycleState", "RECOVERING"

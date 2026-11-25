@@ -94,6 +94,7 @@ class MemoryMatchRoomSql {
         .map(([key,value]) => ({ key, value })));
     }
     if (query === "SELECT player_id,class_name,pos,ready,state,connected FROM players WHERE player_id = ?"
+        || query === "SELECT player_id,class_name,pos,hp,ready,state,connected FROM players WHERE player_id = ?"
         || query === "SELECT player_id,class_name,pos,ready,state,connected,hp FROM players WHERE player_id = ?") {
       const player = this.players.get(String(args[0]));
       return this.cursor(player ? [{

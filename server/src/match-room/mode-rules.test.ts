@@ -25,11 +25,11 @@ describe("authoritative game-mode rule matrix", () => {
     }
   });
 
-  it("keeps the legacy Survival descriptor recognizable without advertising it as playable", () => {
+  it("keeps Survival recognizable and playable only through its versioned room contract", () => {
     expect(isMatchGameMode("SURVIVAL")).toBe(true);
     expect(getMatchModeRules("SURVIVAL")).not.toBeNull();
-    expect(isPlayableMatchGameMode("SURVIVAL")).toBe(false);
-    for (const mode of ["COOP_DUNGEON", "PVP_ARENA", "DEATHMATCH"]) {
+    expect(isPlayableMatchGameMode("SURVIVAL")).toBe(true);
+    for (const mode of ["COOP_DUNGEON", "PVP_ARENA", "DEATHMATCH", "SURVIVAL"]) {
       expect(isPlayableMatchGameMode(mode)).toBe(true);
     }
     for (const mode of [null, undefined, "", "UNKNOWN", {}, 1]) {

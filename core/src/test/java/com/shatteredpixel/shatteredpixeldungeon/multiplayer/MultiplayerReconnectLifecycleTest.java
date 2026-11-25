@@ -698,22 +698,51 @@ public class MultiplayerReconnectLifecycleTest {
     }
 
     @Test
-    public void selectedSurvivalModeCannotCreateOrStartAnUnsupportedRoom() {
+    public void survivalModeCreatesAndStartsOnlyWithVersionedAuthoritativeRoomState() {
         manager.setGameMode(new SurvivalMode());
         RecordingInternetTransport transport = new RecordingInternetTransport();
-        manager.startSession("https://example.invalid/room/survival-disabled/websocket",
+        manager.startSession("https://example.invalid/room/survival/websocket",
                 "survival-host", transport, true);
-        manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,
-                "{\"playerId\":\"survival-host\",\"sessionToken\":\"survival-session-token-0001\","
-                        + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
 
-        Assert.assertEquals("The local selection remains explicit; it is not silently changed to Co-op",
+        String q = Character.toString((char) 34);
+        String sessionPayload = "{" + q + "playerId" + q + ":" + q + "survival-host" + q + ","
+                + q + "sessionToken" + q + ":" + q + "survival-session-token-0001" + q + ","
+                + q + "sequence" + q + ":0," + q + "seed" + q + ":12345,"
+                + q + "roomLifecycleVersion" + q + ":1," + q + "roomMembership" + q + ":false}";
+        manager.onMessageReceived(new NetworkMessage(MessageType.SESSION, sessionPayload));
+
+        Assert.assertEquals("The selected Survival mode remains explicit",
                 "SURVIVAL", manager.getGameMode().getModeName());
-        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
-        Assert.assertTrue("Unsupported Survival must not send CREATE_ROOM", transport.sent.isEmpty());
-        Assert.assertFalse("Unsupported Survival must not send MATCH_START", manager.requestRoomMatchStart());
-        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
-        Assert.assertTrue(transport.sent.isEmpty());
+        Assert.assertEquals("A versioned Survival room is eligible for local creation",
+                1, transport.sent.size());
+        Assert.assertEquals(MessageType.CREATE_ROOM, transport.sent.get(0).messageType);
+
+        String state = "{"
+                + q + "lifecycleVersion" + q + ":1,"
+                + q + "gameMode" + q + ":" + q + "SURVIVAL" + q + ","
+                + q + "survivalRulesVersion" + q + ":1,"
+                + q + "roomStatus" + q + ":" + q + "LOBBY" + q + ","
+                + q + "gameStatus" + q + ":" + q + "LOBBY" + q + ","
+                + q + "ownerId" + q + ":" + q + "survival-host" + q + ","
+                + q + "memberCount" + q + ":2," + q + "maxPlayers" + q + ":4,"
+                + q + "allReady" + q + ":true," + q + "worldSnapshotReady" + q + ":true,"
+                + q + "seed" + q + ":12345," + q + "sequence" + q + ":0,"
+                + q + "members" + q + ":["
+                + "{" + q + "playerId" + q + ":" + q + "survival-host" + q + ","
+                + q + "className" + q + ":" + q + "WARRIOR" + q + ","
+                + q + "state" + q + ":" + q + "ALIVE" + q + ","
+                + q + "ready" + q + ":true," + q + "connected" + q + ":true},"
+                + "{" + q + "playerId" + q + ":" + q + "survival-guest" + q + ","
+                + q + "className" + q + ":" + q + "HUNTRESS" + q + ","
+                + q + "state" + q + ":" + q + "ALIVE" + q + ","
+                + q + "ready" + q + ":true," + q + "connected" + q + ":true}]}";
+        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, state));
+        manager.markWorldSynchronized();
+
+        Assert.assertTrue("The owner can request start after the authoritative room and world are ready",
+                manager.requestRoomMatchStart());
+        Assert.assertEquals(MessageType.MATCH_START, transport.sent.get(transport.sent.size() - 1).messageType);
+        Assert.assertNull(manager.getRoomLifecycleError());
     }
 
     @Test
@@ -797,6 +826,73 @@ public class MultiplayerReconnectLifecycleTest {
         Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
         Assert.assertTrue(manager.isMatchEnded());
         Assert.assertEquals(MultiplayerManager.SessionState.ENDED, manager.getSessionState());
+    }
+
+
+    @Test
+    public void survivalTerminalResultBindsAuthoritativeModeAndRejectsConflictingReplays() {
+        manager.setGameMode(new CoopMode());
+        String q = Character.toString((char) 34);
+        String result = "{"
+                + q + "gameMode" + q + ":" + q + "SURVIVAL" + q + ","
+                + q + "reason" + q + ":" + q + "ALL_PLAYERS_ELIMINATED" + q + ","
+                + q + "winnerId" + q + ":" + q + "player-b" + q + ","
+                + q + "draw" + q + ":false," + q + "scoreLimit" + q + ":null,"
+                + q + "maxDepth" + q + ":7," + q + "totalMobsDefeated" + q + ":8,"
+                + q + "tieBreak" + q + ":" + q + "SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC" + q + ","
+                + q + "scores" + q + ":["
+                + "{" + q + "playerId" + q + ":" + q + "player-b" + q + "," + q + "kills" + q + ":5,"
+                + q + "deaths" + q + ":1," + q + "score" + q + ":5," + q + "state" + q + ":" + q + "LEFT" + q + "},"
+                + "{" + q + "playerId" + q + ":" + q + "player-a" + q + "," + q + "kills" + q + ":3,"
+                + q + "deaths" + q + ":1," + q + "score" + q + ":3," + q + "state" + q + ":" + q + "SPECTATOR" + q + "}]}";
+
+        Assert.assertTrue(manager.isValidMatchEndResult(result, "SURVIVAL"));
+        Assert.assertTrue(manager.applyMatchEndResult(result, "SURVIVAL"));
+        Assert.assertTrue("The Survival result is presented once", manager.claimMatchResultPresentation());
+        Assert.assertFalse("Repeated room/event delivery must not reopen the result", manager.claimMatchResultPresentation());
+        Assert.assertEquals("SURVIVAL", manager.getGameMode().getModeName());
+        Assert.assertTrue(manager.isMatchEnded());
+        Assert.assertEquals(MultiplayerManager.SessionState.ENDED, manager.getSessionState());
+        Assert.assertTrue("An identical replay is idempotent", manager.applyMatchEndResult(result, "SURVIVAL"));
+
+        String conflicting = result.replace(q + "totalMobsDefeated" + q + ":8",
+                q + "totalMobsDefeated" + q + ":9");
+        Assert.assertFalse("A conflicting second terminal result must not replace the accepted one",
+                manager.isValidMatchEndResult(conflicting, "SURVIVAL"));
+        Assert.assertEquals(new JsonReader().parse(result).toString(), manager.getMatchResultJson());
+    }
+
+    @Test
+    public void survivalDepthLimitResultAndMalformedRowsAreValidatedStrictly() {
+        manager.setGameMode(new CoopMode());
+        String q = Character.toString((char) 34);
+        String depthResult = "{"
+                + q + "gameMode" + q + ":" + q + "SURVIVAL" + q + ","
+                + q + "reason" + q + ":" + q + "DEPTH_LIMIT_REACHED" + q + ","
+                + q + "winnerId" + q + ":" + q + "player-b" + q + ","
+                + q + "draw" + q + ":false," + q + "scoreLimit" + q + ":null,"
+                + q + "maxDepth" + q + ":100," + q + "totalMobsDefeated" + q + ":4,"
+                + q + "tieBreak" + q + ":" + q + "SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC" + q + ","
+                + q + "scores" + q + ":["
+                + "{" + q + "playerId" + q + ":" + q + "player-b" + q + "," + q + "kills" + q + ":2,"
+                + q + "deaths" + q + ":1," + q + "score" + q + ":2," + q + "state" + q + ":" + q + "ALIVE" + q + "},"
+                + "{" + q + "playerId" + q + ":" + q + "player-a" + q + "," + q + "kills" + q + ":2,"
+                + q + "deaths" + q + ":2," + q + "score" + q + ":2," + q + "state" + q + ":" + q + "SPECTATOR" + q + "}]}";
+
+        Assert.assertTrue(manager.isValidMatchEndResult(depthResult, "SURVIVAL"));
+        Assert.assertFalse(manager.isValidMatchEndResult(
+                depthResult.replace(q + "maxDepth" + q + ":100", q + "maxDepth" + q + ":99"), "SURVIVAL"));
+        Assert.assertFalse(manager.isValidMatchEndResult(
+                depthResult.replace(q + "totalMobsDefeated" + q + ":4", q + "totalMobsDefeated" + q + ":3"), "SURVIVAL"));
+        Assert.assertFalse(manager.isValidMatchEndResult(
+                depthResult.replace(q + "score" + q + ":2," + q + "state" + q + ":" + q + "SPECTATOR" + q,
+                        q + "score" + q + ":3," + q + "state" + q + ":" + q + "SPECTATOR" + q), "SURVIVAL"));
+        Assert.assertFalse(manager.isValidMatchEndResult(
+                depthResult.replace(q + "playerId" + q + ":" + q + "player-a" + q,
+                        q + "playerId" + q + ":" + q + "player-b" + q), "SURVIVAL"));
+        Assert.assertFalse(manager.isValidMatchEndResult(
+                depthResult.replace(q + "state" + q + ":" + q + "ALIVE" + q,
+                        q + "state" + q + ":" + q + "RESPAWNING" + q), "SURVIVAL"));
     }
 
     private static NetworkMessage roomState(String payload) {

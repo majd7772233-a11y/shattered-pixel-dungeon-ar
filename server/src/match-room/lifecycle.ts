@@ -14,6 +14,7 @@ interface RoomMemberState {
   connected: boolean;
   className: string;
   pos: number;
+  hp: number;
   state: string;
 }
 
@@ -47,7 +48,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       const playerId = key.slice(ROOM_MEMBER_PREFIX.length);
       if (!playerId) continue;
       const player = this.sql.exec(
-        "SELECT player_id,class_name,pos,ready,state,connected FROM players WHERE player_id = ?", playerId
+        "SELECT player_id,class_name,pos,hp,ready,state,connected FROM players WHERE player_id = ?", playerId
       ).toArray()[0];
       if (!player) continue;
       let membership: any = null;
@@ -60,6 +61,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
         connected: Number(player.connected) === 1,
         className: String(player.class_name || "WARRIOR"),
         pos: Number.isSafeInteger(Number(player.pos)) && Number(player.pos) >= 0 ? Number(player.pos) : 0,
+        hp: Number.isSafeInteger(Number(player.hp)) && Number(player.hp) >= 0 ? Number(player.hp) : 0,
         state: String(player.state || "ALIVE")
       });
     }
@@ -79,7 +81,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
     const rawMembers = this.roomMembers();
     // For Co-op, expose only server-verified readiness; clients can validate allReady
     // from the same roster projection without receiving or trusting the ready-proof rows.
-    const members = mode === "COOP_DUNGEON"
+    const members = mode === "COOP_DUNGEON" || mode === "SURVIVAL"
       ? rawMembers.map(member => ({
         ...member,
         ready: member.ready && this.hasCurrentRoomReadyProof(member.playerId)
@@ -103,14 +105,14 @@ export class MatchRoomLifecycle extends MatchRoomActions {
 
     const publisherId = this.roomMetaValue("levelPublisher");
     const publisherPresent = !!publisherId && members.some(member => member.playerId === publisherId
-      && member.connected && (mode !== "COOP_DUNGEON" || member.state === "ALIVE"));
+      && member.connected && ((mode !== "COOP_DUNGEON" && mode !== "SURVIVAL") || member.state === "ALIVE"));
     const publisherReady = this.isLevelPublisherReady();
     let roomStatus = storedRoomStatus;
     if (roomClosed || storedRoomStatus === "CLOSED") {
       roomStatus = "CLOSED";
     } else if (this.gameStatus === "ENDED" || storedRoomStatus === "ENDED") {
       roomStatus = "ENDED";
-    } else if (mode === "COOP_DUNGEON" && this.gameStatus === "PLAYING") {
+    } else if ((mode === "COOP_DUNGEON" || mode === "SURVIVAL") && this.gameStatus === "PLAYING") {
       if (storedRoomStatus === "SUSPENDED" || !publisherPresent) {
         roomStatus = "SUSPENDED";
       } else if (storedRoomStatus === "RECOVERING" || !publisherReady) {
@@ -118,7 +120,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       } else {
         roomStatus = "PLAYING";
       }
-    } else if (mode === "COOP_DUNGEON" && this.gameStatus === "LOBBY") {
+    } else if ((mode === "COOP_DUNGEON" || mode === "SURVIVAL") && this.gameStatus === "LOBBY") {
       roomStatus = enoughPlayers && allReady && snapshotReady && publisherPresent && publisherReady
         ? "READY" : "LOBBY";
     }
@@ -130,6 +132,9 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       gameStatus: this.gameStatus,
       ownerId: ownerId || null,
       gameMode: mode,
+      survivalRulesVersion: mode === "SURVIVAL" ? Number(this.roomMetaValue("survivalRulesVersion") || 0) : null,
+      survivalMaxDepth: mode === "SURVIVAL" ? Number(this.roomMetaValue("survivalMaxDepth") || 0) : null,
+      matchResult: mode === "SURVIVAL" && this.gameStatus === "ENDED" ? this.readPersistedMatchResult() : null,
       seed: this.matchSeed,
       depth: this.currentDepth,
       sequence: this.currentSequence,
@@ -325,6 +330,11 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           this.setRoomMeta("roomCapacity", String(capacity));
           this.setRoomMeta("gameMode", requestedMode);
           this.setRoomMeta("seed", String(this.matchSeed));
+
+          if (requestedMode === "SURVIVAL") {
+            this.setRoomMeta("survivalRulesVersion", "1");
+            this.setRoomMeta("survivalMaxDepth", String(this.currentDepth));
+          }
           this.setRoomMeta(ROOM_MEMBER_PREFIX + session.playerId, JSON.stringify({ joinedAt: now, role: "OWNER" }));
           this.sql.exec("UPDATE players SET ready = 0, connected = 1 WHERE player_id = ?", session.playerId);
           if (!publisherRow) {
@@ -362,6 +372,10 @@ export class MatchRoomLifecycle extends MatchRoomActions {
         this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
         return;
       }
+      if (this.gameMode === "SURVIVAL" && this.roomMetaValue("survivalRulesVersion") !== "1") {
+        this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
+        return;
+      }
       const player = this.sql.exec(
         "SELECT connected FROM players WHERE player_id = ?", session.playerId
       ).toArray()[0];
@@ -391,6 +405,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           if (this.roomMembers().length >= capacity && !this.isRoomMember(session.playerId)) throw new Error("ROOM_FULL");
           this.setRoomMeta(ROOM_MEMBER_PREFIX + session.playerId, JSON.stringify({ joinedAt: Date.now(), role: "PLAYER" }));
           this.setRoomMeta(ROOM_READY_PREFIX + session.playerId, JSON.stringify({ ready: false, seed: this.matchSeed, sequence: this.currentSequence }));
+
           this.sql.exec("UPDATE players SET ready = 0, connected = 1 WHERE player_id = ?", session.playerId);
           // Reject membership before commit if the resulting authoritative room snapshot is too large.
           this.preflightSnapshotDelivery("SERVER");
@@ -527,6 +542,14 @@ export class MatchRoomLifecycle extends MatchRoomActions {
         this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
         return;
       }
+      if (this.gameMode === "SURVIVAL" && this.roomMetaValue("survivalRulesVersion") !== "1") {
+        this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
+        return;
+      }
+      if (this.gameMode === "SURVIVAL" && (this.currentDepth < 1 || this.currentDepth > 100)) {
+        this.sendLifecycleError(ws, msg, "SURVIVAL_DEPTH_LIMIT");
+        return;
+      }
       if (!this.isRoomMember(session.playerId)
           || this.roomMetaValue("roomOwnerId") !== session.playerId
           || this.roomMetaValue("levelPublisher") !== session.playerId) {
@@ -550,6 +573,10 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       }
       if (members.some(member => !member.connected || !member.ready)) {
         this.sendLifecycleError(ws, msg, "ROOM_PLAYERS_NOT_READY");
+        return;
+      }
+      if (this.gameMode === "SURVIVAL" && members.some(member => member.state !== "ALIVE" || member.hp <= 0)) {
+        this.sendLifecycleError(ws, msg, "SURVIVAL_PLAYER_NOT_ALIVE");
         return;
       }
       const seed = Number(payload.seed);
@@ -581,6 +608,21 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           if (this.gameStatus !== "LOBBY" || this.roomMetaValue("roomOwnerId") !== session.playerId) {
             throw new Error("MATCH_ALREADY_STARTED");
           }
+          if (this.gameMode === "SURVIVAL") {
+            const startingRoster = this.roomMembers();
+            if (startingRoster.length < 2 || startingRoster.length > 4
+                || startingRoster.some(member => !member.connected || !member.ready
+                  || member.state !== "ALIVE" || member.hp <= 0)) {
+              throw new Error("SURVIVAL_ROSTER_CHANGED");
+            }
+            this.sql.exec("DELETE FROM room_meta WHERE key LIKE 'survivalParticipant:%'");
+            for (const member of startingRoster) {
+              this.setRoomMeta("survivalParticipant:" + member.playerId, "1");
+              this.sql.exec("UPDATE players SET kills = 0, deaths = 0, score = 0 WHERE player_id = ?", member.playerId);
+            }
+            this.setRoomMeta("survivalMaxDepth", String(this.currentDepth));
+            this.setRoomMeta("survivalRulesVersion", "1");
+          }
           this.gameStatus = "PLAYING";
           this.setRoomMeta("roomLifecycleState", "PLAYING");
           this.setRoomMeta("roomStartedAt", String(Date.now()));
@@ -603,6 +645,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
           ownerId: session.playerId,
           seed: this.matchSeed,
           gameMode: this.gameMode,
+          survivalRulesVersion: this.gameMode === "SURVIVAL" ? 1 : null,
           depth: this.currentDepth,
           sequence: this.currentSequence,
           snapshotReady: true
@@ -620,7 +663,7 @@ export class MatchRoomLifecycle extends MatchRoomActions {
         return;
       }
       const lifecycleState = this.roomMetaValue("roomLifecycleState");
-      const inMatchLeave = this.gameMode === "COOP_DUNGEON"
+      const inMatchLeave = (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL")
         && (this.gameStatus === "PLAYING" || this.gameStatus === "ENDED")
         && ["PLAYING", "SUSPENDED", "RECOVERING", "ENDED"].includes(String(lifecycleState || ""));
       if (inMatchLeave) {

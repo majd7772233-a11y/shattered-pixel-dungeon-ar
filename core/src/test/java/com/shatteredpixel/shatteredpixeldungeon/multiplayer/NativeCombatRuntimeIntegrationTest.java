@@ -1687,7 +1687,7 @@ public class NativeCombatRuntimeIntegrationTest {
         TestTransport unsupportedTransport = new TestTransport();
         manager.startSession("snapshot-unsupported-mode", "local-player", unsupportedTransport);
         NetworkMessage unsupported = new NetworkMessage(MessageType.SNAPSHOT,
-                "{\"sequence\":1,\"seed\":123456,\"depth\":1,\"gameMode\":\"SURVIVAL\"}");
+                "{\"sequence\":1,\"seed\":123456,\"depth\":1,\"gameMode\":\"FUTURE_MODE\"}");
         MessageRouter.routeMessage(unsupported);
         Assert.assertEquals("An unsupported future mode cannot be silently treated as co-op",
                 "COOP_DUNGEON", manager.getGameMode().getModeName());

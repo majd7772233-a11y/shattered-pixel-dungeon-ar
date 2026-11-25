@@ -174,6 +174,194 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
   });
 
 
+  it("awards one Survival mob kill and score once across rollback, replay and DO eviction", async () => {
+    const playerId = "phase19b-survival-score-owner-001";
+    const requestId = "phase19b-survival-score-request-001";
+    const roomId = env.MATCH_ROOM.idFromName("phase19b-survival-score-rollback-restart");
+    const stub = env.MATCH_ROOM.get(roomId);
+    const entityId = "phase19b-survival-score-mob-0001";
+    const poisonClass = "com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Poison";
+    const linkClass = "com.shatteredpixel.shatteredpixeldungeon.actors.buffs.LifeLink";
+    const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
+    const beforeHero = {
+      hp: 9, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
+      cooldown: 1,
+      combatBundle: JSON.stringify({
+        id: 21, time: 10, lvl: 1, exp: 0, subClass: "NONE", STR: 10,
+        HP: 9, HT: 20, pos: 9, items: "native-inventory", buffs: [],
+        talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
+      }),
+      buffCount: 2,
+      buff_0: JSON.stringify({ buff: { __className: poisonClass, id: 44, time: 9, left: 9 } }),
+      buffCooldown_0: 0,
+      buff_1: JSON.stringify({ buff: { __className: linkClass, id: 45, time: 9, object: 7 } }),
+      buffCooldown_1: 0
+    };
+    const afterHero = JSON.parse(JSON.stringify(beforeHero));
+    afterHero.hp = 8;
+    afterHero.buffCount = 1;
+    afterHero.buff_0 = JSON.stringify({ buff: { __className: poisonClass, id: 44, time: 10, left: 8 } });
+    delete afterHero.buff_1;
+    delete afterHero.buffCooldown_1;
+    afterHero.buffCooldown_0 = 1;
+    const afterCombat = JSON.parse(beforeHero.combatBundle);
+    afterCombat.HP = 8;
+    afterCombat.exp = 2;
+    afterHero.combatBundle = JSON.stringify(afterCombat);
+    const mobBundleBefore = JSON.stringify({
+      mob: { __className: ratClass, id: 7, time: 9, HP: 20, HT: 20, pos: 25, max_lvl: 29, buffs: [] }
+    });
+    const mobBundleAfter = mobBundleBefore; // Native LifeLink death deltas are tombstones; HP=0 is carried separately.
+    const savedMob = {
+      mobId: 7, entityId, name: "Rat", pos: 25, hp: 20, ht: 20, shielding: 0,
+      state: "Hunting", serializedBundle: mobBundleBefore, buffs: [],
+      defenseSkill: 5, baseSpeed: 1, effectiveSpeed: 1, cooldown: 0,
+      targetCell: -1, targetType: "NONE", targetEntityId: "",
+      enemySeen: false, alerted: false, rewardClassName: ratClass,
+      rewardEligible: true, rewardExp: 2, rewardMaxLevel: 29,
+      rewardSpawningWeight: 1, rewardMonkEnergy: 1
+    };
+    const levelSnapshot = {
+      schemaVersion: 1, depth: 1, width: 32, height: 32, branch: 0,
+      entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
+      levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+      heroStateJson: JSON.stringify(beforeHero), nativeLevelMetadataBundle: "native-level-metadata",
+      tiles: Array.from({ length: 1024 }, (_, pos) => ({
+        pos, terrain: 1, passable: true, solid: false, pit: false, losBlocking: false,
+        flammable: false, secret: false, avoid: false, water: false,
+        discoverable: false, openSpace: false
+      })),
+      transitions: [], heaps: [], traps: [], blobs: [], plants: [],
+      mobs: [savedMob], visitedPositions: [], mappedPositions: []
+    };
+    const mobDelta = {
+      entityId, actorId: 7,
+      hpBefore: 20, htBefore: 20, posBefore: 25, shieldBefore: 0,
+      buffsBefore: "[]", serializedBundleBefore: mobBundleBefore,
+      hpAfter: 0, htAfter: 20, posAfter: 25, shieldAfter: 0,
+      buffsAfter: "[]", serializedBundleAfter: mobBundleAfter
+    };
+    const payload = {
+      action: "SYNC_HERO_STATE",
+      data: {
+        sourceType: "BUFF_TICK", buffClass: poisonClass, buffId: 44,
+        actorClockBefore: 9, sequenceBefore: 0,
+        heroStateBeforeJson: JSON.stringify(beforeHero),
+        secondaryMobDeltas: JSON.stringify({ complete: true, deltas: [mobDelta], heaps: [] })
+      },
+      heroStateJson: JSON.stringify(afterHero)
+    };
+    const envelope = JSON.stringify({
+      protocolVersion: "1.0.0", messageType: "ACTION", requestId,
+      payloadJson: JSON.stringify(payload)
+    });
+    const session = { playerId, sessionToken: "phase19b-survival-score-session" };
+    const sent = [];
+    const socket = {
+      send: (value) => { sent.push(String(value)); },
+      deserializeAttachment: () => session
+    };
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      instance.gameMode = "SURVIVAL";
+      instance.gameStatus = "PLAYING";
+      instance.currentDepth = 1;
+      sql.exec("DELETE FROM mobs");
+      sql.exec(
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected,kills,deaths,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        playerId, session.sessionToken, 9, 9, 20, "ALIVE", 1, 0, 0, 0
+      );
+      sql.exec(
+        "INSERT INTO mobs (mob_id,depth,name,pos,hp,ht,state) VALUES (?,?,?,?,?,?,?)",
+        7, 1, "Rat", 25, 20, 20, "HUNTING"
+      );
+      const meta = [
+        ["levelPublisher", playerId],
+        ["levelPublisherTerm", "1"],
+        ["levelPublisherReadyTerm", "1"],
+        ["worldTime", "0"],
+        ["depth", "1"],
+        ["gameMode", "SURVIVAL"],
+        ["survivalRulesVersion", "1"],
+        ["survivalMaxDepth", "1"],
+        ["survivalParticipant:" + playerId, "1"],
+        ["heroState:" + playerId, JSON.stringify(beforeHero)],
+        ["levelSnapshot:1", JSON.stringify(levelSnapshot)]
+      ];
+      for (const [key,value] of meta) {
+        sql.exec(
+          "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          key, value
+        );
+      }
+      sql.exec("CREATE TRIGGER phase19b_fail_survival_score_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'phase19b Survival score event failure'); END");
+
+      await instance.webSocketMessage(socket, envelope);
+
+      expect(sent).toHaveLength(1);
+      const error = JSON.parse(sent[0]);
+      expect(error).toMatchObject({ messageType: "ERROR", requestId, sequence: 0 });
+      expect(JSON.parse(error.payloadJson).error).toContain("phase19b Survival score event failure");
+      expect(sql.exec("SELECT hp FROM players WHERE player_id = ?", playerId).toArray()[0].hp).toBe(9);
+      expect(sql.exec("SELECT hp FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()[0].hp).toBe(20);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "heroState:" + playerId).toArray()[0].value).hp).toBe(9);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelSnapshot:1").toArray()[0].value).mobs[0].hp).toBe(20);
+      expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT sequence FROM events").toArray()).toHaveLength(0);
+      expect(instance.currentSequence).toBe(0);
+      expect(sql.exec("SELECT kills,score FROM players WHERE player_id = ?", playerId).toArray()[0]).toMatchObject({ kills: 0, score: 0 });
+      expect(sql.exec("SELECT reward_id FROM native_mob_reward_claims").toArray()).toHaveLength(0);
+
+      sql.exec("DROP TRIGGER phase19b_fail_survival_score_event");
+      sent.length = 0;
+      await instance.webSocketMessage(socket, envelope);
+      expect(sent).toHaveLength(1);
+      const accepted = JSON.parse(sent[0]);
+      expect(accepted).toMatchObject({ messageType: "ACTION_ACCEPTED", requestId, sequence: 1 });
+      expect(JSON.parse(accepted.payloadJson).action).toMatchObject({ survivalKillsDelta: 1, survivalScoreDelta: 1 });
+      expect(sql.exec("SELECT kills,score FROM players WHERE player_id = ?", playerId).toArray()[0]).toMatchObject({ kills: 1, score: 1 });
+      expect(sql.exec("SELECT reward_id FROM native_mob_reward_claims").toArray()).toEqual([{ reward_id: "mob-kill:1:phase19b-survival-score-mob-0001" }]);
+      expect(sql.exec("SELECT hp FROM players WHERE player_id = ?", playerId).toArray()[0].hp).toBe(8);
+      expect(sql.exec("SELECT mob_id FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()).toHaveLength(0);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "heroState:" + playerId).toArray()[0].value).hp).toBe(8);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelSnapshot:1").toArray()[0].value).mobs).toHaveLength(0);
+      expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(1);
+      expect(sql.exec("SELECT sequence,event_type FROM events").toArray()).toEqual([{ sequence: 1, event_type: "HERO_BUFF_TICKED" }]);
+      expect(instance.currentSequence).toBe(1);
+      expect(sql.exec("SELECT kills,score FROM players WHERE player_id = ?", playerId).toArray()[0]).toMatchObject({ kills: 1, score: 1 });
+      expect(sql.exec("SELECT reward_id FROM native_mob_reward_claims").toArray()).toHaveLength(1);
+    });
+
+    await evictDurableObject(stub);
+    sent.length = 0;
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      expect(instance.currentSequence).toBe(1);
+      expect(sql.exec("SELECT kills,score FROM players WHERE player_id = ?", playerId).toArray()[0]).toMatchObject({ kills: 1, score: 1 });
+      expect(sql.exec("SELECT reward_id FROM native_mob_reward_claims").toArray()).toHaveLength(1);
+      expect(instance.worldTime).toBeGreaterThanOrEqual(0);
+      expect(sql.exec("SELECT hp FROM players WHERE player_id = ?", playerId).toArray()[0].hp).toBe(8);
+      expect(sql.exec("SELECT mob_id FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()).toHaveLength(0);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "heroState:" + playerId).toArray()[0].value).hp).toBe(8);
+      expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelSnapshot:1").toArray()[0].value).mobs).toHaveLength(0);
+      expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(1);
+      expect(sql.exec("SELECT sequence,event_type FROM events").toArray()).toEqual([{ sequence: 1, event_type: "HERO_BUFF_TICKED" }]);
+
+      // The request is an idempotent replay across object recreation, not a second Mob/HP mutation.
+      await instance.webSocketMessage(socket, envelope);
+      expect(sent).toHaveLength(1);
+      const replay = JSON.parse(sent[0]);
+      expect(replay).toMatchObject({ messageType: "ACTION_ACCEPTED", requestId, sequence: 1 });
+      expect(sql.exec("SELECT hp FROM players WHERE player_id = ?", playerId).toArray()[0].hp).toBe(8);
+      expect(sql.exec("SELECT mob_id FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT sequence FROM events").toArray()).toEqual([{ sequence: 1 }]);
+    });
+  });
+
+
   it("records lethal environmental MOVE as a Deathmatch respawn in one real DO SQLite transaction", async () => {
     const playerId = "phase18-native-move-environment-death";
     const survivorId = "phase18-native-move-survivor";
@@ -3452,8 +3640,8 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(memberCount()).toBe(6);
     });
   });
-  it("fails closed for new and legacy Survival rooms while allowing ping and safe leave", async () => {
-    const roomName = "phase19a-survival-disabled-admission-and-legacy-exit";
+  it("creates versioned Survival rooms and keeps legacy rooms fail-closed with safe exit", async () => {
+    const roomName = "phase19b-survival-versioned-admission-and-legacy-exit";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
     await runInDurableObject(stub, async (instance, state) => {
       const sql = state.storage.sql;
@@ -3510,14 +3698,22 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         "SELECT value FROM room_meta WHERE key = ?", "gameMode"
       ).toArray()[0]?.value ?? null;
       const createResult = await send(ownerId, "CREATE_ROOM", { gameMode: "SURVIVAL" });
-      expect(errorOf(createResult)).toBe("UNSUPPORTED_GAME_MODE");
-      expect(createResult.some(message => message.messageType === "ACK")).toBe(false);
-      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomCreated").toArray()).toHaveLength(0);
-      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomOwnerId").toArray()).toHaveLength(0);
-      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "gameMode").toArray()[0]?.value ?? null)
-        .toBe(originalGameMode);
-      expect(memberCount()).toBe(0);
+      expect(errorOf(createResult)).toBe(null);
+      expect(createResult.some(message => message.messageType === "ACK"
+        && JSON.parse(message.payloadJson).operation === "CREATE_ROOM")).toBe(true);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomCreated").toArray()[0]?.value)
+        .toBe("1");
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "survivalRulesVersion").toArray()[0]?.value)
+        .toBe("1");
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "gameMode").toArray()[0]?.value)
+        .toBe("SURVIVAL");
+      expect(memberCount()).toBe(1);
 
+      // Rebuild the same room as a legacy descriptor-only record, intentionally without version 1.
+      sql.exec("DELETE FROM room_meta WHERE key <> ?", "roomLifecycleVersion");
+      instance.gameMode = "COOP_DUNGEON";
+      instance.gameStatus = "LOBBY";
+      sql.exec("UPDATE players SET ready = 0, connected = 1, state = 'ALIVE', hp = 10, ht = 10, kills = 0, deaths = 0, score = 0");
       // Simulate a persisted room created by the old descriptor-only Survival implementation.
       putMeta("roomCreated", "1");
       putMeta("roomLifecycleState", "LOBBY");
@@ -3558,6 +3754,206 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(sql.exec("SELECT state,connected FROM players WHERE player_id = ?", ownerId).toArray()[0])
         .toMatchObject({ state: "LEFT", connected: 0 });
       expect(memberCount()).toBe(0);
+    });
+  });
+
+
+  it("persists one Survival elimination result from the frozen roster and recovers it after real Durable Object eviction", async () => {
+    const roomName = "phase19b-survival-elimination-result-recovery";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const players = [
+      { id: "phase19b-survival-p1", kills: 3, deaths: 1, score: 3, state: "SPECTATOR", connected: 1 },
+      { id: "phase19b-survival-p2", kills: 5, deaths: 2, score: 5, state: "LEFT", connected: 0 },
+      { id: "phase19b-survival-p3", kills: 5, deaths: 1, score: 5, state: "ALIVE", connected: 0 }
+    ];
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DELETE FROM players");
+      sql.exec("DELETE FROM events");
+      sql.exec("DELETE FROM processed_actions");
+      sql.exec("DELETE FROM room_meta WHERE key LIKE 'survivalParticipant:%' OR key IN ('matchResult','currentSequence','gameStatus','gameMode','roomLifecycleVersion','roomCreated','roomLifecycleState','roomOwnerId','levelPublisher','levelPublisherTerm','levelPublisherReadyTerm','survivalRulesVersion','survivalMaxDepth')");
+      instance.gameMode = "SURVIVAL";
+      instance.gameStatus = "PLAYING";
+      instance.currentSequence = 0;
+      instance.currentDepth = 1;
+
+      for (const player of players) {
+        sql.exec(
+          "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected,kills,deaths,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          player.id, player.id + "-token", 10, player.state === "ALIVE" ? 20 : 0, 20,
+          player.state, player.connected, player.kills, player.deaths, player.score
+        );
+      }
+      for (const [key,value] of [
+        ["gameMode", "SURVIVAL"], ["gameStatus", "PLAYING"],
+        ["currentSequence", "0"], ["depth", "1"], ["seed", String(instance.matchSeed)],
+        ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomLifecycleState", "PLAYING"],
+        ["roomOwnerId", players[0].id], ["levelPublisher", players[2].id],
+        ["levelPublisherTerm", "2"], ["levelPublisherReadyTerm", "2"],
+        ["survivalRulesVersion", "1"], ["survivalMaxDepth", "1"],
+        ...players.map(player => ["survivalParticipant:" + player.id, "1"])
+      ]) {
+        sql.exec(
+          "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          key, value
+        );
+      }
+
+      // A disconnected but still ALIVE participant is not eliminated and must keep the run open.
+      expect(instance.checkMatchEndCondition()).toBeNull();
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "matchResult").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT event_type FROM events WHERE event_type = 'MATCH_END'").toArray()).toHaveLength(0);
+
+      state.storage.transactionSync(() => {
+        sql.exec("UPDATE players SET hp = 0, state = 'SPECTATOR' WHERE player_id = ?", players[2].id);
+        const result = instance.checkMatchEndCondition();
+        expect(result?.messageType).toBe("EVENT_BATCH");
+        expect(JSON.parse(result.payloadJson)[0]).toMatchObject({
+          sequence: 1,
+          eventType: "MATCH_END",
+          action: {
+            gameMode: "SURVIVAL",
+            reason: "ALL_PLAYERS_ELIMINATED",
+            winnerId: players[2].id,
+            draw: false,
+            scoreLimit: null,
+            maxDepth: 1,
+            totalMobsDefeated: 13,
+            tieBreak: "SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC"
+          }
+        });
+      });
+
+      const result = JSON.parse(sql.exec(
+        "SELECT value FROM room_meta WHERE key = ?", "matchResult"
+      ).toArray()[0].value);
+      expect(result.scores.map(row => row.playerId)).toEqual([
+        players[2].id, players[1].id, players[0].id
+      ]);
+      expect(instance.gameStatus).toBe("ENDED");
+      expect(instance.currentSequence).toBe(1);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value)
+        .toBe("ENDED");
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "gameStatus").toArray()[0].value)
+        .toBe("ENDED");
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value)
+        .toBe("3");
+      expect(sql.exec("SELECT sequence,event_type FROM events WHERE event_type = 'MATCH_END'").toArray())
+        .toEqual([{ sequence: 1, event_type: "MATCH_END" }]);
+      expect(instance.checkMatchEndCondition()).toBeNull();
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'MATCH_END'").toArray()[0].count)
+        .toBe(1);
+    });
+
+    await evictDurableObject(stub);
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      expect(instance.gameMode).toBe("SURVIVAL");
+      expect(instance.gameStatus).toBe("ENDED");
+      expect(instance.currentSequence).toBe(1);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "survivalRulesVersion").toArray()[0].value)
+        .toBe("1");
+      expect(sql.exec("SELECT COUNT(*) AS count FROM room_meta WHERE substr(key,1,20) = ?", "survivalParticipant:").toArray()[0].count)
+        .toBe(3);
+      const persisted = JSON.parse(sql.exec(
+        "SELECT value FROM room_meta WHERE key = ?", "matchResult"
+      ).toArray()[0].value);
+      expect(persisted).toMatchObject({
+        gameMode: "SURVIVAL",
+        reason: "ALL_PLAYERS_ELIMINATED",
+        winnerId: players[2].id,
+        maxDepth: 1,
+        totalMobsDefeated: 13
+      });
+      expect(sql.exec("SELECT sequence,event_type FROM events WHERE event_type = 'MATCH_END'").toArray())
+        .toEqual([{ sequence: 1, event_type: "MATCH_END" }]);
+      expect(instance.checkMatchEndCondition()).toBeNull();
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'MATCH_END'").toArray()[0].count)
+        .toBe(1);
+    });
+  });
+
+  it("commits the Survival floor-100 victory result once with surviving players and recovers it", async () => {
+    const roomName = "phase19b-survival-depth-limit-result-recovery";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const players = [
+      { id: "phase19b-survival-depth-a", kills: 11, deaths: 2, score: 11 },
+      { id: "phase19b-survival-depth-b", kills: 11, deaths: 1, score: 11 },
+      { id: "phase19b-survival-depth-c", kills: 4, deaths: 0, score: 4 }
+    ];
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DELETE FROM players");
+      sql.exec("DELETE FROM events");
+      sql.exec("DELETE FROM processed_actions");
+      sql.exec("DELETE FROM room_meta WHERE key LIKE 'survivalParticipant:%' OR key IN ('matchResult','currentSequence','gameStatus','gameMode','roomLifecycleVersion','roomCreated','roomLifecycleState','survivalRulesVersion','survivalMaxDepth')");
+      instance.gameMode = "SURVIVAL";
+      instance.gameStatus = "PLAYING";
+      instance.currentSequence = 0;
+      instance.currentDepth = 1;
+
+      for (const player of players) {
+        sql.exec(
+          "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected,kills,deaths,score) VALUES (?,?,?,?,?,?,?,?,?,?)",
+          player.id, player.id + "-token", 10, 20, 20, "ALIVE", 1,
+          player.kills, player.deaths, player.score
+        );
+      }
+      for (const [key,value] of [
+        ["gameMode", "SURVIVAL"], ["gameStatus", "PLAYING"],
+        ["currentSequence", "0"], ["depth", "1"], ["seed", String(instance.matchSeed)],
+        ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomLifecycleState", "PLAYING"],
+        ["survivalRulesVersion", "1"], ["survivalMaxDepth", "100"],
+        ...players.map(player => ["survivalParticipant:" + player.id, "1"])
+      ]) {
+        sql.exec(
+          "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          key, value
+        );
+      }
+
+      const end = state.storage.transactionSync(() => instance.checkMatchEndCondition(true));
+      expect(end?.messageType).toBe("EVENT_BATCH");
+      expect(JSON.parse(end.payloadJson)[0]).toMatchObject({
+        sequence: 1,
+        eventType: "MATCH_END",
+        action: {
+          gameMode: "SURVIVAL",
+          reason: "DEPTH_LIMIT_REACHED",
+          winnerId: players[1].id,
+          maxDepth: 100,
+          totalMobsDefeated: 26,
+          tieBreak: "SCORE_DESC_KILLS_DESC_DEATHS_ASC_PLAYER_ID_ASC"
+        }
+      });
+      expect(instance.gameStatus).toBe("ENDED");
+      expect(instance.currentSequence).toBe(1);
+      expect(instance.checkMatchEndCondition(true)).toBeNull();
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'MATCH_END'").toArray()[0].count)
+        .toBe(1);
+    });
+
+    await evictDurableObject(stub);
+    await runInDurableObject(stub, async (instance, state) => {
+      expect(instance.gameMode).toBe("SURVIVAL");
+      expect(instance.gameStatus).toBe("ENDED");
+      expect(instance.currentSequence).toBe(1);
+      const persisted = JSON.parse(state.storage.sql.exec(
+        "SELECT value FROM room_meta WHERE key = ?", "matchResult"
+      ).toArray()[0].value);
+      expect(persisted).toMatchObject({
+        gameMode: "SURVIVAL",
+        reason: "DEPTH_LIMIT_REACHED",
+        winnerId: players[1].id,
+        maxDepth: 100,
+        totalMobsDefeated: 26
+      });
+      expect(instance.checkMatchEndCondition(true)).toBeNull();
+      expect(state.storage.sql.exec("SELECT COUNT(*) AS count FROM events WHERE event_type = 'MATCH_END'").toArray()[0].count)
+        .toBe(1);
     });
   });
 });

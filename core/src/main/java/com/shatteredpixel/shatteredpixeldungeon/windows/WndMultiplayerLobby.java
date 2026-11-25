@@ -196,6 +196,16 @@ public class WndMultiplayerLobby extends WndOptions {
             return;
         }
 
+        if (manager.getSessionState() == MultiplayerManager.SessionState.ENDED
+                && manager.getGameMode() != null
+                && "SURVIVAL".equals(manager.getGameMode().getModeName())) {
+            if (current != null) current.hide();
+            current = null;
+            leaveRequested = false;
+            backRequested = false;
+            return;
+        }
+
         if (manager.getSessionState() == MultiplayerManager.SessionState.PLAYING) {
             if (current != null) current.hide();
             current = null;
