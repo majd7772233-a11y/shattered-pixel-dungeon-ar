@@ -4,6 +4,18 @@
 > Gameplay/test baseline: bc6c46b03fee040ff20311adb473b19ff78e9bb7; exact gameplay/test CI [43472587588 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43472587588).
 > Phase 10-A protocol contract SHA: d8938190960af64d6efc70f4625a7411bfa3b7de; exact-head CI [43485367695 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43485367695). Counts distinguish source declarations from mirrored CI executions. This is not a formal security certification or physical-device result. Always inspect the live branch HEAD and exact-head CI before future edits.
 
+## Phase 20-B — Internet host/join room-code UX and server rejection handling
+
+**Implementation commit:** 5e8323b461bf8bb1a63041cc15af51593518d8d8 (local only).
+
+- MultiplayerRoomCodeTest.java: 4 tests cover trim/uppercase canonicalization, strict ASCII and length boundaries, invalid input, null handling and generated eight-character readable codes.
+- InternetTransportProtocolTest.java adds uppercase canonical endpoint routing and invalid path-separator rejection.
+- MultiplayerErrorMessagesTest.java adds distinct authoritative room-error mapping and JSON extraction of ROOM_NOT_FOUND, ROOM_FULL and ROOM_ALREADY_EXISTS from server operation responses, including safe fallbacks for malformed payloads.
+- Existing WndTextInput clipboard paste is reused for join entry. Host code copy uses the libGDX clipboard API.
+- Final forced local Android/Core acceptance: gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks — **58/58 Gradle tasks, BUILD SUCCESSFUL, 277 Core JUnit tests / 26 XML reports / 0 failures, errors or skips**. APK 35,278,404 bytes; SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
+- Both multiplayer EN/AR bundles contain 119 unique keys. No backend source or protocol schema changed; server remains authoritative for room existence and capacity.
+- Local automated evidence only. No exact-head CI, Worker deploy/live room smoke, emulator/ADB UI or clipboard acceptance, LAN/Bluetooth pairing or physical two-device match is claimed. Full lobby/readiness/world-sync acceptance remains open.
+
 ## Phase 20-A — Initial connection and authoritative-room gate
 
 **Implementation code/test SHA:** `9e56ed15028357c16562c2a763ca8aaa276cc515` (local automated evidence; exact-head CI not run).

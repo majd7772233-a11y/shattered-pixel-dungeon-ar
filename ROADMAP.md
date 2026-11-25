@@ -993,12 +993,25 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - Added `MultiplayerConnectionFlowTest.java` (6 tests). Focused connection/reconnect run: 35/35. Full forced Gradle `test assembleDebug`: 58/58 tasks, 270 Core JUnit tests / 25 XML reports, zero failures/errors/skips. Debug APK: 35,276,200 bytes; SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.
 - Phase 20-A is a local source/test result only: no exact-head CI, deployment/service smoke, emulator/ADB rendering, LAN/Bluetooth pairing, or physical-device match is claimed. Phase 20 and Phase 21 stay OPEN; host/join clipboard UX, full lobby/world readiness states and RTL/layout work are not complete.
 
+### Phase 20-B — Internet host/join room codes and rejection feedback (local automated acceptance)
+
+**Implementation commit:** 5e8323b461bf8bb1a63041cc15af51593518d8d8 (same permitted branch; local only).
+
+- Implemented separate Internet Host/Join choices, host room-code generation/read-only display/copy, join code entry with existing clipboard paste, dynamic Create Room / Join Room action and local code validation.
+- Added a shared strict room-code utility. Codes normalize to uppercase ASCII and are canonicalized before the Worker URL path is created, preserving one Durable Object identity for both participants.
+- Preserved the real server error code from correlated ERROR payloads. Room-not-found, full, not-joinable, code conflict, closed and invalid-code conditions have distinct localized messages. Host collision/closed-identity responses produce a new code for a user-driven retry; failed join retains its entered code.
+- No protocol or server schema/source change. The Worker remains authoritative for existence, lifecycle and capacity. LAN and Bluetooth remain transport-only.
+- Final forced local acceptance: 58/58 Gradle tasks, BUILD SUCCESSFUL, 277 Core JVM tests / 26 XML reports / 0 failures/errors/skips. Debug APK 35,278,404 bytes, SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
+- No exact-head CI, production Worker deployment/live room test, emulator/ADB rendered UI or physical-device match is claimed. Complete lobby/world-sync/readiness acceptance and Phase 21 RTL/layout remain open. See docs/multiplayer/PHASE20_B_HOST_JOIN_ROOM_CODES.md.
+
 ### Work items
 - [x] Audit TitleScene, MultiplayerTransportScene and MultiplayerSetupScene as one end-to-end flow (Phase 20-A).
-- [ ] Provide clear host/join choice, room code create/join/copy, manual/discovered LAN address, Bluetooth device selection where supported, mode and capacity.
+- [x] Provide explicit Internet host/join choice, room-code create/join/copy and authoritative rejection feedback (Phase 20-B).
+- [ ] Complete remaining transport-specific LAN/Bluetooth integration, and present only server-authoritative mode/capacity information.
 - [ ] Show connecting, session-bound, waiting for peer, syncing world, ready, starting, retrying, disconnected and match-ended states distinctly.
 - [ ] Disable start/gameplay controls until the selected transport, session and native world are actually ready.
-- [ ] Add UI tests or deterministic state tests for connection failures, late callbacks, duplicate taps and server rejection.
+- [x] Add deterministic room-error payload extraction and localized rejection-mapping tests (Phase 20-B).
+- [ ] Add UI/state tests for late callbacks, duplicate taps and complete connection-failure flows.
 - [ ] Perform emulator/in-app acceptance of the complete host/join/lobby flow: lobby open/close, owner/non-owner controls, retry/failure exit and MATCH_START transition.
 
 ### Acceptance criteria

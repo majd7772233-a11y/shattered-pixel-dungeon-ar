@@ -1,3 +1,19 @@
+# Current continuation checkpoint — 2026-11-25 (Phase 20-B implementation commit; local acceptance)
+
+**Repository:** majd7772233-a11y/shattered-pixel-dungeon-ar
+**Only working branch:** multiplayer-framework-core-14118577486727081892
+**Phase 20-B implementation commit:** 5e8323b461bf8bb1a63041cc15af51593518d8d8
+**WebGPT task:** keep token 6764c9ea-0527-477e-9242-e63e75eedfbf RUNNING/open. Do not submit_result or terminate it.
+
+Phase 20-B adds explicit Internet Host/Join selection, host code generation/display/copy, join code input with clipboard paste, shared canonical uppercase room-code validation and distinct server-authoritative rejection messages. The client now preserves actual error codes from correlated ERROR payloads. Host room collisions/closed identifiers generate a replacement code for a manual retry; join failures retain the entered code.
+
+Final full local acceptance: forced Gradle test assembleDebug passed (58/58 tasks); Core JVM results are 277 tests across 26 reports, zero failures/errors/skips. Debug APK: 35,278,404 bytes; SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
+
+No exact-head CI, Worker deployment/live service smoke, emulator/ADB UI, clipboard-on-device, LAN/Bluetooth pairing or physical multi-device test is claimed. Server code/schema was not changed. Server remains authoritative for room existence and capacity. LAN/Bluetooth remain transport-only. Full lobby/world-sync/readiness and Phase 21 RTL/layout remain open.
+
+Keep the same branch only. No push, PR, merge, deploy, new branch, main modification, fetch/reset/rebase, or history rewrite without explicit user authorization.
+
+---
 # Current continuation checkpoint — 2026-11-19 (Phase 14-B3 callback fencing; app/runtime tests deferred)
 
 **Repository:** `majd7772233-a11y/shattered-pixel-dungeon-ar`
