@@ -30,11 +30,18 @@ public class InternetTransportProtocolTest {
     public void buildsRoomEndpointsFromTheConfiguredWorkerAndNormalizedRoomCode() {
         Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket",
                 InternetTransport.buildRoomEndpoint(" ABC_123 "));
+        Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket",
+                InternetTransport.buildRoomEndpoint(" aBc_123 "));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void rejectsInvalidRoomCodesBeforeBuildingAWorkerEndpoint() {
         InternetTransport.buildRoomEndpoint("BAD ROOM");
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsPathSeparatorsBeforeBuildingAWorkerEndpoint() {
+        InternetTransport.buildRoomEndpoint("ROOM/123");
     }
 
     @Test

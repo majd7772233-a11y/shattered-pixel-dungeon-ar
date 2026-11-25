@@ -37,9 +37,15 @@ public final class MultiplayerErrorMessages {
         }
         if (code.contains("APP_BACKGROUND")) return "connection_background_paused";
         if (code.contains("SESSION_HANDSHAKE_TIMEOUT")) return "connection_session_timeout";
+        if (code.contains("INVALID_ROOM_CODE")) return "connection_invalid_room";
+        if (code.contains("ROOM_NOT_FOUND")) return "connection_room_not_found";
+        if (code.contains("ROOM_FULL")) return "connection_room_full";
+        if (code.contains("ROOM_NOT_JOINABLE") || code.contains("MATCH_ALREADY_STARTED")) return "connection_room_not_joinable";
+        if (code.contains("ROOM_ALREADY_EXISTS")) return "connection_room_code_taken";
+        if (code.contains("ROOM_CLOSED")) return "connection_room_closed";
         if (code.contains("ROOM_OPERATION_TIMEOUT")) return "connection_room_timeout";
-        if (code.contains("ROOM_OPERATION_REJECTED") || code.contains("ROOM_CLOSED")
-                || code.contains("INVALID_ROOM_STATE") || code.contains("INVALID_MATCH_START")) {
+        if (code.contains("ROOM_OPERATION_REJECTED") || code.contains("INVALID_ROOM_STATE")
+                || code.contains("INVALID_MATCH_START")) {
             return "connection_room_rejected";
         }
         if (code.contains("HTTP/1.1 401") || code.contains("HTTP/1.1 403")

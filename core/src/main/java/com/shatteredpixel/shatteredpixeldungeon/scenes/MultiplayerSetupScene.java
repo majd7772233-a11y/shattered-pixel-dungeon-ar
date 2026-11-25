@@ -1,5 +1,6 @@
 package com.shatteredpixel.shatteredpixeldungeon.scenes;
 
+import com.badlogic.gdx.Gdx;
 import com.shatteredpixel.shatteredpixeldungeon.Chrome;
 import com.shatteredpixel.shatteredpixeldungeon.ShatteredPixelDungeon;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
@@ -14,6 +15,7 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransport;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlow;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerRoomCode;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NetworkTransport;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
 import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
@@ -26,7 +28,6 @@ import com.watabou.noosa.Camera;
 import com.watabou.noosa.Game;
 
 import java.net.SocketException;
-import java.util.Locale;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -46,8 +47,11 @@ public class MultiplayerSetupScene extends PixelScene {
 
     private BitmapText hostInfoText;
     private StyledButton btnEditIp;
-    private StyledButton btnRoomMode;
+    private StyledButton btnHostMode;
+    private StyledButton btnJoinMode;
     private StyledButton btnRoomCode;
+    private StyledButton btnCopyRoomCode;
+    private BitmapText roomCodeDisplayText;
     private StyledButton btnBluetoothScan;
     private StyledButton btnBluetoothDevices;
     private StyledButton btnStart;
@@ -89,38 +93,57 @@ public class MultiplayerSetupScene extends PixelScene {
         add(title);
 
         if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
-            btnRoomMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get(isHost ? "host_room" : "join_room")) {
-                @Override
-                protected void onClick() {
-                    isHost = !isHost;
-                    if (isHost) roomName = generateRoomCode();
-                    btnRoomMode.text(Messages.get(isHost ? "host_room" : "join_room"));
-                    refreshRoomCodeLabel();
-                }
+            roomName = isHost ? generateRoomCode() : "";
+            float roleWidth = (w - 30f) / 2f;
+            btnHostMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_host")) {
+                @Override protected void onClick() { selectRoomRole(true); }
             };
-            btnRoomMode.setRect((w - 160) / 2f, h * 0.38f, 160, 22);
-            add(btnRoomMode);
+            btnHostMode.setRect(10, h * 0.38f, roleWidth, 22);
+            add(btnHostMode);
 
-            btnRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_name") + " " + roomName) {
-                @Override
-                protected void onClick() {
+            btnJoinMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_join")) {
+                @Override protected void onClick() { selectRoomRole(false); }
+            };
+            btnJoinMode.setRect(w - roleWidth - 10, h * 0.38f, roleWidth, 22);
+            add(btnJoinMode);
+
+            roomCodeDisplayText = new BitmapText("", pixelFont);
+            add(roomCodeDisplayText);
+
+            btnRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_code_enter")) {
+                @Override protected void onClick() {
                     Game.runOnRenderThread(() -> GameScene.show(new WndTextInput(
-                            Messages.get("room_name"), Messages.get("room_name"), roomName, 32, false,
-                            Messages.get("start_game"), Messages.get("cancel")) {
-                        @Override
-                        public void onSelect(boolean positive, String text) {
-                            if (!positive || text == null) return;
-                            String candidate = text.trim();
-                            if (candidate.matches("[A-Za-z0-9_-]{3,32}")) {
-                                roomName = candidate;
+                            Messages.get("room_code_input_title"), Messages.get("room_code_prompt"),
+                            roomName, 32, false, Messages.get("join_room_action"), Messages.get("cancel")) {
+                        @Override public void onSelect(boolean positive, String text) {
+                            if (!positive) return;
+                            try {
+                                roomName = MultiplayerRoomCode.normalize(text);
                                 refreshRoomCodeLabel();
+                            } catch (IllegalArgumentException invalidCode) {
+                                GameScene.show(new WndError(Messages.get("room_code_invalid")));
                             }
                         }
                     }));
                 }
             };
-            btnRoomCode.setRect((w - 160) / 2f, h * 0.50f, 160, 22);
+            btnRoomCode.setRect((w - 190) / 2f, h * 0.50f, 190, 24);
             add(btnRoomCode);
+
+            btnCopyRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_code_copy")) {
+                @Override protected void onClick() {
+                    try {
+                        Gdx.app.getClipboard().setContents(roomName);
+                        setConnectionStatus("room_code_copied");
+                    } catch (RuntimeException clipboardFailure) {
+                        setConnectionStatus("room_code_copy_failed");
+                    }
+                }
+            };
+            btnCopyRoomCode.icon(Icons.get(Icons.COPY));
+            btnCopyRoomCode.setRect((w - 130) / 2f, h * 0.57f, 130, 24);
+            add(btnCopyRoomCode);
+            refreshRoomCodeLabel();
         }
         if ("LAN".equalsIgnoreCase(selectedTransportType)) {
             hostInfoText = new BitmapText(Messages.get("lan_searching"), pixelFont);
@@ -234,7 +257,9 @@ public class MultiplayerSetupScene extends PixelScene {
                 add(visibilityHint);
             }
         }
-        btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("start_game")) {
+        btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
+                Messages.get("INTERNET".equalsIgnoreCase(selectedTransportType)
+                        ? (isHost ? "create_room_action" : "join_room_action") : "start_game")) {
             @Override
             protected void onClick() {
                 handleStartButton();
@@ -288,10 +313,11 @@ public class MultiplayerSetupScene extends PixelScene {
                 break;
             case FAILED:
             default:
+                String roomError = manager.getRoomLifecycleError();
                 String error = manager.getSessionError();
-                String messageKey = error != null
-                        ? MultiplayerErrorMessages.messageKey(error)
-                        : manager.getRoomLifecycleError() != null ? "connection_room_rejected" : "connection_start_failed";
+                String messageKey = roomError != null
+                        ? MultiplayerErrorMessages.messageKey(roomError)
+                        : error != null ? MultiplayerErrorMessages.messageKey(error) : "connection_start_failed";
                 failConnection(messageKey);
                 break;
         }
@@ -305,8 +331,10 @@ public class MultiplayerSetupScene extends PixelScene {
 
     private void setSetupControlsEnabled(boolean enabled) {
         if (btnStart != null) btnStart.enable(enabled);
-        if (btnRoomMode != null) btnRoomMode.enable(enabled);
-        if (btnRoomCode != null) btnRoomCode.enable(enabled);
+        if (btnHostMode != null) btnHostMode.enable(enabled);
+        if (btnJoinMode != null) btnJoinMode.enable(enabled);
+        if (btnRoomCode != null) btnRoomCode.enable(enabled && !isHost);
+        if (btnCopyRoomCode != null) btnCopyRoomCode.enable(enabled && isHost);
     }
 
     private void failConnection(String messageKey) {
@@ -314,17 +342,52 @@ public class MultiplayerSetupScene extends PixelScene {
         connectionPending = false;
         connectionTransitioned = false;
         MultiplayerManager.getInstance().endSession();
+        if (isHost && ("connection_room_code_taken".equals(messageKey)
+                || "connection_room_closed".equals(messageKey))) {
+            roomName = generateRoomCode();
+            refreshRoomCodeLabel();
+            messageKey = "connection_room_code_taken";
+        }
         setSetupControlsEnabled(true);
         setConnectionStatus("multiplayer_connection_failed");
         add(new WndError(Messages.get(messageKey == null ? "connection_start_failed" : messageKey)));
     }
 
     private static String generateRoomCode() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        return MultiplayerRoomCode.generate();
+    }
+
+    private void selectRoomRole(boolean host) {
+        if (connectionPending || isHost == host) return;
+        isHost = host;
+        roomName = host ? generateRoomCode() : "";
+        refreshRoomCodeLabel();
+        setSetupControlsEnabled(true);
     }
 
     private void refreshRoomCodeLabel() {
-        if (btnRoomCode != null) btnRoomCode.text(Messages.get("room_name") + " " + roomName);
+        if (btnHostMode != null) btnHostMode.textColor(isHost ? 0xFFFFFF : 0xAAAAAA);
+        if (btnJoinMode != null) btnJoinMode.textColor(isHost ? 0xAAAAAA : 0xFFFFFF);
+        if (roomCodeDisplayText != null) {
+            roomCodeDisplayText.visible = isHost;
+            roomCodeDisplayText.text(Messages.get("room_code_display") + " " + (roomName == null ? "" : roomName));
+            roomCodeDisplayText.measure();
+            roomCodeDisplayText.x = (Camera.main.width - roomCodeDisplayText.width()) / 2f;
+            roomCodeDisplayText.y = Camera.main.height * 0.50f;
+        }
+        if (btnRoomCode != null) {
+            btnRoomCode.visible = !isHost;
+            btnRoomCode.active = !isHost && !connectionPending;
+            btnRoomCode.text(roomName == null || roomName.isEmpty()
+                    ? Messages.get("room_code_enter") : Messages.get("room_code_enter") + "  " + roomName);
+        }
+        if (btnCopyRoomCode != null) {
+            btnCopyRoomCode.visible = isHost;
+            btnCopyRoomCode.enable(isHost && !connectionPending);
+        }
+        if (btnStart != null && "INTERNET".equalsIgnoreCase(selectedTransportType)) {
+            btnStart.text(Messages.get(isHost ? "create_room_action" : "join_room_action"));
+        }
     }
     private void showConnectionStartFailure(Throwable failure) {
         String messageKey = MultiplayerErrorMessages.messageKey(failure == null ? null : failure.getMessage());
@@ -597,6 +660,8 @@ public class MultiplayerSetupScene extends PixelScene {
                     endpoint = targetBluetoothAddress;
                 }
             } else {
+                roomName = MultiplayerRoomCode.normalize(roomName);
+                refreshRoomCodeLabel();
                 transport = new InternetTransport();
                 endpoint = InternetTransport.buildRoomEndpoint(roomName);
             }

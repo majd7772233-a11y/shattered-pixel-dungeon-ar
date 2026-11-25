@@ -67,12 +67,47 @@ public class MultiplayerErrorMessagesTest {
     public void mapsRejectedRoomsAndSessionCredentialsToLocalizedMessages() {
         Assert.assertEquals("connection_room_rejected",
                 MultiplayerErrorMessages.messageKey("ROOM_OPERATION_REJECTED:JOIN_ROOM"));
-        Assert.assertEquals("connection_room_rejected",
+        Assert.assertEquals("connection_room_closed",
                 MultiplayerErrorMessages.messageKey("ROOM_CLOSED"));
         Assert.assertEquals("connection_session_rejected",
                 MultiplayerErrorMessages.messageKey("WebSocket Handshake Failed: HTTP/1.1 401 Unauthorized"));
         Assert.assertEquals("connection_session_rejected",
                 MultiplayerErrorMessages.messageKey("SESSION_REPLACED"));
+    }
+
+    @Test
+    public void mapsAuthoritativeRoomOperationErrorsToDistinctMessages() {
+        Assert.assertEquals("connection_room_not_found",
+                MultiplayerErrorMessages.messageKey("ROOM_NOT_FOUND"));
+        Assert.assertEquals("connection_room_full",
+                MultiplayerErrorMessages.messageKey("ROOM_FULL"));
+        Assert.assertEquals("connection_room_not_joinable",
+                MultiplayerErrorMessages.messageKey("ROOM_NOT_JOINABLE"));
+        Assert.assertEquals("connection_room_not_joinable",
+                MultiplayerErrorMessages.messageKey("MATCH_ALREADY_STARTED"));
+        Assert.assertEquals("connection_room_code_taken",
+                MultiplayerErrorMessages.messageKey("ROOM_ALREADY_EXISTS"));
+        Assert.assertEquals("connection_invalid_room",
+                MultiplayerErrorMessages.messageKey("INVALID_ROOM_CODE"));
+    }
+
+    @Test
+    public void preservesServerSuppliedRoomOperationErrorCodes() {
+        String quote = String.valueOf((char) 34);
+        String notFound = "{" + quote + "error" + quote + ":" + quote + "ROOM_NOT_FOUND" + quote + "}";
+        String full = "{" + quote + "error" + quote + ":" + quote + "ROOM_FULL" + quote + "}";
+        String taken = "{" + quote + "error" + quote + ":" + quote + "ROOM_ALREADY_EXISTS" + quote + "}";
+        String unexpected = "{" + quote + "unexpected" + quote + ":true}";
+        Assert.assertEquals("ROOM_NOT_FOUND",
+                MultiplayerManager.roomOperationErrorCode(notFound, MessageType.JOIN_ROOM));
+        Assert.assertEquals("ROOM_FULL",
+                MultiplayerManager.roomOperationErrorCode(full, MessageType.JOIN_ROOM));
+        Assert.assertEquals("ROOM_ALREADY_EXISTS",
+                MultiplayerManager.roomOperationErrorCode(taken, MessageType.CREATE_ROOM));
+        Assert.assertEquals("ROOM_OPERATION_REJECTED:JOIN_ROOM",
+                MultiplayerManager.roomOperationErrorCode(unexpected, MessageType.JOIN_ROOM));
+        Assert.assertEquals("ROOM_OPERATION_REJECTED:UNKNOWN",
+                MultiplayerManager.roomOperationErrorCode("not-json", null));
     }
 
     @Test

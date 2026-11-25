@@ -61,10 +61,7 @@ public class InternetTransport implements NetworkTransport {
     private final Object outboundWriteLock = new Object();
 
     public static String buildRoomEndpoint(String roomCode) {
-        String normalizedRoomCode = roomCode == null ? "" : roomCode.trim();
-        if (!normalizedRoomCode.matches("[A-Za-z0-9_-]{3,32}")) {
-            throw new IllegalArgumentException("INVALID_ROOM_CODE");
-        }
+        String normalizedRoomCode = MultiplayerRoomCode.normalize(roomCode);
         return "https://" + DEFAULT_SERVER_HOST + "/room/" + normalizedRoomCode + "/websocket";
     }
 

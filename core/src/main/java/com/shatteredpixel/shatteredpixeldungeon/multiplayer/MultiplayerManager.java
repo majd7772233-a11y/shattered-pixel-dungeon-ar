@@ -956,6 +956,21 @@ public class MultiplayerManager implements TransportCallback {
       return this.roomStatus;
    }
 
+   static String roomOperationErrorCode(String payloadJson, MessageType operation) {
+      String fallback = "ROOM_OPERATION_REJECTED:" + (operation == null ? "UNKNOWN" : operation.name());
+      if (payloadJson == null || payloadJson.trim().isEmpty()) return fallback;
+      try {
+         JsonValue payload = (new JsonReader()).parse(payloadJson);
+         JsonValue error = payload == null ? null : payload.get("error");
+         if (error != null && error.isString()) {
+            String code = error.asString().trim();
+            if (code.matches("[A-Za-z0-9_]{3,64}")) return code;
+         }
+      } catch (RuntimeException malformedPayload) {
+      }
+      return fallback;
+   }
+
    public String getRoomLifecycleError() {
       return this.roomLifecycleError;
    }
@@ -1906,7 +1921,7 @@ public class MultiplayerManager implements TransportCallback {
                   this.cancelRoomOperationTimeout(message.requestId);
                   if (completedRoomOperation != null) {
                      if (message.messageType == MessageType.ERROR) {
-                        this.roomLifecycleError = "ROOM_OPERATION_REJECTED:" + completedRoomOperation.name();
+                        this.roomLifecycleError = roomOperationErrorCode(message.payloadJson, completedRoomOperation);
                      } else {
                         this.roomLifecycleError = null;
                      }
