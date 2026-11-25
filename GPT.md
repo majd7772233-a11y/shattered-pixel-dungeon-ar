@@ -1,4 +1,17 @@
-## ACTIVE PROJECT CHECKPOINT - 2026-11-25 (PHASE 19-B IMPLEMENTED; PHASE 19 LOCAL AUTOMATED ACCEPTANCE COMPLETE)
+## ACTIVE PROJECT CHECKPOINT — 2026-11-25 (PHASE 20-A COMMITTED LOCALLY; PHASE 20 REMAINS OPEN)
+
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; only permitted branch: `multiplayer-framework-core-14118577486727081892`. Never create another branch or touch `main`.
+- Phase 19-B implementation parent: `ae110ee3dd8afad36aff9989a796a9d7b6308658`. Phase 20-A code/test commit: `9e56ed15028357c16562c2a763ca8aaa276cc515` (`Gate setup on authoritative room confirmation (Phase 20-A)`). A documentation-only checkpoint commit follows this implementation commit. Keep all changes local; do not push, PR, merge or deploy.
+- Phase 20-A truthful transport boundary: Internet is the only currently advertised authoritative lifecycle-v1 room transport. LAN (TCP/discovery) and Bluetooth (RFCOMM) remain transport-only; their buttons explain that the shared authoritative room, readiness and MATCH_START layers are not available yet.
+- `MultiplayerConnectionFlow` separates CONNECTING, AUTHENTICATING, OPENING_ROOM, WAITING_ROOM, RETRYING, ROOM_CONFIRMED, UNSUPPORTED_ROOM_LIFECYCLE and FAILED. Only a lifecycle-v1 room member can move from setup to HeroSelect. Setup has localized progress, duplicate-submit guards, failure cleanup and pending-session cleanup on early exit. This gate does not claim native world sync or lobby readiness.
+- Android local acceptance on the final Phase 20-A source: forced `gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks` PASS; 58/58 Gradle tasks; 270 Core JUnit tests / 25 XML reports / 0 failures, errors or skips. Focused connection-flow + reconnect run: 35/35. APK `android/build/outputs/apk/debug/android-debug.apk`: 35,276,200 bytes; SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.
+- Predecessor Phase 19-B server-only evidence (not rerun for this client-only commit): TypeScript build PASS; Vitest 492/492; real Workers Durable Object SQLite 32/32. No Worker/protocol/schema changes in Phase 20-A.
+- Protected files remain untouched: `Hero.java`, `Mob.java`, `WorldSnapshot.java`. No hosted exact-head CI, Worker deployment/live service smoke, emulator/ADB launch/rendered UI acceptance, LAN/Bluetooth pairing, or physical two-device match is claimed.
+- Phase 20-A is one accepted local slice; Phase 20 remains OPEN (host/join/room-code UX and full lobby states still outstanding). Phase 21 RTL/layout/navigation remains OPEN. Next bounded work is Phase 20-B only after the new checkpoint is reviewed; do not start Phase 21 or Phase 22 as part of that slice.
+- WebGPT task must remain RUNNING/open; do not submit/terminate it unless explicitly requested.
+---
+
+## HISTORICAL CHECKPOINT — 2026-11-25 (PHASE 19-B CLOSED; SUPERSEDED BY PHASE 20-A)
 
 - Repository: majd7772233-a11y/shattered-pixel-dungeon-ar; only permitted branch: multiplayer-framework-core-14118577486727081892. Never create another branch or touch main.
 - Phase 19-A remains the committed fail-closed baseline (b834ebd80b36551e6e619ae419065f652ee92a53). Phase 19-B is implemented and committed locally on the same branch. Do not push, open a PR, merge or deploy.

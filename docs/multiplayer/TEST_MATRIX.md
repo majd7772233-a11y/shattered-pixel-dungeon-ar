@@ -6,6 +6,8 @@
 
 ## Phase 20-A — Initial connection and authoritative-room gate
 
+**Implementation code/test SHA:** `9e56ed15028357c16562c2a763ca8aaa276cc515` (local automated evidence; exact-head CI not run).
+
 - `MultiplayerConnectionFlowTest.java`: **6 deterministic Core JVM tests** — Internet-only authoritative-room capability, separating transport connect from session authentication, create/join pending and waiting states, lifecycle-v1 membership-only advancement, legacy/missing/future lifecycle rejection, and retry/error/disconnect handling.
 - `MultiplayerReconnectLifecycleTest.java`: the existing **29-test** reconnect/session lifecycle suite was re-run alongside the new policy tests; total focused run **35/35**.
 - Forced full local Android/Core acceptance on the Phase 20-A worktree: `gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks` — **58/58 Gradle tasks; BUILD SUCCESSFUL; 270 Core JUnit tests across 25 XML reports; 0 failures/errors/skips**. Debug APK is 35,276,200 bytes, SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.

@@ -11,7 +11,7 @@ All engineering pages in this set are written in English for consistency with so
 ## Current continuation checkpoint — 2026-11-25 — Phase 20-A local acceptance; Phase 20 remains open
 
 - Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; only permitted branch: `multiplayer-framework-core-14118577486727081892`.
-- Verified Phase 19-B source base: `ae110ee3dd8afad36aff9989a796a9d7b6308658`, with the local branch ahead of origin. Phase 20-A client changes are local, unpushed and awaiting their local commit; no new branch was created.
+- Verified Phase 19-B source base: `ae110ee3dd8afad36aff9989a796a9d7b6308658`. Phase 20-A code/test commit: `9e56ed15028357c16562c2a763ca8aaa276cc515`, committed locally on the same permitted branch; no new branch was created. A separate documentation checkpoint commit records the current handoff. The branch remains unpushed.
 - Phase 20-A makes Internet lifecycle-v1 the only advertised authoritative-room route. LAN and Bluetooth remain clearly labeled transport-only and explain why their TCP/RFCOMM foundation is not yet a playable authoritative match.
 - The initial Internet setup now waits for lifecycle-v1 room membership before moving to HeroSelect; transport connect/session handshake/create-or-join pending/waiting/failure/retry are distinct states. Setup controls are guarded against duplicate submissions; pending sessions are cleaned up if the setup scene is left early.
 - Focused Android suite: 35/35 (connection-flow + reconnect lifecycle); forced full `test assembleDebug --rerun-tasks`: BUILD SUCCESSFUL, 58/58 Gradle tasks, 270 Core JUnit tests / 25 XML reports / 0 failures, errors or skips. Debug APK: 35,276,200 bytes; SHA-256 `D5545CC826F92191DCA531FBA836D8680FB8EEA529E4326B37C41E89DD8E0498`.

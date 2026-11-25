@@ -2,6 +2,8 @@
 
 **Status:** Implemented locally; automated Android acceptance PASS. This is a bounded Phase 20 slice, not closure of Phase 20.
 
+**Implementation code/test commit:** `9e56ed15028357c16562c2a763ca8aaa276cc515` (`Gate setup on authoritative room confirmation (Phase 20-A)`). A later documentation-only commit records the continuation checkpoint.
+
 ## Scope
 
 Phase 20-A audits the title → transport selection → setup → initial session/room transition. It corrects two false-success paths without changing the server protocol:
