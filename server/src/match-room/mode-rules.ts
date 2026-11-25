@@ -43,6 +43,15 @@ export function isMatchGameMode(mode: unknown): mode is MatchGameMode {
   return typeof mode === "string" && Object.prototype.hasOwnProperty.call(MATCH_MODE_RULES, mode);
 }
 
+/**
+ * Modes that are known to the durable schema are not necessarily playable.
+ * SURVIVAL remains recognizable so an old room can be recovered and exited,
+ * but it cannot be created or played until its complete run model is implemented.
+ */
+export function isPlayableMatchGameMode(mode: unknown): mode is Exclude<MatchGameMode, "SURVIVAL"> {
+  return isMatchGameMode(mode) && mode !== "SURVIVAL";
+}
+
 export function getMatchModeRules(mode: unknown): MatchModeRules | null {
   return isMatchGameMode(mode) ? MATCH_MODE_RULES[mode] : null;
 }

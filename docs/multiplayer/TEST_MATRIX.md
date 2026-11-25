@@ -759,3 +759,12 @@ Exact-head CI for Phase16B commit `e0d3c48b9be6a07e7b2190d26868cc6ba9d2f0c7` pas
 **Disclosure limitation:** competitive snapshot filtering removes remote players/Mobs/dynamic objects outside native radius + LOS and suppresses event coordinates unless every known coordinate is visible. It does not hide static tiles, transitions, visitedPositions, mappedPositions, native metadata or the shared generation seed. The elected Level Publisher is a participating player who must receive the full native world for SPD AI/pathfinding/mutations and may hand off to another participant. Full fair fog-of-war is impossible under the current client-publisher trust model; a trusted non-player native SPD simulation authority is required. See PHASE18_B_MAP_CONFIDENTIALITY_ARCHITECTURE.md.
 
 No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth or physical two-device match was run. Hardware/network acceptance remains Phase 23 by user direction.
+
+
+## Phase 19-A - Survival fail-closed coverage
+
+- server/src/match-room/mode-rules.test.ts: 11/11; proves Survival remains a known persisted mode but is excluded from playability, while current supported modes remain playable.
+- server/src/match-room/durable-object-sqlite.integration.do.mjs: real Workers Durable Object SQLite/WebSocketPair suite 29/29; covers new-room rejection, legacy-room join/start and message rejection, authenticated PING, safe LEAVE and unchanged durable state for rejected messages.
+- npm test: 9 Vitest files / 485 tests passed; all six protocol/schema/routing/payload guards passed. npm run build: PASS.
+- Android/JVM command gradlew.bat test assembleDebug --no-daemon --rerun-tasks --console=plain: PASS; 24 JUnit XML reports, 262 tests, 0 failures/errors/skips; includes selectedSurvivalModeCannotCreateOrStartAnUnsupportedRoom. Debug APK generated (35,268,324 bytes; SHA-256 87528B25671EB241ED6AC9012D12AC728544DA7D6B8A0DB51336DB7FE04D058A).
+- Native Headless affected class rerun separately: PASS, 2/2 using gradlew.bat :core:headlessTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeHeadlessGenerationIntegrationTest --no-daemon --console=plain. An earlier combined forced task-graph run had one same-seed terrain mismatch at cell 43 (expected 12, actual 4); the isolated full class rerun passed and no SPD source was modified. Cause of the combined-run mismatch remains unconfirmed.

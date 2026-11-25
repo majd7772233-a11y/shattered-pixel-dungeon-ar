@@ -2,7 +2,7 @@ import type { NetworkMessage, SessionData } from "../protocol/types";
 import { hasCompleteNativeLevelSnapshot } from "../validators/world-state";
 import { isValidNativeHeroStateJson } from "../validators/combat-state";
 import { MatchRoomActions } from "./actions";
-import { getMatchModeRules } from "./mode-rules";
+import { getMatchModeRules, isMatchGameMode, isPlayableMatchGameMode } from "./mode-rules";
 
 const ROOM_MEMBER_PREFIX = "roomMember:";
 const ROOM_READY_PREFIX = "roomReady:";
@@ -266,6 +266,14 @@ export class MatchRoomLifecycle extends MatchRoomActions {
 
     if (msg.messageType === "CREATE_ROOM") {
       const requestedMode = String(payload.gameMode || this.gameMode).trim().toUpperCase();
+      if (!isMatchGameMode(requestedMode)) {
+        this.sendLifecycleError(ws, msg, "INVALID_GAME_MODE");
+        return;
+      }
+      if (!isPlayableMatchGameMode(requestedMode)) {
+        this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
+        return;
+      }
       const modeRules = getMatchModeRules(requestedMode);
       const capacity = modeRules?.maxPlayers;
       if (!modeRules || !capacity) {
@@ -348,6 +356,10 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       }
       if (this.gameStatus !== "LOBBY" || this.roomMetaValue("roomLifecycleState") !== "LOBBY") {
         this.sendLifecycleError(ws, msg, "ROOM_NOT_JOINABLE");
+        return;
+      }
+      if (!isPlayableMatchGameMode(this.gameMode)) {
+        this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
         return;
       }
       const player = this.sql.exec(
@@ -509,6 +521,10 @@ export class MatchRoomLifecycle extends MatchRoomActions {
       }
       if (operation !== "START") {
         this.sendLifecycleError(ws, msg, "INVALID_MATCH_START_OPERATION");
+        return;
+      }
+      if (!isPlayableMatchGameMode(this.gameMode)) {
+        this.sendLifecycleError(ws, msg, "UNSUPPORTED_GAME_MODE");
         return;
       }
       if (!this.isRoomMember(session.playerId)

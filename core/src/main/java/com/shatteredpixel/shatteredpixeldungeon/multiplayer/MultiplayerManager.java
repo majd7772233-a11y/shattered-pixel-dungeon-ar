@@ -930,8 +930,20 @@ public class MultiplayerManager implements TransportCallback {
          return false;
       }
    }
-   public boolean createRoom() {
-      return this.roomLifecycleVersion >= 1 && !this.roomMembership ? this.sendRoomLifecycleOperation(MessageType.CREATE_ROOM, "{\"gameMode\":\"" + this.currentGameMode.getModeName() + "\"}") : false;
+   private synchronized boolean requirePlayableRoomMode() {
+      if (this.currentGameMode == null || !isSupportedAuthoritativeGameMode(this.currentGameMode.getModeName())) {
+         this.roomLifecycleError = "UNSUPPORTED_GAME_MODE";
+         notifyRoomLobbyStateChanged();
+         return false;
+      }
+      return true;
+   }
+
+   public synchronized boolean createRoom() {
+      if (!requirePlayableRoomMode()) return false;
+      return this.roomLifecycleVersion >= 1 && !this.roomMembership
+            ? this.sendRoomLifecycleOperation(MessageType.CREATE_ROOM,
+                  "{\"gameMode\":\"" + this.currentGameMode.getModeName() + "\"}") : false;
    }
 
    public boolean joinRoom() {
@@ -966,8 +978,14 @@ public class MultiplayerManager implements TransportCallback {
       String payload = buildRoomReadyPayload(ready, this.roomSeed, this.roomSequence, className, heroStateJson);
       return payload != null && this.sendRoomLifecycleOperation(MessageType.READY, payload);
    }
-   public boolean requestRoomMatchStart() {
-      return this.roomMembership && this.localPlayerId.equals(this.roomOwnerId) && this.localRoomReady && this.roomAllReady && this.roomSnapshotReady && this.sessionState == MultiplayerManager.SessionState.READY ? this.sendRoomLifecycleOperation(MessageType.MATCH_START, "{\"operation\":\"START\",\"seed\":" + this.roomSeed + ",\"sequence\":" + this.roomSequence + "}") : false;
+   public synchronized boolean requestRoomMatchStart() {
+      if (!requirePlayableRoomMode()) return false;
+      return this.roomMembership && this.localPlayerId != null && this.localPlayerId.equals(this.roomOwnerId)
+            && this.localRoomReady && this.roomAllReady && this.roomSnapshotReady
+            && this.sessionState == MultiplayerManager.SessionState.READY
+            ? this.sendRoomLifecycleOperation(MessageType.MATCH_START,
+                  "{\"operation\":\"START\",\"seed\":" + this.roomSeed
+                        + ",\"sequence\":" + this.roomSequence + "}") : false;
    }
 
    public boolean cancelRoomMatchStart() {

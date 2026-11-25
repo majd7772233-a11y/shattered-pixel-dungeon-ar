@@ -194,3 +194,11 @@ Phase 17-B defines Ankh-based revival, spectator restrictions, voluntary-leave/r
 
 - [Phase 18-A: authoritative mode policy and target admission](PHASE18_A_MODE_POLICY_AND_TARGET_ADMISSION.md)
 - Phase 18-B: CLOSED for the agreed current scope and local automated acceptance. Trusted non-player SPD simulation and participant-private static-map disclosure are explicitly deferred until after Phase 22; see `PHASE18_B_COMPETITIVE_LIFECYCLE_AND_SCORING.md`.
+
+
+## Phase 19 - Survival Mode Enforcement
+
+- [Phase 19-A: Survival fail-closed baseline](PHASE19_A_SURVIVAL_FAIL_CLOSED.md)
+- Phase 19-B: full authoritative Survival run - not started.
+
+The parent Phase 19 remains open; Survival is recognized for legacy recovery but is not playable until 19-B passes its full acceptance gate.

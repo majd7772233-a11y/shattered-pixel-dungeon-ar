@@ -3452,4 +3452,112 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(memberCount()).toBe(6);
     });
   });
+  it("fails closed for new and legacy Survival rooms while allowing ping and safe leave", async () => {
+    const roomName = "phase19a-survival-disabled-admission-and-legacy-exit";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      const ownerId = "phase19a-survival-owner";
+      const guestId = "phase19a-survival-guest";
+      const players = [ownerId, guestId];
+      const clients = new Map();
+      for (const playerId of players) {
+        const sessionToken = playerId + "-token";
+        sql.exec(
+          "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected,ready) VALUES (?,?,?,?,?,?,?,?)",
+          playerId, sessionToken, 9, 10, 10, "ALIVE", 1, 0
+        );
+        const sent = [];
+        clients.set(playerId, {
+          sent,
+          socket: {
+            send: value => sent.push(String(value)),
+            close: () => {},
+            deserializeAttachment: () => ({ playerId, sessionToken })
+          }
+        });
+      }
+      sql.exec(
+        "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        "roomLifecycleVersion", "1"
+      );
+      let requestNumber = 0;
+      const send = async (playerId, messageType, payload = {}) => {
+        const client = clients.get(playerId);
+        const startAt = client.sent.length;
+        await instance.webSocketMessage(client.socket, JSON.stringify({
+          protocolVersion: "1.0.0",
+          messageType,
+          requestId: "phase19a-survival-" + (++requestNumber),
+          senderId: "untrusted",
+          payloadJson: JSON.stringify(payload)
+        }));
+        return client.sent.slice(startAt).map(value => JSON.parse(value));
+      };
+      const errorOf = messages => {
+        const error = messages.find(message => message.messageType === "ERROR");
+        return error?.payloadJson ? JSON.parse(error.payloadJson).error : null;
+      };
+      const putMeta = (key, value) => sql.exec(
+        "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        key, value
+      );
+      const memberCount = () => Number(sql.exec(
+        "SELECT COUNT(*) AS count FROM room_meta WHERE substr(key,1,11)='roomMember:'"
+      ).toArray()[0].count);
+
+      const originalGameMode = sql.exec(
+        "SELECT value FROM room_meta WHERE key = ?", "gameMode"
+      ).toArray()[0]?.value ?? null;
+      const createResult = await send(ownerId, "CREATE_ROOM", { gameMode: "SURVIVAL" });
+      expect(errorOf(createResult)).toBe("UNSUPPORTED_GAME_MODE");
+      expect(createResult.some(message => message.messageType === "ACK")).toBe(false);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomCreated").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomOwnerId").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "gameMode").toArray()[0]?.value ?? null)
+        .toBe(originalGameMode);
+      expect(memberCount()).toBe(0);
+
+      // Simulate a persisted room created by the old descriptor-only Survival implementation.
+      putMeta("roomCreated", "1");
+      putMeta("roomLifecycleState", "LOBBY");
+      putMeta("roomOwnerId", ownerId);
+      putMeta("roomCapacity", "4");
+      putMeta("gameMode", "SURVIVAL");
+      putMeta("roomMember:" + ownerId, JSON.stringify({ joinedAt: 1, role: "OWNER" }));
+      putMeta("roomReady:" + ownerId, JSON.stringify({ ready: false, seed: instance.matchSeed, sequence: 0 }));
+      instance.gameMode = "SURVIVAL";
+      instance.gameStatus = "LOBBY";
+
+      expect(errorOf(await send(guestId, "JOIN_ROOM"))).toBe("UNSUPPORTED_GAME_MODE");
+      expect(errorOf(await send(ownerId, "MATCH_START", {
+        operation: "START", seed: instance.matchSeed, sequence: instance.currentSequence
+      }))).toBe("UNSUPPORTED_GAME_MODE");
+
+      for (const messageType of ["ACTION", "LEVEL_DATA", "LEVEL_READY", "READY", "RESYNC", "RECONNECT", "CHAT"]) {
+        const blocked = await send(ownerId, messageType, { action: "MOVE", from: 9, to: 10 });
+        expect(errorOf(blocked), messageType + " must not mutate or disclose an unsupported Survival room")
+          .toBe("UNSUPPORTED_GAME_MODE");
+      }
+      expect(memberCount()).toBe(1);
+      expect(sql.exec("SELECT state,connected FROM players WHERE player_id = ?", ownerId).toArray()[0])
+        .toMatchObject({ state: "ALIVE", connected: 1 });
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value)
+        .toBe("LOBBY");
+
+      const pong = await send(ownerId, "PING");
+      expect(errorOf(pong)).toBe(null);
+      expect(pong.some(message => message.messageType === "PING"
+        && JSON.parse(message.payloadJson).pong === true)).toBe(true);
+
+      const left = await send(ownerId, "LEAVE");
+      expect(errorOf(left)).toBe(null);
+      expect(left.some(message => message.messageType === "ACK")).toBe(true);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomClosed").toArray()[0].value)
+        .toBe("1");
+      expect(sql.exec("SELECT state,connected FROM players WHERE player_id = ?", ownerId).toArray()[0])
+        .toMatchObject({ state: "LEFT", connected: 0 });
+      expect(memberCount()).toBe(0);
+    });
+  });
 });

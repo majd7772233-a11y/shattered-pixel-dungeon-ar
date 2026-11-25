@@ -1,6 +1,7 @@
 import type { NetworkMessage, SessionData } from "../protocol/types";
 import { validateWorkerInboundEnvelope } from "../protocol/message-admission";
 import { MatchRoomLifecycle } from "./lifecycle";
+import { isPlayableMatchGameMode } from "./mode-rules";
 import { ANDROID_MAX_WEBSOCKET_MESSAGE_BYTES, getUtf8ByteLength } from "./snapshot-size";
 
 export class MatchRoomMessages extends MatchRoomLifecycle {
@@ -79,6 +80,10 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
       msg.senderId = session.playerId;
 
       const lifecycleEnabled = this.isRoomLifecycleEnabled();
+      if (!isPlayableMatchGameMode(this.gameMode) && !["PING", "LEAVE"].includes(msg.messageType)) {
+        this.sendProtocolError(ws, requestId, "UNSUPPORTED_GAME_MODE");
+        return;
+      }
       if (lifecycleEnabled && !["PING", "RECONNECT", "CREATE_ROOM", "JOIN_ROOM", "MATCH_START", "LEAVE"].includes(msg.messageType)
           && !this.isRoomMember(session.playerId)) {
         this.sendProtocolError(ws, requestId, "ROOM_MEMBERSHIP_REQUIRED");

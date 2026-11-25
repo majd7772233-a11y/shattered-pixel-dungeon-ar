@@ -40,7 +40,7 @@ The old ten-phase plan contained 88 primary work items, several of which spanned
 | 16 | Bluetooth transport or truthful unavailability | Open |
 | 17 | Co-op rules and shared match lifecycle | Open |
 | 18 | PvP and Deathmatch enforcement | Open |
-| 19 | Survival mode enforcement | Open |
+| 19 | Survival mode enforcement | In progress (19-A) |
 | 20 | Truthful host/join/setup UX | Open |
 | 21 | Localization, RTL/layout, navigation and cleanup | Open |
 | 22 | Automated cross-layer verification and deployed-service preflight | Open |
@@ -939,20 +939,43 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - [x] All clients agree on final scores and exactly one match-end outcome; real four-client WebSocketPair contention persists one MATCH_END and rejects the competing terminal result.
 - [deferred until after Phase 22] Full static-map confidentiality: dynamic entities/events are filtered by native radius + LOS, but static tiles/transitions/native metadata/shared seed remain visible until a trusted non-player SPD simulation authority and recipient-private map protocol are implemented and verified. Do not claim the map is currently private.
 
-## Phase 19 — Survival Mode Enforcement
+## Phase 19 - Survival Mode Enforcement
 
-**Priority:** P1 · **Dependencies:** phase 17 and the shared protocol/recovery path.
+**Priority:** P1 | **Dependencies:** Phase 17 and the shared protocol/recovery path.
 
-### Work items
-- [ ] Define and enforce Survival-specific run limits, score/progression rules, end conditions and capacity in the server/session model.
-- [ ] Ensure death, continuation, spectator/respawn behavior and leaving/rejoining follow the selected Survival policy rather than inheriting accidental Co-op behavior.
-- [ ] Persist and restore Survival progress and score exactly once across reconnect and authority handoff.
-- [ ] Add mode-specific acceptance/rejection tests for the end condition, score changes, reconnect, publisher loss and duplicated events.
+**Aggregate status:** IN PROGRESS. Phase 19 is split into two separately verifiable slices, 19-A and 19-B. Completing 19-A does not enable Survival; the mode remains explicitly unsupported until 19-B implements and validates a complete run.
 
-### Acceptance criteria
-- Survival is either fully enforced end-to-end or disabled as unsupported; a descriptor class alone is insufficient.
-- Score, progression and match end agree after reconnect/recovery.
-- Mode-specific failures are visible rather than silently falling back to Co-op.
+### Phase 19-A - Fail-closed baseline and safe disabling
+
+**Status:** Implementation and local automated acceptance complete. Android/JVM tests and Debug APK build passed; the initial combined task-graph Headless mismatch and successful isolated rerun are recorded in the Phase 19-A test evidence.
+
+- [x] Preserve SURVIVAL as a recognizable persisted mode descriptor while excluding it from the playable-mode set.
+- [x] Reject new Survival room creation with UNSUPPORTED_GAME_MODE; preserve INVALID_GAME_MODE for unknown values.
+- [x] Reject joins and match starts for Survival, including rooms recovered from legacy persisted metadata.
+- [x] In an authenticated legacy Survival room, permit only PING and safe LEAVE; reject reconnect/resync, readiness, chat, gameplay actions and level/publisher mutation messages.
+- [x] Prevent Android local room creation and local match start while Survival is selected; preserve the selected mode and surface UNSUPPORTED_GAME_MODE instead of silently substituting Co-op.
+- [x] Add mode-policy, Android lifecycle and actual Workers Durable Object SQLite regressions.
+
+**19-A acceptance boundary:** legacy Survival metadata remains identifiable for safe exit/recovery, but no participant can create, join, start or mutate a Survival run. PING is allowed only after normal active-session authentication; LEAVE remains available for safe exit. This slice does not define or claim Survival progression, scoring, match results or gameplay.
+
+### Phase 19-B - Full authoritative Survival run (NOT STARTED)
+
+- [ ] Define the complete rules contract: run limits, room capacity, progression, scoring, end conditions and tie/result policy.
+- [ ] Define death, continuation, spectator, respawn, voluntary leave, reconnect and rejoin behavior; do not inherit Co-op behavior accidentally.
+- [ ] Implement server-authoritative progression and results with exactly-once persistence and recovery across retries, reconnect, publisher/authority handoff and Durable Object eviction.
+- [ ] Implement Android authoritative mode/state/result binding, stale-result rejection and clear terminal-state presentation.
+- [ ] Add positive/negative MatchRoom and real Durable Object tests for score changes, terminal races, duplicate/replay, reconnect, handoff, eviction and recovery.
+- [ ] Add SURVIVAL to the playable-mode gate only after all 19-B acceptance criteria and cross-layer tests pass.
+
+**19-B activation gate:** Survival remains disabled until the run model, authoritative result contract, persistence/recovery semantics, Android state flow and real Durable Object acceptance are all complete. A descriptor or UI selector is not evidence of a playable mode.
+
+### Aggregate Phase 19 acceptance
+
+- [ ] Survival is either fully enforced end-to-end or disabled as unsupported; descriptor-only support is never treated as playable.
+- [ ] All participants converge on the same progression, score and terminal result after reconnect and durable recovery.
+- [ ] Death/continuation/leave/rejoin policy is explicit, authoritative and exactly-once.
+- [ ] No unsupported path silently falls back to Co-op or fabricates success.
+
 
 ## Phase 20 — Truthful Host/Join and Setup UX
 

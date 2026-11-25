@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPlayerTargetPlayer, getMatchModeRules, isMatchGameMode } from "./mode-rules";
+import { canPlayerTargetPlayer, getMatchModeRules, isMatchGameMode, isPlayableMatchGameMode } from "./mode-rules";
 
 describe("authoritative game-mode rule matrix", () => {
   it.each([
@@ -22,6 +22,18 @@ describe("authoritative game-mode rule matrix", () => {
     for (const mode of [null, undefined, "", "PVP", "pvp_arena", {}, 1]) {
       expect(isMatchGameMode(mode)).toBe(false);
       expect(getMatchModeRules(mode)).toBeNull();
+    }
+  });
+
+  it("keeps the legacy Survival descriptor recognizable without advertising it as playable", () => {
+    expect(isMatchGameMode("SURVIVAL")).toBe(true);
+    expect(getMatchModeRules("SURVIVAL")).not.toBeNull();
+    expect(isPlayableMatchGameMode("SURVIVAL")).toBe(false);
+    for (const mode of ["COOP_DUNGEON", "PVP_ARENA", "DEATHMATCH"]) {
+      expect(isPlayableMatchGameMode(mode)).toBe(true);
+    }
+    for (const mode of [null, undefined, "", "UNKNOWN", {}, 1]) {
+      expect(isPlayableMatchGameMode(mode)).toBe(false);
     }
   });
 

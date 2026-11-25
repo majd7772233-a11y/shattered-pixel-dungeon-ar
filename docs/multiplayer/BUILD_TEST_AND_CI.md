@@ -424,3 +424,14 @@ The deployment pipeline passed TypeScript build and 380/380 Vitest tests. Per us
 ## Phase 17-B verification boundary
 
 Phase 17-B uses TypeScript build/unit tests, Durable Object SQLite integration, Android JVM tests and Debug APK assembly. Final counts and CI run links must be recorded only after the final source commit is pushed and the exact remote HEAD is green. Do not run emulator/ADB, Bluetooth pairing, real LAN, or cross-device gameplay verification before post-Phase-22 acceptance.
+
+
+## Phase 19-A local verification
+
+- Backend from server/: npm run build PASS; focused mode-policy tests 11/11 PASS; real Workers Durable Object SQLite integration 29/29 PASS; npm test 485/485 across 9 files PASS plus all six schema/protocol/routing/payload guards PASS.
+
+- Android/JVM: gradlew.bat test assembleDebug --no-daemon --rerun-tasks --console=plain PASS; 24 JUnit XML reports, 262 tests, 0 failures, 0 errors and 0 skipped; Debug APK packaged successfully (35,268,324 bytes; SHA-256 87528B25671EB241ED6AC9012D12AC728544DA7D6B8A0DB51336DB7FE04D058A).
+
+- Native Headless: gradlew.bat :core:headlessTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeHeadlessGenerationIntegrationTest --no-daemon --console=plain PASS; both methods passed (2/2).
+
+- Verification caveat: an earlier combined forced command test :core:headlessTest assembleDebug reported one same-seed terrain mismatch (terrain cell 43 expected 12, actual 4). The whole affected headless class passed when rerun separately after the Android/JVM/APK build. The cause of the combined-run mismatch is unconfirmed; no native SPD gameplay code was modified to mask it.

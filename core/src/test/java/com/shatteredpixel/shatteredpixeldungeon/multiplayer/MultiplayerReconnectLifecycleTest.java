@@ -698,6 +698,25 @@ public class MultiplayerReconnectLifecycleTest {
     }
 
     @Test
+    public void selectedSurvivalModeCannotCreateOrStartAnUnsupportedRoom() {
+        manager.setGameMode(new SurvivalMode());
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/survival-disabled/websocket",
+                "survival-host", transport, true);
+        manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                "{\"playerId\":\"survival-host\",\"sessionToken\":\"survival-session-token-0001\","
+                        + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
+
+        Assert.assertEquals("The local selection remains explicit; it is not silently changed to Co-op",
+                "SURVIVAL", manager.getGameMode().getModeName());
+        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
+        Assert.assertTrue("Unsupported Survival must not send CREATE_ROOM", transport.sent.isEmpty());
+        Assert.assertFalse("Unsupported Survival must not send MATCH_START", manager.requestRoomMatchStart());
+        Assert.assertEquals("UNSUPPORTED_GAME_MODE", manager.getRoomLifecycleError());
+        Assert.assertTrue(transport.sent.isEmpty());
+    }
+
+    @Test
     public void unsupportedOrMissingServerModeFailsClosedWithoutChangingTheSelectedMode() {
         manager.setGameMode(new CoopMode());
         RecordingInternetTransport transport = new RecordingInternetTransport();
