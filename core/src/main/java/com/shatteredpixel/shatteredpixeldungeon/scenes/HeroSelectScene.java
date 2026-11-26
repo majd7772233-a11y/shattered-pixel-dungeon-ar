@@ -94,6 +94,7 @@ public class HeroSelectScene extends PixelScene {
 	private IconButton btnExit;
 
 	private RectF insets;
+	private boolean keepMultiplayerSessionForGameStart;
 
 	private static boolean heroWasRandomized = true;
 	private static boolean chalWasRandomized = false;
@@ -161,6 +162,7 @@ public class HeroSelectScene extends PixelScene {
 				MultiplayerManager.getInstance().applyAuthoritativeSeed();
 				ActionIndicator.clearAction();
 				InterlevelScene.mode = InterlevelScene.Mode.DESCEND;
+				keepMultiplayerSessionForGameStart = MultiplayerManager.getInstance().isRoomMember();
 
 				Game.switchScene( InterlevelScene.class );
 			}
@@ -553,6 +555,14 @@ public class HeroSelectScene extends PixelScene {
 		//starts fading after 4 seconds, fades over 4 seconds.
 		uiAlpha = 2f;
 		updateFade();
+	}
+
+	@Override
+	public void destroy() {
+		if (!keepMultiplayerSessionForGameStart) {
+			MultiplayerManager.getInstance().endSession();
+		}
+		super.destroy();
 	}
 
 	@Override

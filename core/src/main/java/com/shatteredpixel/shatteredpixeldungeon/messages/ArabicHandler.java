@@ -195,6 +195,26 @@ public class ArabicHandler {
 		return result.toString();
 	}
 
+	/**
+	 * Removes Unicode BiDi formatting controls after visual ordering and before glyph rendering.
+	 * These are layout instructions, not visible text; bitmap fonts may otherwise draw missing-glyph boxes.
+	 * Zero-width joiners and non-joiners are intentionally preserved because shaping may depend on them.
+	 */
+	public static String stripBidiControlCharacters(String text) {
+		if (text == null || text.isEmpty()) return text;
+		StringBuilder visible = new StringBuilder(text.length());
+		for (int i = 0; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (c == '\u200E' || c == '\u200F'
+					|| (c >= '\u202A' && c <= '\u202E')
+					|| (c >= '\u2066' && c <= '\u2069')) {
+				continue;
+			}
+			visible.append(c);
+		}
+		return visible.toString();
+	}
+
 	public static String reorderBidi(String text) {
 		if (text == null || text.length() <= 1) {
 			return text;

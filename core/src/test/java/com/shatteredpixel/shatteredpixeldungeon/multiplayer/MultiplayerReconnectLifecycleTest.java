@@ -75,6 +75,64 @@ public class MultiplayerReconnectLifecycleTest {
         }
     }
     @Test
+    public void endSessionSendsVoluntaryLeaveForConfirmedRoomMembershipBeforeDisconnect() {
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/leave-confirmed/websocket",
+                "leaving-player", transport, false);
+        transport.callback.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                "{\"playerId\":\"leaving-player\",\"sessionToken\":\"leaving-session-token-0001\","
+                        + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,"
+                        + "\"roomMembership\":true,\"roomOwnerId\":\"leaving-player\"}"));
+
+        Assert.assertTrue(manager.isRoomMember());
+        manager.endSession();
+
+        Assert.assertEquals(Arrays.asList("LEAVE", "DISCONNECT"), transport.events);
+        Assert.assertEquals(MultiplayerManager.SessionState.DISCONNECTED, manager.getSessionState());
+        Assert.assertFalse(manager.isRoomMember());
+    }
+
+    @Test
+    public void endSessionSendsLeaveAfterPendingJoinBeforeDisconnect() {
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/leave-pending-join/websocket",
+                "joining-player", transport, false);
+        transport.callback.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                "{\"playerId\":\"joining-player\",\"sessionToken\":\"joining-session-token-0001\","
+                        + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,"
+                        + "\"roomMembership\":false}"));
+
+        Assert.assertEquals("Session authentication should have queued the room join",
+                MessageType.JOIN_ROOM, transport.sent.get(0).messageType);
+        Assert.assertEquals(1, transport.sent.size());
+        manager.endSession();
+
+        Assert.assertEquals(Arrays.asList("JOIN_ROOM", "LEAVE", "DISCONNECT"), transport.events);
+        Assert.assertEquals(MessageType.LEAVE, transport.sent.get(1).messageType);
+        Assert.assertEquals(MultiplayerManager.SessionState.DISCONNECTED, manager.getSessionState());
+    }
+
+    @Test
+    public void staleRoomStateCannotRestoreMembershipAfterEndSession() {
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/stale-room-state/websocket", "room-owner", transport, false);
+        transport.callback.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                "{\"playerId\":\"room-owner\",\"sessionToken\":\"stale-room-session-token-0001\","
+                        + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,"
+                        + "\"roomMembership\":true,\"roomOwnerId\":\"room-owner\"}"));
+        Assert.assertTrue(manager.isRoomMember());
+
+        TransportCallback staleCallback = transport.callback;
+        manager.endSession();
+        staleCallback.onMessageReceived(roomStateForMode("COOP_DUNGEON"));
+
+        Assert.assertEquals(MultiplayerManager.SessionState.DISCONNECTED, manager.getSessionState());
+        Assert.assertFalse("A callback from the previous generation must not restore room membership", manager.isRoomMember());
+        Assert.assertFalse(manager.isMultiplayerActive());
+        Assert.assertEquals("Ending a session clears the prior lobby roster", 0, manager.getRoomMembers().length);
+    }
+
+    @Test
     public void endSessionClearsAnInFlightInitialHandshake() {
         RecordingInternetTransport initial = new RecordingInternetTransport();
         manager.startSession("https://example.invalid/room/end-initial/websocket", "end-initial-player", initial, false);
@@ -84,6 +142,7 @@ public class MultiplayerReconnectLifecycleTest {
 
         Assert.assertFalse("Ending a session must clear its initial handshake state",
                 manager.isInitialSessionHandshakePendingForTests());
+        Assert.assertTrue("No voluntary LEAVE can be sent before room authentication", initial.sent.isEmpty());
         manager.onAppBackgrounded();
         manager.onAppForegrounded();
         Assert.assertEquals(MultiplayerManager.SessionState.DISCONNECTED, manager.getSessionState());
@@ -965,6 +1024,7 @@ public class MultiplayerReconnectLifecycleTest {
         private String endpoint;
         private String presentedToken;
         private final List<NetworkMessage> sent = new ArrayList<>();
+        private final List<String> events = new ArrayList<>();
 
         @Override
         public void connect(String endpoint, TransportCallback callback) {
@@ -987,11 +1047,13 @@ public class MultiplayerReconnectLifecycleTest {
         public void send(NetworkMessage message) {
             synchronized (sent) {
                 sent.add(message);
+                events.add(message.messageType.name());
             }
         }
 
         @Override
         public void disconnect() {
+            synchronized (sent) { events.add("DISCONNECT"); }
             boolean wasConnected = connected;
             connected = false;
             if (wasConnected && callback != null) {

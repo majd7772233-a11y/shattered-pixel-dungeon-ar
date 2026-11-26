@@ -5,64 +5,117 @@ import com.shatteredpixel.shatteredpixeldungeon.ShatteredPixelDungeon;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlow;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerScreenLayout;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerSceneStyle;
+import com.shatteredpixel.shatteredpixeldungeon.ui.ExitButton;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
 import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
 import com.shatteredpixel.shatteredpixeldungeon.ui.StyledButton;
+import com.shatteredpixel.shatteredpixeldungeon.ui.Window;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndTitledMessage;
 import com.watabou.noosa.Camera;
+import com.watabou.utils.RectF;
 
 public class MultiplayerTransportScene extends PixelScene {
+
+    private static final float PANEL_MARGIN = 5f;
 
     @Override
     public void create() {
         super.create();
 
-        int w = Camera.main.width;
-        int h = Camera.main.height;
+        int width = Camera.main.width;
+        int height = Camera.main.height;
+        RectF insets = getCommonInsets();
+        MultiplayerSceneStyle.addBackdrop(this, width, height);
+        MultiplayerSceneStyle.addHeader(this, width, height, "multiplayer_title", "multiplayer_intro");
 
-        RenderedTextBlock title = PixelScene.renderTextBlock(Messages.get("multiplayer_title"), 9);
-        title.maxWidth((int) MultiplayerScreenLayout.contentWidth(w));
-        title.setPos(MultiplayerScreenLayout.centeredX(w, title.width()), h * 0.10f);
-        PixelScene.align(title);
-        add(title);
+        ExitButton backButton = new ExitButton();
+        backButton.setPos(width - backButton.width() - insets.right - 3, insets.top + 3);
+        add(backButton);
 
-        float buttonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 200f);
-        float buttonX = MultiplayerScreenLayout.centeredX(w, buttonWidth);
-        float buttonHeight = 28f;
+        float panelX = PANEL_MARGIN;
+        float panelWidth = Math.max(1f, width - PANEL_MARGIN * 2f);
+        boolean landscape = landscape();
+        float panelY = height * (landscape ? 0.30f : 0.26f);
+        float panelHeight = height * (landscape ? 0.60f : 0.67f);
+        MultiplayerSceneStyle.addPanel(this, Chrome.Type.WINDOW, panelX, panelY, panelWidth, panelHeight);
 
-        StyledButton btnInternet = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("internet_mode")) {
+        if (landscape) {
+            addLandscapeChoices(width, panelX, panelY, panelWidth);
+        } else {
+            addPortraitChoices(width, panelX, panelY, panelWidth, panelHeight);
+        }
+
+        fadeIn();
+    }
+
+    private void addPortraitChoices(int screenWidth, float panelX, float panelY, float panelWidth, float panelHeight) {
+        float buttonWidth = Math.min(panelWidth - 14f, MultiplayerScreenLayout.centeredButtonWidth(screenWidth, 210f));
+        float buttonX = MultiplayerScreenLayout.centeredX(screenWidth, buttonWidth);
+        float buttonHeight = 27f;
+        float rowStep = (panelHeight - 18f) / 3f;
+
+        addChoice(Messages.get("internet_mode"), Messages.get("internet_mode_desc"),
+                Icons.get(Icons.ENTER), "INTERNET", null,
+                buttonX, panelY + 9f, buttonWidth, buttonHeight, buttonX, panelY + 9f + buttonHeight + 2f, buttonWidth);
+        addChoice(Messages.get("lan_mode_transport_only"), Messages.get("lan_mode_desc"),
+                Icons.get(Icons.DISPLAY), "LAN", "lan_authority_unavailable",
+                buttonX, panelY + 9f + rowStep, buttonWidth, buttonHeight,
+                buttonX, panelY + 9f + rowStep + buttonHeight + 2f, buttonWidth);
+        addChoice(Messages.get("bluetooth_mode_transport_only"), Messages.get("bluetooth_mode_desc"),
+                Icons.get(Icons.PREFS), "BLUETOOTH", "bluetooth_authority_unavailable",
+                buttonX, panelY + 9f + rowStep * 2f, buttonWidth, buttonHeight,
+                buttonX, panelY + 9f + rowStep * 2f + buttonHeight + 2f, buttonWidth);
+    }
+
+    private void addLandscapeChoices(int screenWidth, float panelX, float panelY, float panelWidth) {
+        float gap = 4f;
+        float inner = panelWidth - 16f;
+        float cardWidth = Math.max(1f, (inner - gap * 2f) / 3f);
+        float x = panelX + 8f;
+        float buttonY = panelY + 11f;
+        float buttonHeight = 29f;
+
+        addChoice(Messages.get("internet_mode"), Messages.get("internet_mode_desc"),
+                Icons.get(Icons.ENTER), "INTERNET", null,
+                x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
+        x += cardWidth + gap;
+        addChoice(Messages.get("lan_mode_transport_only"), Messages.get("lan_mode_desc"),
+                Icons.get(Icons.DISPLAY), "LAN", "lan_authority_unavailable",
+                x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
+        x += cardWidth + gap;
+        addChoice(Messages.get("bluetooth_mode_transport_only"), Messages.get("bluetooth_mode_desc"),
+                Icons.get(Icons.PREFS), "BLUETOOTH", "bluetooth_authority_unavailable",
+                x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
+    }
+
+    private void addChoice(String label, String description, com.watabou.noosa.Image icon,
+                           String transportType, String unavailableKey,
+                           float x, float y, float width, float height,
+                           float captionX, float captionY, float captionWidth) {
+        StyledButton button = new StyledButton(Chrome.Type.GREY_BUTTON_TR, label, 8) {
             @Override
             protected void onClick() {
-                MultiplayerSetupScene.selectedTransportType = "INTERNET";
-                ShatteredPixelDungeon.switchScene(MultiplayerSetupScene.class);
+                if (unavailableKey == null) {
+                    MultiplayerSetupScene.selectedTransportType = transportType;
+                    ShatteredPixelDungeon.switchScene(MultiplayerSetupScene.class);
+                } else {
+                    showTransportBoundary(transportType, unavailableKey);
+                }
             }
         };
-        btnInternet.icon(Icons.get(Icons.ENTER));
-        btnInternet.multiline = true;
-        btnInternet.setRect(buttonX, h * 0.28f, buttonWidth, buttonHeight);
-        add(btnInternet);
+        button.icon(icon);
+        button.multiline = true;
+        button.setRect(x, y, width, height);
+        if (unavailableKey == null) button.textColor(Window.TITLE_COLOR);
+        add(button);
 
-        StyledButton btnLAN = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("lan_mode_transport_only")) {
-            @Override
-            protected void onClick() {
-                showTransportBoundary("LAN", "lan_authority_unavailable");
-            }
-        };
-        btnLAN.icon(Icons.get(Icons.ENTER));
-        btnLAN.multiline = true;
-        btnLAN.setRect(buttonX, h * 0.47f, buttonWidth, buttonHeight);
-        add(btnLAN);
-
-        StyledButton btnBluetooth = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("bluetooth_mode_transport_only")) {
-            @Override
-            protected void onClick() {
-                showTransportBoundary("BLUETOOTH", "bluetooth_authority_unavailable");
-            }
-        };
-        btnBluetooth.icon(Icons.get(Icons.PREFS));
-        btnBluetooth.multiline = true;
-        btnBluetooth.setRect(buttonX, h * 0.66f, buttonWidth, buttonHeight);
-        add(btnBluetooth);
+        RenderedTextBlock caption = PixelScene.renderTextBlock(description, 7);
+        caption.hardlight(0xDDDDDD);
+        caption.maxWidth(Math.max(1, (int) captionWidth));
+        caption.setPos(captionX + Math.max(0, (captionWidth - caption.width()) / 2f), captionY);
+        PixelScene.align(caption);
+        add(caption);
     }
 
     private void showTransportBoundary(String transportType, String messageKey) {

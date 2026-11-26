@@ -751,6 +751,9 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public synchronized void endSession() {
+      // A user-initiated session teardown is a voluntary room departure, not a recoverable disconnect.
+      // Preserve protocol ordering by sending LEAVE before clearing pending CREATE/JOIN state or closing transport.
+      leaveRoom();
       sessionGeneration++;
       cancelSessionHandshakeTimeout();
       cancelReconnectRetry();
@@ -922,6 +925,10 @@ public class MultiplayerManager implements TransportCallback {
 
    public boolean isRoomMember() {
       return this.roomMembership;
+   }
+
+   public synchronized boolean isActiveTransportConnected() {
+      return this.activeTransport != null && this.activeTransport.isConnected();
    }
 
    public boolean isRoomLifecycleRequired() {
@@ -1096,8 +1103,16 @@ public class MultiplayerManager implements TransportCallback {
               ? this.sendRoomLifecycleOperation(MessageType.MATCH_START, "{\"operation\":\"CANCEL\"}") : false;
    }
 
-   public boolean leaveRoom() {
-      return !this.roomMembership ? false : this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
+   private boolean hasPendingRoomEntryOperation() {
+      return this.pendingRoomOperations.containsValue(MessageType.CREATE_ROOM)
+            || this.pendingRoomOperations.containsValue(MessageType.JOIN_ROOM);
+   }
+
+   public synchronized boolean leaveRoom() {
+      if (!this.roomMembership && !hasPendingRoomEntryOperation()) return false;
+      NetworkTransport transport = this.activeTransport;
+      if (transport == null || !transport.isConnected()) return false;
+      return this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
    }
 
    public void markWorldSynchronized() {

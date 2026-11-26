@@ -6,12 +6,12 @@ import org.junit.Test;
 public class MultiplayerTextFormattingTest {
 
     @Test
-    public void wrapsRoomCodesAndAddressesWithLeftToRightMarks() {
-        String value = "ABCD2345";
+    public void keepsAsciiIdentifiersPrintableForRenderedBidiLayout() {
+        String value = "ABCD2345:192.168.1.100:40404";
         String formatted = MultiplayerTextFormatting.leftToRight(value);
-        Assert.assertEquals('\u200E', formatted.charAt(0));
-        Assert.assertEquals(value, formatted.substring(1, formatted.length() - 1));
-        Assert.assertEquals('\u200E', formatted.charAt(formatted.length() - 1));
+        Assert.assertEquals(value, formatted);
+        Assert.assertFalse(formatted.indexOf('\u200E') >= 0);
+        Assert.assertFalse(formatted.indexOf('\u200F') >= 0);
     }
 
     @Test

@@ -1,21 +1,18 @@
 package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
+
+
 /**
- * Keeps protocol-like ASCII values readable when embedded in Arabic UI text.
- * The markers affect visual direction only; they are never part of stored values.
+ * Keeps protocol-like values free of explicit bidi controls in rendered UI.
+ * RenderedTextBlock resolves the direction of mixed Arabic/ASCII runs itself.
+ * Injecting LRM characters here makes the pixel font draw replacement glyphs.
  */
 public final class MultiplayerTextFormatting {
-
-    private static final char LEFT_TO_RIGHT_MARK = '\u200E';
 
     private MultiplayerTextFormatting() {
     }
 
     public static String leftToRight(String value) {
-        if (value == null || value.isEmpty()) return "";
-        for (int i = 0; i < value.length(); i++) {
-            if (value.charAt(i) > 0x7E) return value;
-        }
-        return LEFT_TO_RIGHT_MARK + value + LEFT_TO_RIGHT_MARK;
+        return value == null ? "" : value;
     }
 }

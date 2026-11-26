@@ -2,6 +2,7 @@ package com.shatteredpixel.shatteredpixeldungeon.windows;
 
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerLobbyBackAction;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomMemberInfo;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomLobbyState;
@@ -172,11 +173,21 @@ public class WndMultiplayerLobby extends WndOptions {
 
     @Override
     public void onBackPressed() {
-        // A joined room cannot be dismissed into a locally playable state.
-        if (manager().getSessionState() == MultiplayerManager.SessionState.FAILED
-                || (!manager().isRoomMember() && !manager().hasPendingRoomOperations() && hasError())) {
-            backRequested = true;
+        MultiplayerManager manager = manager();
+        MultiplayerLobbyBackAction.Action action = MultiplayerLobbyBackAction.evaluate(
+                manager.isRoomMember(), manager.hasPendingRoomOperations(),
+                manager.isMultiplayerActive() || manager.isRoomLifecycleRequired(),
+                manager.isActiveTransportConnected(), hasError());
+        if (action == MultiplayerLobbyBackAction.Action.REQUEST_LEAVE) {
+            leaveRequested = manager.leaveRoom();
+        } else if (action == MultiplayerLobbyBackAction.Action.CANCEL_AND_RETURN) {
+            // Teardown sends LEAVE for confirmed/pending entry before invalidating stale callbacks.
+            manager.endSession();
+            leaveRequested = false;
+            backRequested = false;
+            if (current == this) current = null;
             hide();
+            Game.switchScene(MultiplayerSetupScene.class);
         }
     }
 

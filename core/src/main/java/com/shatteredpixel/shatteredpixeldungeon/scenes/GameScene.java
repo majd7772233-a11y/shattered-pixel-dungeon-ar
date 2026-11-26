@@ -217,6 +217,8 @@ public class GameScene extends PixelScene {
 	public void create() {
 		
 		if (Dungeon.hero == null || Dungeon.level == null){
+			MultiplayerManager manager = MultiplayerManager.getInstance();
+			if (manager.isMultiplayerActive() || manager.isRoomLifecycleRequired()) manager.endSession();
 			ShatteredPixelDungeon.switchNoFade(TitleScene.class);
 			return;
 		}

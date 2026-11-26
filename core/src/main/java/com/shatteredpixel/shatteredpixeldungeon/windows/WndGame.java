@@ -24,6 +24,7 @@ package com.shatteredpixel.shatteredpixeldungeon.windows;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.GamesInProgress;
 import com.shatteredpixel.shatteredpixeldungeon.SPDSettings;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
 import com.shatteredpixel.shatteredpixeldungeon.ShatteredPixelDungeon;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
@@ -91,6 +92,7 @@ public class WndGame extends Window {
 				@Override
 				protected void onClick() {
 					InterlevelScene.mode = InterlevelScene.Mode.DESCEND;
+					endMultiplayerSessionBeforeLeavingGame();
 					Game.switchScene( RankingsScene.class );
 				}
 			} );
@@ -106,6 +108,7 @@ public class WndGame extends Window {
 				} catch (IOException e) {
 					ShatteredPixelDungeon.reportException(e);
 				}
+				endMultiplayerSessionBeforeLeavingGame();
 				Game.switchScene(TitleScene.class);
 			}
 		});
@@ -115,6 +118,13 @@ public class WndGame extends Window {
 		resize( WIDTH, pos );
 	}
 	
+	private static void endMultiplayerSessionBeforeLeavingGame() {
+		MultiplayerManager manager = MultiplayerManager.getInstance();
+		if (manager.isMultiplayerActive() || manager.isRoomLifecycleRequired()) {
+			manager.endSession();
+		}
+	}
+
 	private void addButton( RedButton btn ) {
 		add( btn );
 		btn.setRect( 0, pos > 0 ? pos += GAP : 0, WIDTH, BTN_HEIGHT );

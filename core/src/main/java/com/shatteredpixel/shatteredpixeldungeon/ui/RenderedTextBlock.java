@@ -675,6 +675,8 @@ public class RenderedTextBlock extends Component {
 						ArabicHandler.reorderBidiLine(
 								visualText
 						);
+				// Direction marks have already done their BiDi job. Do not pass them to the bitmap font as glyphs.
+				visualText = ArabicHandler.stripBidiControlCharacters(visualText);
 			}
 
 			part.word.text(visualText);

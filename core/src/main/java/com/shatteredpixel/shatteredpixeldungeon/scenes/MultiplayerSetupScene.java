@@ -17,16 +17,21 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectio
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerRoomCode;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerScreenLayout;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerSceneStyle;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerTextFormatting;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NetworkTransport;
+import com.shatteredpixel.shatteredpixeldungeon.ui.ExitButton;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
 import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
 import com.shatteredpixel.shatteredpixeldungeon.ui.StyledButton;
+import com.shatteredpixel.shatteredpixeldungeon.ui.Window;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndError;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndOptions;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndTextInput;
 import com.watabou.noosa.Camera;
+import com.watabou.noosa.NinePatch;
 import com.watabou.noosa.Game;
+import com.watabou.utils.RectF;
 
 import java.net.SocketException;
 import java.util.List;
@@ -66,9 +71,16 @@ public class MultiplayerSetupScene extends PixelScene {
     private volatile boolean sceneDestroyed;
     private boolean lanHostSelected;
     private RenderedTextBlock connectionStatusText;
+    private RenderedTextBlock roomModeHint;
+    private NinePatch statusPanel;
     private boolean connectionPending;
     private boolean connectionTransitioned;
     private String lastConnectionStatusKey;
+    private boolean compactLandscape;
+    private float roomCodePanelX;
+    private float roomCodePanelY;
+    private float roomCodePanelWidth;
+    private float roomCodePanelHeight;
 
     public static boolean isValidIPv4(String ip) {
         if (ip == null) return false;
@@ -88,31 +100,65 @@ public class MultiplayerSetupScene extends PixelScene {
 
         int w = Camera.main.width;
         int h = Camera.main.height;
+        RectF commonInsets = getCommonInsets();
+        compactLandscape = landscape();
 
-        add(createCenteredText(Messages.get("multiplayer_title"), 9, h * 0.12f));
+        MultiplayerSceneStyle.addBackdrop(this, w, h);
+        MultiplayerSceneStyle.addHeader(this, w, h, "multiplayer_title", "multiplayer_setup_intro");
+        float panelWidth = compactLandscape ? Math.min(210f, w - 20f) : Math.max(1f, w - 10f);
+        float panelX = (w - panelWidth) / 2f;
+        float panelY = compactLandscape ? h * 0.15f : h * 0.25f;
+        float panelHeight = compactLandscape ? h * 0.80f : h * 0.69f;
+        MultiplayerSceneStyle.addPanel(this, Chrome.Type.WINDOW, panelX, panelY, panelWidth, panelHeight);
+        roomCodePanelX = panelX + (compactLandscape ? 10f : 12f);
+        roomCodePanelWidth = Math.max(1f, panelWidth - (compactLandscape ? 20f : 24f));
+        roomCodePanelY = compactLandscape ? panelY + 36f : h * 0.405f;
+        roomCodePanelHeight = compactLandscape ? 28f : h * 0.145f;
+        if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
+            MultiplayerSceneStyle.addPanel(this, Chrome.Type.WINDOW_SILVER, roomCodePanelX, roomCodePanelY,
+                    roomCodePanelWidth, roomCodePanelHeight);
+        }
+        float statusPanelY = compactLandscape ? panelY + panelHeight - 18f : h * 0.865f;
+        statusPanel = MultiplayerSceneStyle.addPanel(this, Chrome.Type.TOAST_TR, panelX + 10f, statusPanelY,
+                Math.max(1f, panelWidth - 20f), 16f);
+        statusPanel.visible = false;
+
+        ExitButton backButton = new ExitButton() {
+            @Override protected void onClick() {
+                ShatteredPixelDungeon.switchNoFade(MultiplayerTransportScene.class);
+            }
+        };
+        backButton.setPos(w - backButton.width() - commonInsets.right - 3, commonInsets.top + 3);
+        add(backButton);
 
         if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
             roomName = isHost ? generateRoomCode() : "";
             float roleGap = 6f;
-            float roleWidth = MultiplayerScreenLayout.roleButtonWidth(w, roleGap);
-            float roleLeft = MultiplayerScreenLayout.roleButtonX(w, roleGap, false);
-            float roleRight = MultiplayerScreenLayout.roleButtonX(w, roleGap, true);
+            float roleWidth = compactLandscape
+                    ? (panelWidth - 24f - roleGap) / 2f
+                    : MultiplayerScreenLayout.roleButtonWidth(w, roleGap);
+            float roleLeft = compactLandscape ? panelX + 12f
+                    : MultiplayerScreenLayout.roleButtonX(w, roleGap, false);
+            float roleRight = compactLandscape ? panelX + panelWidth - 12f - roleWidth
+                    : MultiplayerScreenLayout.roleButtonX(w, roleGap, true);
+            float roleY = compactLandscape ? panelY + 7f : h * 0.30f;
             btnHostMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_host")) {
                 @Override protected void onClick() { selectRoomRole(true); }
             };
             btnHostMode.multiline = true;
-            btnHostMode.setRect(roleLeft, h * 0.30f, roleWidth, 24);
+            btnHostMode.setRect(roleLeft, roleY, roleWidth, 22);
             add(btnHostMode);
 
             btnJoinMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_join")) {
                 @Override protected void onClick() { selectRoomRole(false); }
             };
             btnJoinMode.multiline = true;
-            btnJoinMode.setRect(roleRight, h * 0.30f, roleWidth, 24);
+            btnJoinMode.setRect(roleRight, roleY, roleWidth, 22);
             add(btnJoinMode);
 
-            roomCodeDisplayText = PixelScene.renderTextBlock("", 9);
-            roomCodeDisplayText.maxWidth((int) MultiplayerScreenLayout.contentWidth(w));
+            roomCodeDisplayText = PixelScene.renderTextBlock("", compactLandscape ? 8 : 9);
+            roomCodeDisplayText.maxWidth((int) (compactLandscape ? roomCodePanelWidth - 78f
+                    : MultiplayerScreenLayout.contentWidth(w)));
             add(roomCodeDisplayText);
 
             btnRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_code_enter")) {
@@ -121,7 +167,7 @@ public class MultiplayerSetupScene extends PixelScene {
                             Messages.get("room_code_input_title"), Messages.get("room_code_prompt"),
                             roomName, 32, false, Messages.get("join_room_action"), Messages.get("cancel")) {
                         @Override public void onSelect(boolean positive, String text) {
-                            if (!positive) return;
+                            if (sceneDestroyed || !positive) return;
                             try {
                                 roomName = MultiplayerRoomCode.normalize(text);
                                 refreshRoomCodeLabel();
@@ -133,9 +179,13 @@ public class MultiplayerSetupScene extends PixelScene {
                 }
             };
             btnRoomCode.multiline = true;
-            float roomCodeButtonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 190f);
-            btnRoomCode.setRect(MultiplayerScreenLayout.centeredX(w, roomCodeButtonWidth),
-                    h * 0.47f, roomCodeButtonWidth, 24);
+            float roomCodeButtonWidth = compactLandscape ? Math.min(142f, roomCodePanelWidth - 12f)
+                    : MultiplayerScreenLayout.centeredButtonWidth(w, 190f);
+            float roomCodeButtonX = compactLandscape
+                    ? roomCodePanelX + (roomCodePanelWidth - roomCodeButtonWidth) / 2f
+                    : MultiplayerScreenLayout.centeredX(w, roomCodeButtonWidth);
+            btnRoomCode.setRect(roomCodeButtonX,
+                    compactLandscape ? roomCodePanelY + 2f : h * 0.47f, roomCodeButtonWidth, 22);
             add(btnRoomCode);
 
             btnCopyRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_code_copy")) {
@@ -150,14 +200,21 @@ public class MultiplayerSetupScene extends PixelScene {
             };
             btnCopyRoomCode.icon(Icons.get(Icons.COPY));
             btnCopyRoomCode.multiline = true;
-            float copyButtonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 150f);
-            btnCopyRoomCode.setRect(MultiplayerScreenLayout.centeredX(w, copyButtonWidth),
-                    h * 0.55f, copyButtonWidth, 24);
+            float copyButtonWidth = compactLandscape ? 66f
+                    : MultiplayerScreenLayout.centeredButtonWidth(w, 150f);
+            float copyButtonX = compactLandscape ? roomCodePanelX + roomCodePanelWidth - copyButtonWidth - 4f
+                    : MultiplayerScreenLayout.centeredX(w, copyButtonWidth);
+            float copyButtonY = compactLandscape ? roomCodePanelY + 3f : h * 0.55f;
+            btnCopyRoomCode.setRect(copyButtonX, copyButtonY, copyButtonWidth, compactLandscape ? 22f : 24f);
             add(btnCopyRoomCode);
             refreshRoomCodeLabel();
+            if (!compactLandscape) {
+                roomModeHint = createCenteredText(Messages.get(isHost ? "room_code_share_hint"
+                        : "room_code_join_hint"), 7, h * 0.64f);
+            }
         }
         if ("LAN".equalsIgnoreCase(selectedTransportType)) {
-            hostInfoY = h * 0.28f;
+            hostInfoY = compactLandscape ? panelY + 20f : h * 0.28f;
             hostInfoText = createCenteredText(Messages.get("lan_searching"), 8, hostInfoY);
 
             btnEditIp = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
@@ -170,7 +227,7 @@ public class MultiplayerSetupScene extends PixelScene {
                                 targetIp, 15, false, Messages.get("lan_connect"), Messages.get("cancel")) {
                             @Override
                             public void onSelect(boolean positive, String text) {
-                                if (!positive) return;
+                                if (sceneDestroyed || !positive) return;
                                 if (isValidIPv4(text)) {
                                     targetIp = text.trim();
                                     targetPort = LANTransport.DEFAULT_TCP_PORT;
@@ -188,9 +245,11 @@ public class MultiplayerSetupScene extends PixelScene {
                 }
             };
             btnEditIp.multiline = true;
-            float ipButtonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
-            btnEditIp.setRect(MultiplayerScreenLayout.centeredX(w, ipButtonWidth),
-                    h * 0.46f, ipButtonWidth, 24);
+            float ipButtonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
+                    : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
+            float ipButtonX = compactLandscape ? panelX + (panelWidth - ipButtonWidth) / 2f
+                    : MultiplayerScreenLayout.centeredX(w, ipButtonWidth);
+            btnEditIp.setRect(ipButtonX, compactLandscape ? panelY + 43f : h * 0.46f, ipButtonWidth, 24);
             add(btnEditIp);
 
             try {
@@ -235,9 +294,9 @@ public class MultiplayerSetupScene extends PixelScene {
             }
         } else if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
             maxPlayers = BluetoothTransport.MAX_BLUETOOTH_PLAYERS;
-            add(createCenteredText(Messages.get("bt_limit_error"), 7, h * 0.16f));
+            add(createCenteredText(Messages.get("bt_limit_error"), 7, compactLandscape ? panelY + 2f : h * 0.16f));
 
-            hostInfoY = h * 0.28f;
+            hostInfoY = compactLandscape ? panelY + 20f : h * 0.28f;
             hostInfoText = createCenteredText(Messages.get(isHost ? "bt_host_visible" : "bt_search_devices"),
                     8, hostInfoY);
 
@@ -246,25 +305,29 @@ public class MultiplayerSetupScene extends PixelScene {
                     @Override protected void onClick() { toggleBluetoothDiscovery(); }
                 };
                 btnBluetoothScan.multiline = true;
-                float bluetoothButtonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
-                btnBluetoothScan.setRect(MultiplayerScreenLayout.centeredX(w, bluetoothButtonWidth),
-                        h * 0.38f, bluetoothButtonWidth, 24);
+                float bluetoothButtonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
+                        : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
+                float bluetoothButtonX = compactLandscape ? panelX + (panelWidth - bluetoothButtonWidth) / 2f
+                        : MultiplayerScreenLayout.centeredX(w, bluetoothButtonWidth);
+                btnBluetoothScan.setRect(bluetoothButtonX,
+                        compactLandscape ? panelY + 34f : h * 0.38f, bluetoothButtonWidth, 24);
                 add(btnBluetoothScan);
 
                 btnBluetoothDevices = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("bt_choose_device")) {
                     @Override protected void onClick() { showBluetoothDevicePicker(); }
                 };
                 btnBluetoothDevices.multiline = true;
-                btnBluetoothDevices.setRect(MultiplayerScreenLayout.centeredX(w, bluetoothButtonWidth),
-                        h * 0.55f, bluetoothButtonWidth, 24);
+                btnBluetoothDevices.setRect(bluetoothButtonX,
+                        compactLandscape ? panelY + 61f : h * 0.55f, bluetoothButtonWidth, 24);
                 btnBluetoothDevices.enable(false);
                 add(btnBluetoothDevices);
 
-                bluetoothSelectionY = h * 0.72f;
+                bluetoothSelectionY = compactLandscape ? panelY + 88f : h * 0.72f;
                 bluetoothSelectionText = createCenteredText(Messages.get("bt_device_required"),
                         7, bluetoothSelectionY);
             } else {
-                add(createCenteredText(Messages.get("bt_host_visibility_window"), 7, h * 0.44f));
+                add(createCenteredText(Messages.get("bt_host_visibility_window"), 7,
+                        compactLandscape ? panelY + 48f : h * 0.44f));
             }
         }
         btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
@@ -277,16 +340,25 @@ public class MultiplayerSetupScene extends PixelScene {
         };
         btnStart.icon(Icons.get(Icons.ENTER));
         btnStart.multiline = true;
-        float startButtonWidth = MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
-        btnStart.setRect(MultiplayerScreenLayout.centeredX(w, startButtonWidth),
-                h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) && !isHost ? 0.78f : 0.74f),
-                startButtonWidth, 24);
+        btnStart.textColor(Window.TITLE_COLOR);
+        float startButtonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
+                : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
+        float startButtonX = compactLandscape ? panelX + (panelWidth - startButtonWidth) / 2f
+                : MultiplayerScreenLayout.centeredX(w, startButtonWidth);
+        float startButtonY = compactLandscape ? panelY + panelHeight - 42f
+                : h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) && !isHost ? 0.78f : 0.74f);
+        btnStart.setRect(startButtonX, startButtonY, startButtonWidth, compactLandscape ? 22f : 24f);
         add(btnStart);
 
         connectionStatusText = PixelScene.renderTextBlock(7);
-        connectionStatusText.maxWidth((int) MultiplayerScreenLayout.contentWidth(w));
-        connectionStatusText.setPos(MultiplayerScreenLayout.horizontalMargin(w),
-                h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) ? 0.93f : 0.90f));
+        connectionStatusText.maxWidth((int) (compactLandscape ? panelWidth - 34f
+                : MultiplayerScreenLayout.contentWidth(w) - 12));
+        connectionStatusText.hardlight(0xFFFFCC);
+        connectionStatusText.visible = false;
+        connectionStatusText.setPos(compactLandscape ? panelX + 17f
+                : MultiplayerScreenLayout.horizontalMargin(w) + 6,
+                compactLandscape ? panelY + panelHeight - 16f
+                : h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) ? 0.93f : 0.90f));
         add(connectionStatusText);
     }
 
@@ -356,8 +428,11 @@ public class MultiplayerSetupScene extends PixelScene {
     }
 
     private void setConnectionStatus(String messageKey) {
-        if (connectionStatusText == null || messageKey == null || messageKey.equals(lastConnectionStatusKey)) return;
+        if (sceneDestroyed || connectionStatusText == null || messageKey == null
+                || messageKey.equals(lastConnectionStatusKey)) return;
         lastConnectionStatusKey = messageKey;
+        connectionStatusText.visible = true;
+        if (statusPanel != null) statusPanel.visible = true;
         connectionStatusText.text(Messages.get(messageKey));
     }
 
@@ -394,19 +469,29 @@ public class MultiplayerSetupScene extends PixelScene {
         isHost = host;
         roomName = host ? generateRoomCode() : "";
         refreshRoomCodeLabel();
+        if (roomModeHint != null) updateCenteredText(roomModeHint,
+                Messages.get(isHost ? "room_code_share_hint" : "room_code_join_hint"),
+                Camera.main.height * 0.64f);
         setSetupControlsEnabled(true);
     }
 
     private void refreshRoomCodeLabel() {
-        if (btnHostMode != null) btnHostMode.textColor(isHost ? 0xFFFFFF : 0xAAAAAA);
-        if (btnJoinMode != null) btnJoinMode.textColor(isHost ? 0xAAAAAA : 0xFFFFFF);
+        if (btnHostMode != null) btnHostMode.textColor(isHost ? Window.TITLE_COLOR : 0xAAAAAA);
+        if (btnJoinMode != null) btnJoinMode.textColor(isHost ? 0xAAAAAA : Window.TITLE_COLOR);
         if (roomCodeDisplayText != null) {
             boolean hasRoomCode = roomName != null && !roomName.isEmpty();
             roomCodeDisplayText.visible = isHost;
-            updateCenteredText(roomCodeDisplayText,
-                    Messages.get("room_code_display") + " "
-                            + (hasRoomCode ? MultiplayerTextFormatting.leftToRight(roomName) : ""),
-                    Camera.main.height * 0.47f);
+            String value = Messages.get("room_code_display") + " "
+                    + (hasRoomCode ? MultiplayerTextFormatting.leftToRight(roomName) : "");
+            if (compactLandscape) {
+                roomCodeDisplayText.text(value);
+                roomCodeDisplayText.maxWidth(Math.max(1, (int) roomCodePanelWidth - 78));
+                roomCodeDisplayText.setPos(roomCodePanelX + 6,
+                        roomCodePanelY + (roomCodePanelHeight - roomCodeDisplayText.height()) / 2f);
+                PixelScene.align(roomCodeDisplayText);
+            } else {
+                updateCenteredText(roomCodeDisplayText, value, Camera.main.height * 0.47f);
+            }
         }
         if (btnRoomCode != null) {
             btnRoomCode.visible = !isHost;
@@ -578,6 +663,8 @@ public class MultiplayerSetupScene extends PixelScene {
             showBluetoothError("BLUETOOTH_DEVICE_REQUIRED");
             return;
         }
+        if (sceneDestroyed) return;
+        final long pickerGeneration = bluetoothUiGeneration;
         final List<BluetoothDeviceInfo> snapshot = bluetoothDiscovery.getDevices();
         if (snapshot.isEmpty()) {
             ShatteredPixelDungeon.scene().addToFront(new WndError(Messages.get("bt_no_devices")));
@@ -613,6 +700,7 @@ public class MultiplayerSetupScene extends PixelScene {
         ShatteredPixelDungeon.scene().addToFront(new WndOptions(Messages.get("bt_choose_device"),
                 Messages.get("bt_pairing_system_prompt"), options) {
             @Override protected void onSelect(int index) {
+                if (sceneDestroyed || pickerGeneration != bluetoothUiGeneration) return;
                 if (hasPrevious && index == previousOption) {
                     showBluetoothDevicePicker(page - 1);
                     return;
@@ -715,10 +803,8 @@ public class MultiplayerSetupScene extends PixelScene {
     @Override
     public void destroy() {
         sceneDestroyed = true;
-        if (connectionPending && !connectionTransitioned) {
-            connectionPending = false;
-            MultiplayerManager.getInstance().endSession();
-        }
+        connectionPending = false;
+        if (!connectionTransitioned) MultiplayerManager.getInstance().endSession();
         bluetoothUiGeneration++;
         if (bluetoothDiscovery != null) { bluetoothDiscovery.dispose(); bluetoothDiscovery = null; }
         lanDiscoveryGeneration++;

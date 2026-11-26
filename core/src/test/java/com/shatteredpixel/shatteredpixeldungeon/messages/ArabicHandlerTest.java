@@ -124,6 +124,17 @@ public class ArabicHandlerTest {
 	}
 
 	@Test
+	public void testStripBidiControlsAfterOrderingWithoutRemovingJoiners() {
+		String marked = "\u200EABC123\u200E\u202Adef\u202C\u2066GHI\u2069\u200F";
+		String visible = ArabicHandler.stripBidiControlCharacters(marked);
+		Assert.assertEquals("ABC123defGHI", visible);
+		Assert.assertEquals("A\u200CB\u200DC", ArabicHandler.stripBidiControlCharacters(
+				"\u200EA\u200CB\u200DC\u200F"));
+		Assert.assertNull(ArabicHandler.stripBidiControlCharacters(null));
+		Assert.assertEquals("", ArabicHandler.stripBidiControlCharacters(""));
+	}
+
+	@Test
 	public void testReorderBidiLineDirectly() {
 		String line1 = "السطر الأول من النص";
 		String line2 = "السطر الثاني من النص";
