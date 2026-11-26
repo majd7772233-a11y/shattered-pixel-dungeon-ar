@@ -70,3 +70,18 @@ Code commit: db5daa76e6a6b2fa2750a37729c13573fd474d94 (parent b9f6d4f9f335fb4648
 - Latest local acceptance: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 300 Core tests / 30 JUnit reports / 0 failures / 0 errors / 0 skipped; git diff --check passed. EN/AR resources have 181 unique keys each with exact parity. APK 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
 - ADB returned no attached devices after the final source change. 192.168.137.23:5555 timed out; Pixel_7_Pro AVD did not complete package-manager boot. The latest LAN Host copy/start row was therefore not visually inspected and the latest APK was not installed on either device. No live LAN peer handshake, physical Bluetooth pairing or two-device match was performed.
 - Phase 21-B remains PARTIAL; parent Phase 21 remains OPEN. English rendered acceptance, tablet, focus order, screen reader, touch targets, full lobby reconnect/leave and hosted service checks remain outstanding. Phase 20 remains OPEN for full shared lobby/world readiness; LAN/Bluetooth remain transport-only.
+
+## 2026-11-26 follow-up - room-entry idempotency and automated UI/resource contracts (LOCAL PASS; PHASE REMAINS PARTIAL)
+
+Code/test commit: `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (parent `3925b524c947a2b7391771227e10ec380295feaf`), local/unpushed on `multiplayer-framework-core-14118577486727081892`.
+
+- `MultiplayerManager.createRoom()` and `joinRoom()` are synchronized and refuse entry while a CREATE_ROOM or JOIN_ROOM operation is already pending. This suppresses repeated requests and conflicting create-vs-join requests until the pending operation resolves.
+- `MultiplayerReconnectLifecycleTest.internetSessionNegotiatesLifecycleAndChoosesCreateOrJoinExplicitly()` now verifies that duplicate/conflicting host and guest requests return false and do not add a second transport message.
+- `MultiplayerResourceBundleContractTest` adds two automated checks: English/Arabic property declarations are unique, non-empty and have exact key parity; multiplayer UI/error source references resolve in both bundles. The bundles currently contain 181 unique keys each.
+- `MultiplayerScreenLayoutTest` exercises centered and paired role-button geometry at virtual widths 135, 160, 240, 320, 360, 480, 600, 720, 900 and 1280.
+- Focused lifecycle + resource contract run: BUILD SUCCESSFUL. The resource contract class was rerun after import cleanup and passed.
+- Full local `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel`: BUILD SUCCESSFUL; 58 actionable Gradle tasks (8 executed, 50 up-to-date). Core JUnit: 31 XML reports, 302 tests, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- Debug APK: `android/build/outputs/apk/debug/android-debug.apk`; 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
+- No emulator/ADB/device rendering, live Worker, exact-head Actions, LAN/Bluetooth peer or physical two-device test was run for this follow-up. Earlier Arabic emulator evidence applies to its recorded earlier revision only. No push, PR, merge or deployment occurred.
+
+Phase 21-B remains PARTIAL and parent Phase 21 remains OPEN. Phase 20 remains OPEN; LAN/Bluetooth are still transport-only, not authoritative multiplayer rooms. Keep English rendered acceptance, tablet/small-screen, safe-inset, touch-target, focus/screen-reader, lobby reconnect/leave/cancel and current-revision end-to-end checks open.

@@ -1,3 +1,14 @@
+## Latest Phase 21-B local verification - room-entry guard and contract tests (2026-11-26)
+
+- Branch: `multiplayer-framework-core-14118577486727081892`; code/test commit `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (local only, unpushed).
+- Command: `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel`, using process-local `ANDROID_HOME` and `ANDROID_SDK_ROOT` set to the configured Android SDK.
+- Result: `BUILD SUCCESSFUL`; 58 actionable Gradle tasks (8 executed, 50 up-to-date).
+- Core JUnit: 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped. Focused lifecycle + resource-contract tests passed; resource-contract suite passed again after unused-import cleanup.
+- EN/AR multiplayer resource bundles: 181 unique keys each with exact parity. The new source/resource contract test checks duplicates, empty values, unmatched keys and referenced UI/error keys.
+- APK: `android/build/outputs/apk/debug/android-debug.apk`; 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
+- `git diff --check` passed before the source/test commit. Protected `Hero.java`, `Mob.java` and `WorldSnapshot.java` remain unchanged.
+- This is local JVM/build evidence only. No exact-head Actions, emulator/ADB rendering, app install, live Worker, LAN/Bluetooth pairing or physical two-device acceptance is claimed.
+
 ## Phase 21-B local Android/Core verification - 2026-11-26
 
 - Branch: `multiplayer-framework-core-14118577486727081892`; source implementation commit `7e1509691c0da232224fc8e2f2aec253637bb39a` is local/unpushed. No exact-head Actions result, push or deployment is claimed.

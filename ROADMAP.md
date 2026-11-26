@@ -1056,6 +1056,9 @@ Implementation/evidence: docs/multiplayer/PHASE21_A_LOCALIZATION_RESPONSIVE_LAYO
 - [ ] Inspect the actual lobby, reconnect, cancel-during-connect/discovery, retry and server-confirmed leave/rejoin paths end-to-end. Current emulator work verified setup navigation only, not a real network session.
 - [ ] Audit gameplay/lobby placeholder states, maps, mobs, remote heroes and false-success presentation; test authoritative errors and loading/retry/empty states.
 - [ ] Run emulator/in-app acceptance for the full host/join/lobby flow. Emulator evidence is not a physical two-device test; no live Worker smoke, LAN/Bluetooth pairing or physical match is claimed.
+- [x] Prevent duplicate/conflicting CREATE_ROOM and JOIN_ROOM requests while an entry operation is pending; cover both host and guest paths in MultiplayerReconnectLifecycleTest.
+- [x] Extend multiplayer setup geometry regressions to ten virtual widths (135-1280) and add an automated English/Arabic resource/source-reference contract test (181 keys per bundle).
+- [x] Latest local test/build follow-up: 31 Core JUnit XML reports / 302 tests / 0 failures, errors or skips; 58 Gradle tasks; APK 37,086,479 bytes, SHA-256 334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B (code/test commit 15a40b6265c703ab655026c8d290db0a4d2e2c2b).
 
 ### Phase 21 acceptance criteria
 
@@ -1297,3 +1300,10 @@ A stage is complete only when all moved source is accounted for, no original beh
 - Local automated acceptance: Gradle BUILD SUCCESSFUL; 300 Core tests / 30 reports / 0 failures/errors/skips; resources 181 EN/AR keys with exact parity; APK 37,086,606 bytes, SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
 - Latest rendered acceptance was blocked by ADB unavailability; S9 192.168.137.23:5555 timed out and Pixel_7_Pro package manager did not boot. Do not close Phase 21-B or parent Phase 21 from this local build. No exact-head CI, physical LAN/Bluetooth or two-device match is claimed.
 - Remaining Phase 21-B: latest UI rendered on S9/AVD, English rendering, tablet, accessibility/focus/touch audit, full lobby reconnect/leave/cancel path and relevant server-backed exit/rejoin checks. Phase 20 remains OPEN; LAN/Bluetooth room authority remains outside this UI-only follow-up.
+
+
+### 2026-11-26 - Phase 21-B pending room-entry guard and contract-test follow-up (PARTIAL)
+- Local code/test commit: 15a40b6265c703ab655026c8d290db0a4d2e2c2b; branch remains multiplayer-framework-core-14118577486727081892; no push or hosted exact-head CI.
+- Added synchronized CREATE/JOIN idempotency guard and host/guest regressions, resource-bundle/source-reference contract tests, and a wider 10-point geometry matrix.
+- Latest full local evidence: Gradle BUILD SUCCESSFUL, 58 actionable tasks (8 executed, 50 up-to-date); 31 XML reports / 302 Core tests / 0 failures/errors/skips; EN/AR 181-key parity; APK 37,086,479 bytes, SHA-256 334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B.
+- No current-revision device/emulator rendering, live Worker room, LAN/Bluetooth pairing or physical two-device match was performed. Phase 21-B and parent Phase 21 remain OPEN; Phase 20 remains OPEN and LAN/Bluetooth remain transport-only.

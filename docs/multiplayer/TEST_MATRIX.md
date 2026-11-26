@@ -9,7 +9,7 @@ Implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushe
 - `MultiplayerReconnectLifecycleTest.java`: regression that a callback captured from an old session generation cannot restore room membership, active state or roster after `endSession()`.
 - `ArabicHandlerTest.java`: verifies BiDi formatting controls are removed after visual ordering while ZWJ/ZWNJ survive unchanged.
 - `MultiplayerTextFormattingTest.java`: verifies visible room codes/endpoints contain no unsupported directional glyph controls.
-- Latest full Core result: 299 tests / 30 XML reports / 0 failures / 0 errors / 0 skipped. Gradle `test assembleDebug` BUILD SUCCESSFUL; 58 actionable tasks. Details and emulator boundaries: `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
+- Latest full Core result (2026-11-26 follow-up): 302 tests / 31 XML reports / 0 failures / 0 errors / 0 skipped. Gradle `test assembleDebug` BUILD SUCCESSFUL; 58 actionable tasks (8 executed, 50 up-to-date). See the latest room-entry idempotency/resource-contract section below and `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
 - Rendered UI checks were manual on Pixel_7_Pro emulator for Arabic transport/setup Host/Join in portrait and forced landscape. These checks are not automated screenshot assertions and do not claim English/tablet/physical device or real network room acceptance.
 
 ## Phase 21-A - Localization, RTL identifiers and responsive setup geometry
@@ -825,3 +825,14 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - Debug APK: 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
 - git diff --check passed before docs update. Protected Hero.java, Mob.java and WorldSnapshot.java are unchanged.
 - Not performed for this revision: rendered UI on ADB, S9 install, emulator install, English/tablet/a11y pass, LAN peer connection, physical Bluetooth pairing, authoritative LAN/BT room or gameplay. ADB had no devices; the S9 connection timed out and AVD did not finish package-manager boot.
+
+## Phase 21-B room-entry idempotency and UI/resource contract follow-up - 2026-11-26
+
+- Code/test commit: `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (local/unpushed; parent `3925b524c947a2b7391771227e10ec380295feaf`).
+- `MultiplayerReconnectLifecycleTest`: pending CREATE rejects repeat CREATE and conflicting JOIN; pending JOIN rejects repeat JOIN and conflicting CREATE; the transport message count remains one in both cases.
+- `MultiplayerResourceBundleContractTest`: 2 tests check duplicate/empty/missing EN/AR properties and references from multiplayer setup/transport/lobby/error sources. Both bundles have 181 unique matching keys.
+- `MultiplayerScreenLayoutTest`: the existing centered and paired-role geometry cases now cover ten virtual widths from 135 through 1280.
+- Focused lifecycle + resource contract: PASS. Resource contract rerun after cleanup: PASS.
+- Full Gradle `test assembleDebug`: BUILD SUCCESSFUL; 58 actionable tasks (8 executed, 50 up-to-date); Core JUnit 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped.
+- Debug APK: 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
+- No current-revision emulator/ADB rendering, device test, exact-head CI, live Worker smoke, LAN/Bluetooth pairing or physical multiplayer match is claimed. Phase 21-B and parent Phase 21 stay OPEN.
