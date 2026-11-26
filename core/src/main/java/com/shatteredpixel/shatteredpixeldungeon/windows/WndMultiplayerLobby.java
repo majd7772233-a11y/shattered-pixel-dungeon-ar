@@ -2,6 +2,7 @@ package com.shatteredpixel.shatteredpixeldungeon.windows;
 
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.GameMode;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerLobbyBackAction;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomMemberInfo;
@@ -37,6 +38,16 @@ public class WndMultiplayerLobby extends WndOptions {
                 || RoomLobbyState.getError() != null;
     }
 
+    private static String gameModeTitleKey(GameMode mode) {
+        if (mode == null) return "mode_coop_title";
+        switch (mode.getModeName()) {
+            case "PVP_ARENA": return "mode_pvp_title";
+            case "DEATHMATCH": return "mode_deathmatch_title";
+            case "SURVIVAL": return "mode_survival_title";
+            default: return "mode_coop_title";
+        }
+    }
+
     private static String[] buildOptions() {
         MultiplayerManager manager = manager();
         if (manager.getSessionState() == MultiplayerManager.SessionState.FAILED) {
@@ -67,7 +78,8 @@ public class WndMultiplayerLobby extends WndOptions {
         MultiplayerManager manager = manager();
         StringBuilder body = new StringBuilder(256);
         body.append(Messages.get("room_name")).append(' ')
-                .append(MultiplayerSetupScene.roomName).append('\n');
+                .append(MultiplayerSetupScene.roomName).append('\n');        body.append(Messages.get("multiplayer_lobby_mode")).append(' ')
+                .append(Messages.get(gameModeTitleKey(manager.getGameMode()))).append('\n');
         if (manager.getSessionState() == MultiplayerManager.SessionState.RECONNECTING) {
             body.append(Messages.get("multiplayer_lobby_reconnecting")).append('\n');
         }

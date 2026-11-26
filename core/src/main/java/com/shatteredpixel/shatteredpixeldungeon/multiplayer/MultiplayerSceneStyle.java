@@ -1,5 +1,6 @@
 package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
+import com.shatteredpixel.shatteredpixeldungeon.Assets;
 import com.shatteredpixel.shatteredpixeldungeon.Chrome;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.PixelScene;
@@ -9,6 +10,7 @@ import com.shatteredpixel.shatteredpixeldungeon.ui.TitleBackground;
 import com.shatteredpixel.shatteredpixeldungeon.windows.IconTitle;
 import com.watabou.noosa.ColorBlock;
 import com.watabou.noosa.NinePatch;
+import com.watabou.noosa.Image;
 
 /** Visual building blocks shared by multiplayer menu scenes. */
 public final class MultiplayerSceneStyle {
@@ -37,6 +39,20 @@ public final class MultiplayerSceneStyle {
         PixelScene.align(subtitle);
         scene.add(subtitle);
         return subtitle.bottom();
+    }
+
+    public static Image transportIcon(String transportType) {
+        String asset;
+        if ("LAN".equalsIgnoreCase(transportType)) {
+            asset = Assets.Interfaces.MULTIPLAYER_LAN;
+        } else if ("BLUETOOTH".equalsIgnoreCase(transportType)) {
+            asset = Assets.Interfaces.MULTIPLAYER_BLUETOOTH;
+        } else {
+            asset = Assets.Interfaces.MULTIPLAYER_WIFI;
+        }
+        Image icon = new Image(asset);
+        icon.scale.set(0.40f);
+        return icon;
     }
 
     public static NinePatch addPanel(PixelScene scene, Chrome.Type type, float x, float y, float width, float height) {

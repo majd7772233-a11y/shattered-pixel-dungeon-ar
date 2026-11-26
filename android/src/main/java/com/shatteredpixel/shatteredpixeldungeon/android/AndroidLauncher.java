@@ -202,6 +202,7 @@ public class AndroidLauncher extends AndroidApplication {
 
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		if (BuildConfig.DEBUG) Log.d(LIFECYCLE_TAG, "onActivityResult request=" + requestCode + " result=" + resultCode);
 		super.onActivityResult(requestCode, resultCode, data);
 		if (bluetoothDeviceManager != null) bluetoothDeviceManager.onActivityResult(requestCode, resultCode, data);
 	}

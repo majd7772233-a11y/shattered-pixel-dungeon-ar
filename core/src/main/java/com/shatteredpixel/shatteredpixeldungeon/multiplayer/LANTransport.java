@@ -49,6 +49,21 @@ public class LANTransport implements NetworkTransport {
     private volatile String hostDisplayName = "HostDevice";
     private long lifecycleGeneration;
 
+    /** Returns the usable local IPv4 addresses that can receive this host's LAN broadcast. */
+    public static List<String> getLocalHostAddresses() {
+        Set<String> addresses = new LinkedHashSet<>();
+        try {
+            for (LanNetworkInterfaces.BroadcastAddress address : LanNetworkInterfaces.getBroadcastAddresses()) {
+                if (address != null && address.localAddress != null) {
+                    addresses.add(address.localAddress.getHostAddress());
+                }
+            }
+        } catch (SocketException | SecurityException unavailable) {
+            // The caller can still use discovery; an empty list means manual IP sharing is unavailable.
+        }
+        return Collections.unmodifiableList(new ArrayList<>(addresses));
+    }
+
     public interface LANDiscoveryCallback {
         void onHostDiscovered(String hostName, String hostIp, int port);
         default void onDiscoveryFinished(boolean cancelled, int discoveredHostCount) { }

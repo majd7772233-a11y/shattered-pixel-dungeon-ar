@@ -9,6 +9,8 @@ import android.bluetooth.BluetoothSocket;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.util.Log;
+import com.shatteredpixel.shatteredpixeldungeon.android.BuildConfig;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -26,6 +28,7 @@ import java.util.concurrent.TimeUnit;
 /** Android Classic Bluetooth RFCOMM provider. It never reports connection before socket setup. */
 public final class AndroidBluetoothProvider implements BluetoothTransport.NativeBluetoothProvider {
 
+    private static final String TAG = "SPD-Bluetooth";
     private static final long CONNECT_TIMEOUT_MS = 15000L;
     private static final ScheduledExecutorService TIMEOUTS = Executors.newSingleThreadScheduledExecutor(
             new ThreadFactory() {
@@ -58,6 +61,7 @@ public final class AndroidBluetoothProvider implements BluetoothTransport.Native
 
     @Override
     public void startServer(UUID serviceUuid, TransportCallback transportCallback) throws Exception {
+        if (BuildConfig.DEBUG) Log.d(TAG, "Starting RFCOMM server UUID=" + serviceUuid);
         if (serviceUuid == null) throw new IllegalArgumentException("BLUETOOTH_SERVICE_UUID_REQUIRED");
         final long attempt = beginOperation(transportCallback);
         BluetoothServerSocket listener = null;
@@ -73,8 +77,10 @@ public final class AndroidBluetoothProvider implements BluetoothTransport.Native
                 serverSocket = listener;
             }
             final BluetoothServerSocket ownedListener = listener;
+            if (BuildConfig.DEBUG) Log.d(TAG, "RFCOMM listener ready; waiting for one peer");
             startDaemon("SPD-Bluetooth-Accept", () -> acceptPeer(attempt, ownedListener));
         } catch (Exception failure) {
+            if (BuildConfig.DEBUG) Log.e(TAG, "RFCOMM server start failed", failure);
             closeQuietly(listener);
             rollbackStart(attempt);
             throw normalizeStartFailure(failure);
@@ -161,6 +167,7 @@ public final class AndroidBluetoothProvider implements BluetoothTransport.Native
             if (activateConnection(attempt, accepted)) readLoop(attempt, accepted);
             else closeQuietly(accepted);
         } catch (Exception failure) {
+            if (BuildConfig.DEBUG) Log.e(TAG, "RFCOMM accept loop stopped", failure);
             if (isCurrent(attempt)) failOperation(attempt, accepted, failure);
         } finally {
             closeServerSocket(attempt, listener);
@@ -315,6 +322,7 @@ public final class AndroidBluetoothProvider implements BluetoothTransport.Native
     }
 
     private void failOperation(long attempt, BluetoothSocket failedSocket, Throwable failure) {
+        if (BuildConfig.DEBUG) Log.e(TAG, "RFCOMM operation failed", failure);
         final BluetoothServerSocket listener;
         final BluetoothSocket pending;
         final BluetoothSocket active;

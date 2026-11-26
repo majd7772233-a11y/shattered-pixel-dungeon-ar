@@ -11,6 +11,19 @@ import java.util.List;
 public class BluetoothDeviceDiscoveryControllerTest {
 
     @Test
+    public void startPreparedSkipsRedundantPermissionPromptAndStartsDiscovery() {
+        FakeAccess access = new FakeAccess();
+        BluetoothDeviceDiscoveryController controller = new BluetoothDeviceDiscoveryController(access);
+        RecordingListener listener = new RecordingListener();
+
+        controller.startPrepared(listener);
+
+        Assert.assertEquals(0, access.prepareCalls);
+        Assert.assertEquals(1, access.discoveryStarts);
+        Assert.assertEquals(BluetoothDeviceDiscoveryController.State.DISCOVERING, controller.getState());
+    }
+
+    @Test
     public void permissionDenialDoesNotStartDiscoveryOrCreateDevices() {
         FakeAccess access = new FakeAccess();
         access.prepareSuccess = false;
@@ -153,6 +166,7 @@ public class BluetoothDeviceDiscoveryControllerTest {
         boolean prepareSuccess = true;
         boolean deferPrepare;
         String prepareError;
+        int prepareCalls;
         int discoveryStarts;
         int discoveryCancels;
         ResultCallback pendingPrepare;
@@ -160,6 +174,7 @@ public class BluetoothDeviceDiscoveryControllerTest {
         List<BluetoothDeviceInfo> paired = new ArrayList<>();
 
         @Override public void prepare(Mode mode, ResultCallback callback) {
+            prepareCalls++;
             if (deferPrepare) pendingPrepare = callback;
             else callback.onResult(prepareSuccess, prepareError);
         }

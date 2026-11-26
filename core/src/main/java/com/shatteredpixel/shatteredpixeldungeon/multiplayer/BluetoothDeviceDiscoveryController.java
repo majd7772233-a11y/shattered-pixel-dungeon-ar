@@ -33,6 +33,26 @@ public final class BluetoothDeviceDiscoveryController {
     }
 
     public void start(final Listener target) {
+        final long attempt = beginStart(target);
+        access.prepare(BluetoothDeviceAccess.Mode.DISCOVERY, new BluetoothDeviceAccess.ResultCallback() {
+            @Override public void onResult(boolean success, String errorCode) {
+                if (!isCurrent(attempt, State.PREPARING)) return;
+                if (!success) {
+                    fail(attempt, errorCode == null ? "BLUETOOTH_PERMISSION_DENIED" : errorCode);
+                    return;
+                }
+                loadPairedAndDiscover(attempt);
+            }
+        });
+    }
+
+    /** Starts discovery after the platform adapter and required permissions were prepared by the caller. */
+    public void startPrepared(final Listener target) {
+        final long attempt = beginStart(target);
+        loadPairedAndDiscover(attempt);
+    }
+
+    private long beginStart(Listener target) {
         if (target == null) throw new IllegalArgumentException("BLUETOOTH_CALLBACK_REQUIRED");
         final long attempt;
         synchronized (lock) {
@@ -44,16 +64,7 @@ public final class BluetoothDeviceDiscoveryController {
             selectedAddress = null;
         }
         access.cancelDiscovery();
-        access.prepare(BluetoothDeviceAccess.Mode.DISCOVERY, new BluetoothDeviceAccess.ResultCallback() {
-            @Override public void onResult(boolean success, String errorCode) {
-                if (!isCurrent(attempt, State.PREPARING)) return;
-                if (!success) {
-                    fail(attempt, errorCode == null ? "BLUETOOTH_PERMISSION_DENIED" : errorCode);
-                    return;
-                }
-                loadPairedAndDiscover(attempt);
-            }
-        });
+        return attempt;
     }
 
     private void loadPairedAndDiscover(final long attempt) {

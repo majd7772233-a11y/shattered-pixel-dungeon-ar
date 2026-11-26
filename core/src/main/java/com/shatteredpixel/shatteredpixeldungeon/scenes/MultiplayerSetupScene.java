@@ -5,6 +5,11 @@ import com.shatteredpixel.shatteredpixeldungeon.Chrome;
 import com.shatteredpixel.shatteredpixeldungeon.ShatteredPixelDungeon;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothTransport;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.GameMode;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.CoopMode;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.PvPMode;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.DeathmatchMode;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.SurvivalMode;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothDeviceAccess;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothDeviceAccessRegistry;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothDeviceDiscoveryController;
@@ -20,6 +25,8 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerScreenLay
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerSceneStyle;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerTextFormatting;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NetworkTransport;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.TransportCallback;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NetworkMessage;
 import com.shatteredpixel.shatteredpixeldungeon.ui.ExitButton;
 import com.shatteredpixel.shatteredpixeldungeon.ui.Icons;
 import com.shatteredpixel.shatteredpixeldungeon.ui.RenderedTextBlock;
@@ -28,9 +35,11 @@ import com.shatteredpixel.shatteredpixeldungeon.ui.Window;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndError;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndOptions;
 import com.shatteredpixel.shatteredpixeldungeon.windows.WndTextInput;
+import com.shatteredpixel.shatteredpixeldungeon.windows.WndTitledMessage;
 import com.watabou.noosa.Camera;
 import com.watabou.noosa.NinePatch;
 import com.watabou.noosa.Game;
+import com.watabou.noosa.Scene;
 import com.watabou.utils.RectF;
 
 import java.net.SocketException;
@@ -44,26 +53,40 @@ public class MultiplayerSetupScene extends PixelScene {
 
     public static String selectedTransportType = "INTERNET";
     public static String roomName = generateRoomCode();
-    public static String targetIp = "192.168.1.100";
+    public static String targetIp = "";
     public static int targetPort = LANTransport.DEFAULT_TCP_PORT;
     public static String targetBluetoothAddress = "";
     public static String targetBluetoothName = "";
     public static boolean isHost = true;
     public static int maxPlayers = 2;
 
+    private static final long BLUETOOTH_HOST_START_DELAY_MS = 1200L;
+    private static final long BLUETOOTH_DISCOVERY_START_DELAY_MS = 1200L;
+    private static volatile long bluetoothHostRequestGeneration;
+    private static volatile long pendingBluetoothHostProbeAt;
+    private static volatile boolean pendingBluetoothHostProbe;
+    private static volatile long bluetoothDiscoveryRequestGeneration;
+    private static volatile long pendingBluetoothDiscoveryAt;
+    private static volatile boolean pendingBluetoothDiscovery;
+
     private RenderedTextBlock hostInfoText;
+    private StyledButton btnCopyLanAddress;
+    private String lanHostEndpointList;
     private float hostInfoY;
+    private float statusPanelX;
+    private float statusPanelY;
+    private float statusPanelHeight;
     private StyledButton btnEditIp;
     private StyledButton btnHostMode;
     private StyledButton btnJoinMode;
+    private StyledButton btnModeSelect;
+    private RenderedTextBlock modeSummaryText;
+    private StyledButton btnLanScan;
     private StyledButton btnRoomCode;
     private StyledButton btnCopyRoomCode;
     private RenderedTextBlock roomCodeDisplayText;
     private StyledButton btnBluetoothScan;
-    private StyledButton btnBluetoothDevices;
     private StyledButton btnStart;
-    private RenderedTextBlock bluetoothSelectionText;
-    private float bluetoothSelectionY;
     private BluetoothDeviceDiscoveryController bluetoothDiscovery;
     private volatile long bluetoothUiGeneration;
     private volatile LANTransport.LANDiscoverySession lanDiscoverySession;
@@ -75,12 +98,18 @@ public class MultiplayerSetupScene extends PixelScene {
     private NinePatch statusPanel;
     private boolean connectionPending;
     private boolean connectionTransitioned;
-    private String lastConnectionStatusKey;
+    private String lastConnectionStatusText;
     private boolean compactLandscape;
     private float roomCodePanelX;
     private float roomCodePanelY;
     private float roomCodePanelWidth;
     private float roomCodePanelHeight;
+    private NetworkTransport localTransportProbe;
+    private volatile long localProbeGeneration;
+    private boolean localProbeRunning;
+    private boolean localProbeConnected;
+    private boolean localProbeStopping;
+    private final List<LanDiscoveredHost> discoveredLanHosts = new java.util.ArrayList<>();
 
     public static boolean isValidIPv4(String ip) {
         if (ip == null) return false;
@@ -94,7 +123,7 @@ public class MultiplayerSetupScene extends PixelScene {
         lanHostSelected = false;
         connectionPending = false;
         connectionTransitioned = false;
-        lastConnectionStatusKey = null;
+        lastConnectionStatusText = null;
         bluetoothUiGeneration++;
         if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) { targetBluetoothAddress = ""; targetBluetoothName = ""; }
 
@@ -104,11 +133,14 @@ public class MultiplayerSetupScene extends PixelScene {
         compactLandscape = landscape();
 
         MultiplayerSceneStyle.addBackdrop(this, w, h);
-        MultiplayerSceneStyle.addHeader(this, w, h, "multiplayer_title", "multiplayer_setup_intro");
+        String introKey = "INTERNET".equalsIgnoreCase(selectedTransportType)
+                ? "multiplayer_setup_intro" : "multiplayer_local_setup_intro";
+        MultiplayerSceneStyle.addHeader(this, w, h, "multiplayer_title", introKey);
         float panelWidth = compactLandscape ? Math.min(210f, w - 20f) : Math.max(1f, w - 10f);
         float panelX = (w - panelWidth) / 2f;
         float panelY = compactLandscape ? h * 0.15f : h * 0.25f;
-        float panelHeight = compactLandscape ? h * 0.80f : h * 0.69f;
+        boolean localTransportScreen = !"INTERNET".equalsIgnoreCase(selectedTransportType);
+        float panelHeight = compactLandscape ? h * 0.80f : localTransportScreen ? h * 0.70f : h * 0.69f;
         MultiplayerSceneStyle.addPanel(this, Chrome.Type.WINDOW, panelX, panelY, panelWidth, panelHeight);
         roomCodePanelX = panelX + (compactLandscape ? 10f : 12f);
         roomCodePanelWidth = Math.max(1f, panelWidth - (compactLandscape ? 20f : 24f));
@@ -118,20 +150,29 @@ public class MultiplayerSetupScene extends PixelScene {
             MultiplayerSceneStyle.addPanel(this, Chrome.Type.WINDOW_SILVER, roomCodePanelX, roomCodePanelY,
                     roomCodePanelWidth, roomCodePanelHeight);
         }
-        float statusPanelY = compactLandscape ? panelY + panelHeight - 18f : h * 0.865f;
-        statusPanel = MultiplayerSceneStyle.addPanel(this, Chrome.Type.TOAST_TR, panelX + 10f, statusPanelY,
-                Math.max(1f, panelWidth - 20f), 16f);
+        statusPanelHeight = 20f;
+        statusPanelX = panelX + 10f;
+        statusPanelY = panelY + panelHeight - statusPanelHeight - 3f;
+        statusPanel = MultiplayerSceneStyle.addPanel(this, Chrome.Type.TOAST_TR, statusPanelX, statusPanelY,
+                Math.max(1f, panelWidth - 20f), statusPanelHeight);
         statusPanel.visible = false;
 
         ExitButton backButton = new ExitButton() {
             @Override protected void onClick() {
+                cancelPendingBluetoothSetupOperations();
                 ShatteredPixelDungeon.switchNoFade(MultiplayerTransportScene.class);
             }
         };
         backButton.setPos(w - backButton.width() - commonInsets.right - 3, commonInsets.top + 3);
         add(backButton);
 
+        if ("LAN".equalsIgnoreCase(selectedTransportType)
+                || "BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
+            addLocalTransportRoleButtons(w, panelX, panelY, panelWidth);
+        }
+
         if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
+            maxPlayers = MultiplayerManager.getInstance().getGameMode().getMaxPlayers();
             roomName = isHost ? generateRoomCode() : "";
             float roleGap = 6f;
             float roleWidth = compactLandscape
@@ -210,98 +251,98 @@ public class MultiplayerSetupScene extends PixelScene {
             refreshRoomCodeLabel();
             if (!compactLandscape) {
                 roomModeHint = createCenteredText(Messages.get(isHost ? "room_code_share_hint"
-                        : "room_code_join_hint"), 7, h * 0.64f);
+                        : "room_code_join_hint"), 7, h * 0.615f);
             }
+            addGameModeControls(w, h, panelX, panelY, panelWidth);
         }
         if ("LAN".equalsIgnoreCase(selectedTransportType)) {
-            hostInfoY = compactLandscape ? panelY + 20f : h * 0.28f;
-            hostInfoText = createCenteredText(Messages.get("lan_searching"), 8, hostInfoY);
-
-            btnEditIp = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
-                    Messages.get("lan_ip_label") + " " + MultiplayerTextFormatting.leftToRight(targetIp)) {
-                @Override
-                protected void onClick() {
-                    Game.runOnRenderThread(() -> {
-                        GameScene.show(new WndTextInput(
-                                Messages.get("lan_ip_input_title"), Messages.get("lan_ip_input_prompt"),
-                                targetIp, 15, false, Messages.get("lan_connect"), Messages.get("cancel")) {
-                            @Override
-                            public void onSelect(boolean positive, String text) {
-                                if (sceneDestroyed || !positive) return;
-                                if (isValidIPv4(text)) {
-                                    targetIp = text.trim();
-                                    targetPort = LANTransport.DEFAULT_TCP_PORT;
-                                    lanHostSelected = true;
-                                    cancelLanDiscovery();
-                                    isHost = false;
-                                    btnEditIp.text(Messages.get("lan_ip_label") + " "
-                                            + MultiplayerTextFormatting.leftToRight(targetIp));
-                                } else {
-                                    GameScene.show(new WndError(Messages.get("lan_ip_invalid")));
-                                }
+            maxPlayers = 4;
+            hostInfoY = compactLandscape ? panelY + 34f : panelY + 36f;
+            String lanInstructions = Messages.get(isHost ? "lan_host_instructions" : "lan_join_instructions");
+            hostInfoText = createCenteredText(lanInstructions, 6, hostInfoY);
+            if (isHost) {
+                List<String> localAddresses = LANTransport.getLocalHostAddresses();
+                if (!localAddresses.isEmpty()) {
+                    StringBuilder endpointCopy = new StringBuilder();
+                    for (String address : localAddresses) {
+                        if (endpointCopy.length() > 0) endpointCopy.append("  /  ");
+                        endpointCopy.append(address).append(':').append(LANTransport.DEFAULT_TCP_PORT);
+                    }
+                    lanHostEndpointList = endpointCopy.toString();
+                    createCenteredText(Messages.get("lan_host_addresses") + " "
+                            + MultiplayerTextFormatting.leftToRight(lanHostEndpointList), 5, hostInfoY + 11f);
+                    btnCopyLanAddress = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
+                            Messages.get("lan_copy_short")) {
+                        @Override protected void onClick() {
+                            try {
+                                Gdx.app.getClipboard().setContents(lanHostEndpointList.replace("  /  ", "\n"));
+                                setConnectionStatus("lan_addresses_copied");
+                            } catch (RuntimeException clipboardFailure) {
+                                setConnectionStatus("lan_addresses_copy_failed");
                             }
-                        });
-                    });
+                        }
+                    };
+                    btnCopyLanAddress.icon(Icons.get(Icons.COPY));
+                    btnCopyLanAddress.multiline = true;
+                    add(btnCopyLanAddress);
+                } else {
+                    updateCenteredText(hostInfoText, lanInstructions + "\n" + Messages.get("lan_host_address_unavailable"),
+                            hostInfoY);
                 }
-            };
-            btnEditIp.multiline = true;
-            float ipButtonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
-                    : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
-            float ipButtonX = compactLandscape ? panelX + (panelWidth - ipButtonWidth) / 2f
-                    : MultiplayerScreenLayout.centeredX(w, ipButtonWidth);
-            btnEditIp.setRect(ipButtonX, compactLandscape ? panelY + 43f : h * 0.46f, ipButtonWidth, 24);
-            add(btnEditIp);
-
-            try {
-                final long generation = ++lanDiscoveryGeneration;
-                lanDiscoverySession = LANTransport.discoverHosts(new LANTransport.LANDiscoveryCallback() {
-                    @Override
-                    public void onHostDiscovered(String hostName, String hostIp, int port) {
-                        Game.runOnRenderThread(() -> {
-                            if (sceneDestroyed || generation != lanDiscoveryGeneration || lanHostSelected) return;
-                            if (!isValidIPv4(hostIp) || port < 1 || port > 65535) return;
-
-                            lanHostSelected = true;
-                            cancelLanDiscovery();
-                            targetIp = hostIp;
-                            targetPort = port;
-                            isHost = false;
-                            if (hostInfoText != null) {
-                                updateCenteredText(hostInfoText, Messages.get("host_found") + ": "
-                                        + MultiplayerTextFormatting.leftToRight(hostName) + " ("
-                                        + MultiplayerTextFormatting.leftToRight(hostIp + ":" + port) + ")",
-                                        hostInfoY);
-                            }
-                            if (btnEditIp != null) {
-                                btnEditIp.text(Messages.get("lan_ip_label") + " "
-                                        + MultiplayerTextFormatting.leftToRight(targetIp));
+            }
+            if (!isHost) {
+                btnEditIp = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
+                        lanJoinAddressLabel()) {
+                    @Override protected void onClick() {
+                        GameScene.show(new WndTextInput(Messages.get("lan_ip_input_title"),
+                                Messages.get("lan_ip_input_prompt"), targetIp, 15, false,
+                                Messages.get("lan_connect"), Messages.get("cancel")) {
+                            @Override public void onSelect(boolean positive, String text) {
+                                if (sceneDestroyed || !positive) return;
+                                if (!isValidIPv4(text)) {
+                                    GameScene.show(new WndError(Messages.get("lan_ip_invalid")));
+                                    return;
+                                }
+                                targetIp = text.trim();
+                                targetPort = LANTransport.DEFAULT_TCP_PORT;
+                                lanHostSelected = true;
+                                cancelLanDiscovery();
+                                if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+                                btnEditIp.text(lanJoinAddressLabel());
+                                updateStartButtonState();
+                                updateLanStatus(Messages.get("lan_manual_host_selected"));
                             }
                         });
                     }
-
-                    @Override
-                    public void onDiscoveryFinished(boolean cancelled, int discoveredHostCount) {
-                        if (cancelled || discoveredHostCount > 0) return;
-                        Game.runOnRenderThread(() -> {
-                            if (sceneDestroyed || generation != lanDiscoveryGeneration || lanHostSelected
-                                    || hostInfoText == null) return;
-                            updateCenteredText(hostInfoText, Messages.get("lan_no_hosts_found"), hostInfoY);
-                        });
-                    }
-                });
-            } catch (SocketException discoveryFailure) {
-                updateCenteredText(hostInfoText, Messages.get("lan_discovery_unavailable"), hostInfoY);
+                };
+                btnEditIp.multiline = true;
+                btnLanScan = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("lan_scan_hosts")) {
+                    @Override protected void onClick() { toggleLanDiscovery(); }
+                };
+                btnLanScan.multiline = true;
+                float gap = 4f;
+                float controlWidth = Math.max(1f, (panelWidth - 28f - gap) / 2f);
+                float controlLeft = panelX + 12f;
+                float controlRight = controlLeft + controlWidth + gap;
+                float controlY = compactLandscape ? panelY + 47f : panelY + 66f;
+                float controlHeight = compactLandscape ? 16f : 24f;
+                btnEditIp.setRect(controlLeft, controlY, controlWidth, controlHeight);
+                btnLanScan.setRect(controlRight, controlY, controlWidth, controlHeight);
+                add(btnEditIp);
+                add(btnLanScan);
+                startLanDiscovery();
+            } else {
+                // Host instructions and the active endpoint are shown above.
             }
         } else if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
             maxPlayers = BluetoothTransport.MAX_BLUETOOTH_PLAYERS;
-            add(createCenteredText(Messages.get("bt_limit_error"), 7, compactLandscape ? panelY + 2f : h * 0.16f));
-
-            hostInfoY = compactLandscape ? panelY + 20f : h * 0.28f;
-            hostInfoText = createCenteredText(Messages.get(isHost ? "bt_host_visible" : "bt_search_devices"),
-                    8, hostInfoY);
+            hostInfoY = compactLandscape ? panelY + 34f : panelY + 36f;
+            hostInfoText = createCenteredText(Messages.get(isHost
+                    ? "bt_host_instructions" : "bt_join_instructions"), 6, hostInfoY);
 
             if (!isHost) {
-                btnBluetoothScan = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("bt_search_devices")) {
+                btnBluetoothScan = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
+                        Messages.get("bt_search_devices")) {
                     @Override protected void onClick() { toggleBluetoothDiscovery(); }
                 };
                 btnBluetoothScan.multiline = true;
@@ -309,56 +350,55 @@ public class MultiplayerSetupScene extends PixelScene {
                         : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
                 float bluetoothButtonX = compactLandscape ? panelX + (panelWidth - bluetoothButtonWidth) / 2f
                         : MultiplayerScreenLayout.centeredX(w, bluetoothButtonWidth);
-                btnBluetoothScan.setRect(bluetoothButtonX,
-                        compactLandscape ? panelY + 34f : h * 0.38f, bluetoothButtonWidth, 24);
+                float browseY = compactLandscape ? panelY + 48f : panelY + 66f;
+                float browseHeight = compactLandscape ? 16f : 24f;
+                btnBluetoothScan.setRect(bluetoothButtonX, browseY, bluetoothButtonWidth, browseHeight);
                 add(btnBluetoothScan);
-
-                btnBluetoothDevices = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("bt_choose_device")) {
-                    @Override protected void onClick() { showBluetoothDevicePicker(); }
-                };
-                btnBluetoothDevices.multiline = true;
-                btnBluetoothDevices.setRect(bluetoothButtonX,
-                        compactLandscape ? panelY + 61f : h * 0.55f, bluetoothButtonWidth, 24);
-                btnBluetoothDevices.enable(false);
-                add(btnBluetoothDevices);
-
-                bluetoothSelectionY = compactLandscape ? panelY + 88f : h * 0.72f;
-                bluetoothSelectionText = createCenteredText(Messages.get("bt_device_required"),
-                        7, bluetoothSelectionY);
-            } else {
-                add(createCenteredText(Messages.get("bt_host_visibility_window"), 7,
-                        compactLandscape ? panelY + 48f : h * 0.44f));
+                updateBluetoothBrowseButton();
             }
         }
-        btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
-                Messages.get("INTERNET".equalsIgnoreCase(selectedTransportType)
-                        ? (isHost ? "create_room_action" : "join_room_action") : "start_game")) {
+        String startLabelKey = "INTERNET".equalsIgnoreCase(selectedTransportType)
+                ? (isHost ? "create_room_action" : "join_room_action")
+                : "LAN".equalsIgnoreCase(selectedTransportType)
+                    ? (isHost ? "lan_test_host" : "lan_test_connect")
+                    : (isHost ? "bluetooth_test_host" : "bluetooth_test_connect");
+        btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get(startLabelKey)) {
             @Override
             protected void onClick() {
                 handleStartButton();
             }
         };
-        btnStart.icon(Icons.get(Icons.ENTER));
+        btnStart.icon("INTERNET".equalsIgnoreCase(selectedTransportType)
+                ? Icons.get(Icons.ENTER) : MultiplayerSceneStyle.transportIcon(selectedTransportType));
         btnStart.multiline = true;
         btnStart.textColor(Window.TITLE_COLOR);
-        float startButtonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
+        boolean lanHostCopyRow = "LAN".equalsIgnoreCase(selectedTransportType)
+                && isHost && btnCopyLanAddress != null;
+        float copyActionWidth = lanHostCopyRow ? Math.min(64f, Math.max(40f, panelWidth * 0.30f)) : 0f;
+        float startButtonWidth = lanHostCopyRow
+                ? Math.max(1f, panelWidth - 24f - copyActionWidth - 4f)
+                : compactLandscape ? Math.min(170f, panelWidth - 24f)
                 : MultiplayerScreenLayout.centeredButtonWidth(w, 180f);
-        float startButtonX = compactLandscape ? panelX + (panelWidth - startButtonWidth) / 2f
+        float startButtonX = lanHostCopyRow
+                ? panelX + 12f + copyActionWidth + 4f
+                : compactLandscape ? panelX + (panelWidth - startButtonWidth) / 2f
                 : MultiplayerScreenLayout.centeredX(w, startButtonWidth);
-        float startButtonY = compactLandscape ? panelY + panelHeight - 42f
-                : h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) && !isHost ? 0.78f : 0.74f);
-        btnStart.setRect(startButtonX, startButtonY, startButtonWidth, compactLandscape ? 22f : 24f);
+        float startButtonY = compactLandscape || localTransportScreen ? panelY + panelHeight - 50f
+                : h * 0.82f;
+        float startButtonHeight = compactLandscape ? 22f : 24f;
+        if (lanHostCopyRow) {
+            btnCopyLanAddress.setRect(panelX + 12f, startButtonY, copyActionWidth, startButtonHeight);
+        }
+        btnStart.setRect(startButtonX, startButtonY, startButtonWidth, startButtonHeight);
         add(btnStart);
+        updateStartButtonState();
 
         connectionStatusText = PixelScene.renderTextBlock(7);
         connectionStatusText.maxWidth((int) (compactLandscape ? panelWidth - 34f
                 : MultiplayerScreenLayout.contentWidth(w) - 12));
         connectionStatusText.hardlight(0xFFFFCC);
         connectionStatusText.visible = false;
-        connectionStatusText.setPos(compactLandscape ? panelX + 17f
-                : MultiplayerScreenLayout.horizontalMargin(w) + 6,
-                compactLandscape ? panelY + panelHeight - 16f
-                : h * ("BLUETOOTH".equalsIgnoreCase(selectedTransportType) ? 0.93f : 0.90f));
+        connectionStatusText.setPos(statusPanelX + 7f, statusPanelY + 4f);
         add(connectionStatusText);
     }
 
@@ -366,6 +406,76 @@ public class MultiplayerSetupScene extends PixelScene {
     public void update() {
         super.update();
         if (connectionPending && !sceneDestroyed && !connectionTransitioned) updateConnectionFlow();
+        if (!sceneDestroyed && Game.scene() == this && pendingBluetoothHostProbe
+                && "BLUETOOTH".equalsIgnoreCase(selectedTransportType) && isHost) {
+            if (btnStart != null && !localProbeRunning) {
+                btnStart.enable(false);
+                btnStart.text(Messages.get("bluetooth_host_preparing"));
+            }
+            if (System.currentTimeMillis() >= pendingBluetoothHostProbeAt) {
+                pendingBluetoothHostProbe = false;
+                pendingBluetoothHostProbeAt = 0L;
+                startLocalTransportProbe();
+            }
+        }
+        if (!sceneDestroyed && Game.scene() == this && pendingBluetoothDiscovery
+                && "BLUETOOTH".equalsIgnoreCase(selectedTransportType) && !isHost) {
+            if (btnBluetoothScan != null) {
+                btnBluetoothScan.enable(true);
+                btnBluetoothScan.text(Messages.get("bt_stop_search"));
+            }
+            if (System.currentTimeMillis() >= pendingBluetoothDiscoveryAt) {
+                pendingBluetoothDiscovery = false;
+                pendingBluetoothDiscoveryAt = 0L;
+                startBluetoothDiscoveryNow();
+            }
+        }
+        if (!sceneDestroyed && localProbeRunning && localTransportProbe instanceof LANTransport && isHost
+                && !localProbeConnected && !((LANTransport) localTransportProbe).getConnectedPlayerIds().isEmpty()) {
+            localProbeConnected = true;
+            setConnectionStatus("lan_peer_connected");
+        }
+    }
+
+    private void addLocalTransportRoleButtons(int width, float panelX, float panelY, float panelWidth) {
+        float gap = 6f;
+        float buttonWidth = Math.max(1f, (panelWidth - 24f - gap) / 2f);
+        float left = panelX + 12f;
+        float right = left + buttonWidth + gap;
+        float y = panelY + 7f;
+        btnHostMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_host")) {
+            @Override protected void onClick() { selectLocalTransportRole(true); }
+        };
+        btnHostMode.multiline = true;
+        btnHostMode.setRect(left, y, buttonWidth, 22f);
+        add(btnHostMode);
+        btnJoinMode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_role_join")) {
+            @Override protected void onClick() { selectLocalTransportRole(false); }
+        };
+        btnJoinMode.multiline = true;
+        btnJoinMode.setRect(right, y, buttonWidth, 22f);
+        add(btnJoinMode);
+        updateLocalRoleButtonState();
+    }
+
+    private void updateLocalRoleButtonState() {
+        if (btnHostMode != null) btnHostMode.textColor(isHost ? Window.TITLE_COLOR : 0xAAAAAA);
+        if (btnJoinMode != null) btnJoinMode.textColor(isHost ? 0xAAAAAA : Window.TITLE_COLOR);
+    }
+
+    private void selectLocalTransportRole(boolean host) {
+        if (connectionPending || localProbeRunning || isHost == host) return;
+        cancelPendingBluetoothSetupOperations();
+        isHost = host;
+        lanHostSelected = false;
+        targetBluetoothAddress = "";
+        targetBluetoothName = "";
+        cancelLanDiscovery();
+        if (bluetoothDiscovery != null) {
+            bluetoothDiscovery.dispose();
+            bluetoothDiscovery = null;
+        }
+        ShatteredPixelDungeon.switchNoFade(MultiplayerSetupScene.class);
     }
 
     private RenderedTextBlock createCenteredText(String value, int size, float y) {
@@ -428,20 +538,75 @@ public class MultiplayerSetupScene extends PixelScene {
     }
 
     private void setConnectionStatus(String messageKey) {
-        if (sceneDestroyed || connectionStatusText == null || messageKey == null
-                || messageKey.equals(lastConnectionStatusKey)) return;
-        lastConnectionStatusKey = messageKey;
+        if (messageKey == null) return;
+        setConnectionStatusText(Messages.get(messageKey));
+    }
+
+    private void setConnectionStatusText(String message) {
+        if (sceneDestroyed || connectionStatusText == null || message == null
+                || message.equals(lastConnectionStatusText)) return;
+        lastConnectionStatusText = message;
+        connectionStatusText.text(message);
         connectionStatusText.visible = true;
         if (statusPanel != null) statusPanel.visible = true;
-        connectionStatusText.text(Messages.get(messageKey));
+        float textY = statusPanelY + Math.max(2f,
+                (statusPanelHeight - connectionStatusText.height()) / 2f);
+        connectionStatusText.setPos(statusPanelX + 7f, textY);
+        PixelScene.align(connectionStatusText);
     }
 
     private void setSetupControlsEnabled(boolean enabled) {
-        if (btnStart != null) btnStart.enable(enabled);
         if (btnHostMode != null) btnHostMode.enable(enabled);
         if (btnJoinMode != null) btnJoinMode.enable(enabled);
+        if (btnModeSelect != null) btnModeSelect.enable(enabled);
         if (btnRoomCode != null) btnRoomCode.enable(enabled && !isHost);
         if (btnCopyRoomCode != null) btnCopyRoomCode.enable(enabled && isHost);
+        if (btnEditIp != null) btnEditIp.enable(enabled);
+        if (btnCopyLanAddress != null) btnCopyLanAddress.enable(enabled);
+        if (btnLanScan != null) btnLanScan.enable(enabled);
+        if (btnBluetoothScan != null) btnBluetoothScan.enable(enabled);
+        updateBluetoothBrowseButton();
+        updateStartButtonState();
+    }
+
+    private boolean canStartCurrentTransport() {
+        if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
+            if (isHost) return true;
+            try {
+                MultiplayerRoomCode.normalize(roomName);
+                return true;
+            } catch (IllegalArgumentException invalidCode) {
+                return false;
+            }
+        }
+        if ("LAN".equalsIgnoreCase(selectedTransportType)) {
+            return isHost || (lanHostSelected && isValidIPv4(targetIp)
+                    && targetPort > 0 && targetPort <= 65535);
+        }
+        if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
+            return isHost || (targetBluetoothAddress != null
+                    && targetBluetoothAddress.matches("(?i)^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"));
+        }
+        return false;
+    }
+
+    private void updateStartButtonState() {
+        if (btnStart == null) return;
+        if (localProbeRunning) {
+            btnStart.enable(true);
+            btnStart.text(Messages.get("transport_test_disconnect"));
+            return;
+        }
+        btnStart.enable(!connectionPending && !pendingBluetoothHostProbe
+                && canStartCurrentTransport());
+    }
+
+    private String lanJoinAddressLabel() {
+        if (targetIp == null || targetIp.trim().isEmpty()) {
+            return Messages.get("lan_ip_enter_address");
+        }
+        return Messages.get("lan_ip_label") + " "
+                + MultiplayerTextFormatting.leftToRight(targetIp + ":" + targetPort);
     }
 
     private void failConnection(String messageKey) {
@@ -468,11 +633,7 @@ public class MultiplayerSetupScene extends PixelScene {
         if (connectionPending || isHost == host) return;
         isHost = host;
         roomName = host ? generateRoomCode() : "";
-        refreshRoomCodeLabel();
-        if (roomModeHint != null) updateCenteredText(roomModeHint,
-                Messages.get(isHost ? "room_code_share_hint" : "room_code_join_hint"),
-                Camera.main.height * 0.64f);
-        setSetupControlsEnabled(true);
+        ShatteredPixelDungeon.switchNoFade(MultiplayerSetupScene.class);
     }
 
     private void refreshRoomCodeLabel() {
@@ -507,6 +668,7 @@ public class MultiplayerSetupScene extends PixelScene {
         if (btnStart != null && "INTERNET".equalsIgnoreCase(selectedTransportType)) {
             btnStart.text(Messages.get(isHost ? "create_room_action" : "join_room_action"));
         }
+        updateStartButtonState();
     }
     private void showConnectionStartFailure(Throwable failure) {
         String messageKey = MultiplayerErrorMessages.messageKey(failure == null ? null : failure.getMessage());
@@ -526,12 +688,21 @@ public class MultiplayerSetupScene extends PixelScene {
 
     private void handleStartButton() {
         if (connectionPending) return;
-        if (!MultiplayerConnectionFlow.supportsAuthoritativeRoom(selectedTransportType)) {
-            showUnsupportedTransport();
+        if (localProbeRunning) {
+            stopLocalTransportProbe();
             return;
         }
-        if (!"BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
+        if ("INTERNET".equalsIgnoreCase(selectedTransportType)) {
             startMultiplayerSession();
+            return;
+        }
+        if ("LAN".equalsIgnoreCase(selectedTransportType)) {
+            if (!isHost && (!lanHostSelected || !isValidIPv4(targetIp)
+                    || targetPort < 1 || targetPort > 65535)) {
+                GameScene.show(new WndError(Messages.get("lan_host_required")));
+                return;
+            }
+            startLocalTransportProbe();
             return;
         }
         if (isHost) {
@@ -545,7 +716,24 @@ public class MultiplayerSetupScene extends PixelScene {
         }
         targetBluetoothAddress = selected.getAddress();
         targetBluetoothName = selected.displayName();
-        startMultiplayerSession();
+        startLocalTransportProbe();
+    }
+
+    public static void cancelPendingBluetoothHostStart() {
+        ++bluetoothHostRequestGeneration;
+        pendingBluetoothHostProbe = false;
+        pendingBluetoothHostProbeAt = 0L;
+    }
+
+    public static void cancelPendingBluetoothDiscovery() {
+        ++bluetoothDiscoveryRequestGeneration;
+        pendingBluetoothDiscovery = false;
+        pendingBluetoothDiscoveryAt = 0L;
+    }
+
+    public static void cancelPendingBluetoothSetupOperations() {
+        cancelPendingBluetoothHostStart();
+        cancelPendingBluetoothDiscovery();
     }
 
     private void prepareBluetoothHost() {
@@ -554,36 +742,65 @@ public class MultiplayerSetupScene extends PixelScene {
             showBluetoothError("BLUETOOTH_UNAVAILABLE");
             return;
         }
-        final long attempt = ++bluetoothUiGeneration;
+        cancelPendingBluetoothHostStart();
+        final long attempt = bluetoothHostRequestGeneration;
         if (btnStart != null) btnStart.enable(false);
         updateBluetoothStatus(Messages.get("bt_host_visible"));
         BluetoothHostPreparationController.requestVisibility(access, 300,
                 new BluetoothHostPreparationController.ContinueCheck() {
                     @Override public boolean shouldContinue() {
-                        return !sceneDestroyed && attempt == bluetoothUiGeneration;
+                        return attempt == bluetoothHostRequestGeneration
+                                && "BLUETOOTH".equalsIgnoreCase(selectedTransportType) && isHost;
                     }
                 }, new BluetoothDeviceAccess.ResultCallback() {
                     @Override public void onResult(final boolean visible, final String errorCode) {
                         Game.runOnRenderThread(() -> {
-                            if (sceneDestroyed || attempt != bluetoothUiGeneration) return;
-                            if (btnStart != null) btnStart.enable(true);
+                            if (attempt != bluetoothHostRequestGeneration
+                                    || !"BLUETOOTH".equalsIgnoreCase(selectedTransportType) || !isHost) return;
+                            Scene activeScene = Game.scene();
                             if (!visible) {
-                                showBluetoothError(errorCode);
+                                pendingBluetoothHostProbe = false;
+                                pendingBluetoothHostProbeAt = 0L;
+                                if (activeScene instanceof MultiplayerSetupScene) {
+                                    MultiplayerSetupScene active = (MultiplayerSetupScene) activeScene;
+                                    active.updateStartButtonState();
+                                    active.showBluetoothError(errorCode);
+                                }
                                 return;
                             }
-                            updateBluetoothStatus(Messages.get("bt_host_visibility_window"));
-                            startMultiplayerSession();
+                            pendingBluetoothHostProbe = true;
+                            pendingBluetoothHostProbeAt = System.currentTimeMillis() + BLUETOOTH_HOST_START_DELAY_MS;
+                            if (activeScene instanceof MultiplayerSetupScene) {
+                                MultiplayerSetupScene active = (MultiplayerSetupScene) activeScene;
+                                active.updateBluetoothStatus(Messages.get("bt_host_visibility_window"));
+                                if (active.btnStart != null) {
+                                    active.btnStart.enable(false);
+                                    active.btnStart.text(Messages.get("bluetooth_host_preparing"));
+                                }
+                            }
                         });
                     }
                 });
     }
+
     private void toggleBluetoothDiscovery() {
+        if (pendingBluetoothDiscovery) {
+            cancelPendingBluetoothDiscovery();
+            updateBluetoothBrowseButton();
+            updateBluetoothStatus(Messages.get("bt_discovery_cancelled"));
+            return;
+        }
         if (bluetoothDiscovery != null) {
             BluetoothDeviceDiscoveryController.State state = bluetoothDiscovery.getState();
             if (state == BluetoothDeviceDiscoveryController.State.PREPARING
                     || state == BluetoothDeviceDiscoveryController.State.DISCOVERING) {
                 bluetoothDiscovery.cancel();
-                if (btnBluetoothScan != null) btnBluetoothScan.text(Messages.get("bt_search_devices"));
+                updateBluetoothBrowseButton();
+                updateBluetoothStatus(Messages.get("bt_discovery_cancelled"));
+                return;
+            }
+            if (!bluetoothDiscovery.getDevices().isEmpty()) {
+                showBluetoothDevicePicker();
                 return;
             }
         }
@@ -596,22 +813,67 @@ public class MultiplayerSetupScene extends PixelScene {
             showBluetoothError("BLUETOOTH_UNAVAILABLE");
             return;
         }
-        if (bluetoothDiscovery == null) bluetoothDiscovery = new BluetoothDeviceDiscoveryController(access);
+        cancelPendingBluetoothDiscovery();
+        if (bluetoothDiscovery != null) {
+            bluetoothDiscovery.dispose();
+            bluetoothDiscovery = null;
+        }
+        final long attempt = bluetoothDiscoveryRequestGeneration;
         targetBluetoothAddress = "";
         targetBluetoothName = "";
-        if (bluetoothSelectionText != null) {
-            updateCenteredText(bluetoothSelectionText, Messages.get("bt_device_required"), bluetoothSelectionY);
+        updateBluetoothBrowseButton();
+        updateStartButtonState();
+        if (btnBluetoothScan != null) btnBluetoothScan.enable(true);
+        updateBluetoothStatus(Messages.get("bt_searching"));
+        try {
+            access.prepare(BluetoothDeviceAccess.Mode.DISCOVERY, new BluetoothDeviceAccess.ResultCallback() {
+                @Override public void onResult(final boolean success, final String errorCode) {
+                    Game.runOnRenderThread(() -> {
+                        if (attempt != bluetoothDiscoveryRequestGeneration
+                                || !"BLUETOOTH".equalsIgnoreCase(selectedTransportType) || isHost) return;
+                        Scene activeScene = Game.scene();
+                        if (!success) {
+                            if (activeScene instanceof MultiplayerSetupScene) {
+                                MultiplayerSetupScene active = (MultiplayerSetupScene) activeScene;
+                                active.updateBluetoothBrowseButton();
+                                active.updateBluetoothStatus(Messages.get(MultiplayerErrorMessages.messageKey(errorCode)));
+                            }
+                            return;
+                        }
+                        pendingBluetoothDiscovery = true;
+                        pendingBluetoothDiscoveryAt = System.currentTimeMillis() + BLUETOOTH_DISCOVERY_START_DELAY_MS;
+                        if (activeScene instanceof MultiplayerSetupScene) {
+                            MultiplayerSetupScene active = (MultiplayerSetupScene) activeScene;
+                            active.updateBluetoothStatus(Messages.get("bt_searching"));
+                            active.updateBluetoothBrowseButton();
+                        }
+                    });
+                }
+            });
+        } catch (RuntimeException failure) {
+            cancelPendingBluetoothDiscovery();
+            if (btnBluetoothScan != null) btnBluetoothScan.text(Messages.get("bt_search_devices"));
+            showBluetoothError(failure.getMessage());
         }
-        if (btnBluetoothDevices != null) btnBluetoothDevices.enable(false);
-        if (btnBluetoothScan != null) btnBluetoothScan.text(Messages.get("bt_stop_search"));
+    }
+
+    private void startBluetoothDiscoveryNow() {
+        final BluetoothDeviceAccess access = BluetoothDeviceAccessRegistry.get();
+        if (access == null || sceneDestroyed || isHost || !"BLUETOOTH".equalsIgnoreCase(selectedTransportType)) return;
+        if (bluetoothDiscovery != null) bluetoothDiscovery.dispose();
+        bluetoothDiscovery = new BluetoothDeviceDiscoveryController(access);
+        targetBluetoothAddress = "";
+        targetBluetoothName = "";
+        updateBluetoothBrowseButton();
+        updateStartButtonState();
         updateBluetoothStatus(Messages.get("bt_searching"));
         final long attempt = ++bluetoothUiGeneration;
         try {
-            bluetoothDiscovery.start(new BluetoothDeviceDiscoveryController.Listener() {
+            bluetoothDiscovery.startPrepared(new BluetoothDeviceDiscoveryController.Listener() {
                 @Override public void onDevicesChanged(final List<BluetoothDeviceInfo> devices) {
                     Game.runOnRenderThread(() -> {
                         if (sceneDestroyed || attempt != bluetoothUiGeneration) return;
-                        if (btnBluetoothDevices != null) btnBluetoothDevices.enable(!devices.isEmpty());
+                        updateBluetoothBrowseButton();
                         updateBluetoothStatus(Messages.get("bt_searching") + " (" + devices.size() + ")");
                     });
                 }
@@ -619,7 +881,7 @@ public class MultiplayerSetupScene extends PixelScene {
                 @Override public void onDiscoveryFinished(final boolean cancelled, final String errorCode) {
                     Game.runOnRenderThread(() -> {
                         if (sceneDestroyed || attempt != bluetoothUiGeneration) return;
-                        if (btnBluetoothScan != null) btnBluetoothScan.text(Messages.get("bt_search_devices"));
+                        updateBluetoothBrowseButton();
                         if (cancelled) {
                             updateBluetoothStatus(Messages.get("bt_search_devices"));
                         } else if (errorCode != null) {
@@ -629,9 +891,7 @@ public class MultiplayerSetupScene extends PixelScene {
                         } else {
                             updateBluetoothStatus(Messages.get("bt_devices_found") + " " + bluetoothDiscovery.getDevices().size());
                         }
-                        if (btnBluetoothDevices != null) {
-                            btnBluetoothDevices.enable(!bluetoothDiscovery.getDevices().isEmpty());
-                        }
+                        updateBluetoothBrowseButton();
                     });
                 }
 
@@ -640,18 +900,381 @@ public class MultiplayerSetupScene extends PixelScene {
                         if (sceneDestroyed || attempt != bluetoothUiGeneration) return;
                         targetBluetoothAddress = "";
                         targetBluetoothName = "";
-                        if (bluetoothSelectionText != null) {
-                            updateCenteredText(bluetoothSelectionText, Messages.get("bt_device_required"),
-                                    bluetoothSelectionY);
-                        }
+                        updateBluetoothBrowseButton();
+                        updateStartButtonState();
                         showBluetoothError("BLUETOOTH_DEVICE_NOT_FOUND");
                     });
                 }
             });
+            updateBluetoothBrowseButton();
         } catch (RuntimeException failure) {
-            if (btnBluetoothScan != null) btnBluetoothScan.text(Messages.get("bt_search_devices"));
+            updateBluetoothBrowseButton();
             showBluetoothError(failure.getMessage());
         }
+    }
+
+    private void addGameModeControls(int width, int height, float panelX, float panelY, float panelWidth) {
+        float buttonWidth = compactLandscape ? Math.min(170f, panelWidth - 24f)
+                : MultiplayerScreenLayout.centeredButtonWidth(width, 190f);
+        float buttonX = compactLandscape ? panelX + (panelWidth - buttonWidth) / 2f
+                : MultiplayerScreenLayout.centeredX(width, buttonWidth);
+        if (!isHost) {
+            modeSummaryText = PixelScene.renderTextBlock(Messages.get("mode_host_selects"), 6);
+            modeSummaryText.hardlight(0xD7D0C0);
+            modeSummaryText.maxWidth((int) (compactLandscape ? panelWidth - 24f : MultiplayerScreenLayout.contentWidth(width)));
+            modeSummaryText.setPos(compactLandscape ? panelX + 12f : MultiplayerScreenLayout.horizontalMargin(width),
+                    compactLandscape ? panelY + 72f : height * 0.69f);
+            PixelScene.align(modeSummaryText);
+            add(modeSummaryText);
+            return;
+        }
+        btnModeSelect = new StyledButton(Chrome.Type.GREY_BUTTON_TR, "", 7) {
+            @Override protected void onClick() { showGameModePicker(); }
+        };
+        btnModeSelect.multiline = true;
+        btnModeSelect.icon(Icons.get(Icons.CHALLENGE_GREY));
+        btnModeSelect.setRect(buttonX, compactLandscape ? panelY + 72f : height * 0.675f, buttonWidth, 22f);
+        add(btnModeSelect);
+        modeSummaryText = PixelScene.renderTextBlock(6);
+        modeSummaryText.hardlight(0xD7D0C0);
+        modeSummaryText.maxWidth((int) (compactLandscape ? panelWidth - 24f : MultiplayerScreenLayout.contentWidth(width)));
+        modeSummaryText.setPos(compactLandscape ? panelX + 12f : MultiplayerScreenLayout.horizontalMargin(width),
+                compactLandscape ? panelY + 98f : height * 0.715f);
+        PixelScene.align(modeSummaryText);
+        add(modeSummaryText);
+        updateGameModeUi();
+    }
+
+    private void showGameModePicker() {
+        if (connectionPending || !isHost) return;
+        ShatteredPixelDungeon.scene().addToFront(new WndOptions(Messages.get("mode_select_title"),
+                Messages.get("mode_select_intro"),
+                Messages.get("mode_coop_title"), Messages.get("mode_pvp_title"),
+                Messages.get("mode_deathmatch_title"), Messages.get("mode_survival_title")) {
+            @Override protected boolean hasInfo(int index) {
+                return index >= 0 && index < 4;
+            }
+
+            @Override protected void onInfo(int index) {
+                GameMode mode;
+                switch (index) {
+                    case 0: mode = new CoopMode(); break;
+                    case 1: mode = new PvPMode(); break;
+                    case 2: mode = new DeathmatchMode(); break;
+                    case 3: mode = new SurvivalMode(); break;
+                    default: return;
+                }
+                ShatteredPixelDungeon.scene().addToFront(new WndTitledMessage(Icons.get(Icons.INFO),
+                        Messages.get(gameModeTitleKey(mode)), Messages.get(gameModeDescriptionKey(mode))));
+            }
+
+            @Override protected void onSelect(int index) {
+                GameMode mode;
+                switch (index) {
+                    case 0: mode = new CoopMode(); break;
+                    case 1: mode = new PvPMode(); break;
+                    case 2: mode = new DeathmatchMode(); break;
+                    case 3: mode = new SurvivalMode(); break;
+                    default: return;
+                }
+                MultiplayerManager.getInstance().setGameMode(mode);
+                maxPlayers = mode.getMaxPlayers();
+                updateGameModeUi();
+            }
+        });
+    }
+
+    private String gameModeTitleKey(GameMode mode) {
+        if (mode == null) return "mode_coop_title";
+        switch (mode.getModeName()) {
+            case "PVP_ARENA": return "mode_pvp_title";
+            case "DEATHMATCH": return "mode_deathmatch_title";
+            case "SURVIVAL": return "mode_survival_title";
+            default: return "mode_coop_title";
+        }
+    }
+
+    private String gameModeDescriptionKey(GameMode mode) {
+        if (mode == null) return "mode_coop_desc";
+        switch (mode.getModeName()) {
+            case "PVP_ARENA": return "mode_pvp_desc";
+            case "DEATHMATCH": return "mode_deathmatch_desc";
+            case "SURVIVAL": return "mode_survival_desc";
+            default: return "mode_coop_desc";
+        }
+    }
+
+    private void updateGameModeUi() {
+        GameMode mode = MultiplayerManager.getInstance().getGameMode();
+        if (mode == null) mode = new CoopMode();
+        maxPlayers = mode.getMaxPlayers();
+        if (btnModeSelect != null) btnModeSelect.text(Messages.get(gameModeTitleKey(mode)));
+        if (modeSummaryText != null && isHost) {
+            String summary = Messages.get(gameModeDescriptionKey(mode));
+            if (compactLandscape) {
+                modeSummaryText.text(summary);
+                modeSummaryText.maxWidth(Math.max(1, (int) (roomCodePanelWidth - 8f)));
+                modeSummaryText.setPos(roomCodePanelX, roomCodePanelY + 64f);
+                PixelScene.align(modeSummaryText);
+            } else {
+                updateCenteredText(modeSummaryText, summary, Camera.main.height * 0.715f);
+            }
+        }
+    }
+
+    private void toggleLanDiscovery() {
+        LANTransport.LANDiscoverySession active = lanDiscoverySession;
+        if (active != null && active.isRunning()) {
+            cancelLanDiscovery();
+            if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+            updateLanStatus(Messages.get("lan_discovery_cancelled"));
+        } else {
+            startLanDiscovery();
+        }
+    }
+
+    private void startLanDiscovery() {
+        if (sceneDestroyed || isHost || localProbeRunning) return;
+        discoveredLanHosts.clear();
+        lanHostSelected = false;
+        updateStartButtonState();
+        if (btnLanScan != null) btnLanScan.text(Messages.get("lan_stop_scan"));
+        updateLanStatus(Messages.get("lan_searching"));
+        final long generation = ++lanDiscoveryGeneration;
+        try {
+            lanDiscoverySession = LANTransport.discoverHosts(new LANTransport.LANDiscoveryCallback() {
+                @Override public void onHostDiscovered(String hostName, String hostIp, int port) {
+                    Game.runOnRenderThread(() -> {
+                        if (sceneDestroyed || generation != lanDiscoveryGeneration || lanHostSelected
+                                || !isValidIPv4(hostIp) || port < 1 || port > 65535) return;
+                        for (LanDiscoveredHost host : discoveredLanHosts) {
+                            if (host.ip.equals(hostIp) && host.port == port) return;
+                        }
+                        discoveredLanHosts.add(new LanDiscoveredHost(hostName, hostIp, port));
+                        updateLanStatus(Messages.get("lan_hosts_found") + " " + discoveredLanHosts.size());
+                    });
+                }
+
+                @Override public void onDiscoveryFinished(boolean cancelled, int discoveredHostCount) {
+                    Game.runOnRenderThread(() -> {
+                        if (sceneDestroyed || generation != lanDiscoveryGeneration) return;
+                        if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+                        if (cancelled) return;
+                        if (discoveredLanHosts.isEmpty()) {
+                            updateLanStatus(Messages.get("lan_no_hosts_found"));
+                        } else {
+                            showLanHostPicker(generation);
+                        }
+                    });
+                }
+            });
+        } catch (SocketException discoveryFailure) {
+            if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+            updateLanStatus(Messages.get("lan_discovery_unavailable"));
+        }
+    }
+
+    private void showLanHostPicker(long generation) {
+        if (sceneDestroyed || generation != lanDiscoveryGeneration || discoveredLanHosts.isEmpty()) return;
+        final List<LanDiscoveredHost> snapshot = new java.util.ArrayList<>(discoveredLanHosts);
+        String[] options = new String[snapshot.size()];
+        for (int i = 0; i < snapshot.size(); i++) {
+            LanDiscoveredHost host = snapshot.get(i);
+            options[i] = host.name + " [" + host.ip + ":" + host.port + "]";
+        }
+        ShatteredPixelDungeon.scene().addToFront(new WndOptions(Messages.get("lan_choose_host"),
+                Messages.get("lan_choose_host_desc"), options) {
+            @Override protected void onSelect(int index) {
+                if (sceneDestroyed || generation != lanDiscoveryGeneration
+                        || index < 0 || index >= snapshot.size()) return;
+                LanDiscoveredHost selected = snapshot.get(index);
+                lanHostSelected = true;
+                targetIp = selected.ip;
+                targetPort = selected.port;
+                cancelLanDiscovery();
+                if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+                if (btnEditIp != null) btnEditIp.text(lanJoinAddressLabel());
+                updateStartButtonState();
+                updateLanStatus(Messages.get("host_found") + ": " + selected.name + " ("
+                        + MultiplayerTextFormatting.leftToRight(targetIp + ":" + targetPort) + ")");
+            }
+        });
+    }
+
+    private void updateLanStatus(String message) {
+        setConnectionStatusText(message);
+    }
+
+    private static final class LanDiscoveredHost {
+        final String name;
+        final String ip;
+        final int port;
+        LanDiscoveredHost(String name, String ip, int port) {
+            this.name = name == null || name.trim().isEmpty() ? "LAN Host" : name.trim();
+            this.ip = ip;
+            this.port = port;
+        }
+    }
+
+    private void startLocalTransportProbe() {
+        if (localProbeRunning || sceneDestroyed) return;
+        NetworkTransport transport = null;
+        try {
+            final String transportType = selectedTransportType;
+            final String playerId = UUID.randomUUID().toString();
+            if ("LAN".equalsIgnoreCase(transportType)) {
+                LANTransport lan = new LANTransport();
+                transport = lan;
+                if (isHost) {
+                    lan.startServer(LANTransport.DEFAULT_TCP_PORT, Messages.get("lan_default_host_name"),
+                            playerId, null);
+                } else {
+                    if (!isValidIPv4(targetIp) || targetPort < 1 || targetPort > 65535) {
+                        throw new IllegalArgumentException("LAN_ENDPOINT_INVALID");
+                    }
+                    lan.setLocalPlayerId(playerId);
+                }
+            } else if ("BLUETOOTH".equalsIgnoreCase(transportType)) {
+                BluetoothTransport bluetooth = new BluetoothTransport();
+                transport = bluetooth;
+                if (!isHost && (targetBluetoothAddress == null || targetBluetoothAddress.trim().isEmpty())) {
+                    throw new IllegalStateException("BLUETOOTH_DEVICE_REQUIRED");
+                }
+            } else {
+                return;
+            }
+            localTransportProbe = transport;
+            localProbeRunning = true;
+            localProbeConnected = false;
+            localProbeStopping = false;
+            final long generation = ++localProbeGeneration;
+            final NetworkTransport active = transport;
+            setSetupControlsEnabled(false);
+            if (btnStart != null) {
+                btnStart.enable(true);
+                btnStart.text(Messages.get("transport_test_disconnect"));
+            }
+            setConnectionStatus("transport_test_connecting");
+            TransportCallback callback = new TransportCallback() {
+                @Override public void onConnected() {
+                    Game.runOnRenderThread(() -> {
+                        if (sceneDestroyed || generation != localProbeGeneration || localTransportProbe != active) return;
+                        boolean waitingForLanPeer = "LAN".equalsIgnoreCase(transportType) && isHost;
+                        localProbeConnected = !waitingForLanPeer;
+                        updateLocalTransportStatus(waitingForLanPeer ? "lan_host_waiting_peer" : "transport_test_connected");
+                        if (btnStart != null) {
+                            btnStart.enable(true);
+                            btnStart.text(Messages.get("transport_test_disconnect"));
+                        }
+                    });
+                }
+                @Override public void onDisconnected(String reason) {
+                    Game.runOnRenderThread(() -> finishLocalTransportProbe(generation,
+                            localProbeStopping ? "transport_test_stopped" : "transport_test_disconnected"));
+                }
+                @Override public void onMessageReceived(NetworkMessage message) {
+                    if (message == null || message.messageType != com.shatteredpixel.shatteredpixeldungeon.multiplayer.MessageType.SESSION) return;
+                    Game.runOnRenderThread(() -> {
+                        if (!sceneDestroyed && generation == localProbeGeneration && localTransportProbe == active) {
+                            localProbeConnected = true;
+                            updateLocalTransportStatus("transport_test_connected");
+                        }
+                    });
+                }
+                @Override public void onError(Throwable error) {
+                    if (Gdx.app != null) Gdx.app.error("SPD-BT-UI", "Transport callback error", error);
+                    Game.runOnRenderThread(() -> finishLocalTransportProbe(generation, "transport_test_failed"));
+                }
+            };
+            if (transport instanceof LANTransport) {
+                LANTransport lan = (LANTransport) transport;
+                String endpoint = isHost ? LANTransport.LOCAL_HOST_ENDPOINT : targetIp + ":" + targetPort;
+                lan.connect(endpoint, callback);
+            } else {
+                String endpoint = isHost ? BluetoothTransport.SERVER_ENDPOINT : targetBluetoothAddress;
+                transport.connect(endpoint, callback);
+            }
+            if (isHost) {
+                if ("LAN".equalsIgnoreCase(transportType)) {
+                    updateLocalTransportStatus("lan_host_waiting_peer");
+                } else {
+                    updateLocalTransportStatus("bluetooth_host_waiting_peer");
+                }
+            } else {
+                updateLocalTransportStatus("transport_test_connecting");
+            }
+        } catch (Exception failure) {
+            if (transport != null) {
+                try { transport.disconnect(); } catch (RuntimeException ignored) { }
+            }
+            localTransportProbe = null;
+            localProbeRunning = false;
+            setSetupControlsEnabled(true);
+            showConnectionStartFailure(failure);
+            setConnectionStatus("transport_test_failed");
+        }
+    }
+
+    private void stopLocalTransportProbe() {
+        if (!localProbeRunning) return;
+        localProbeStopping = true;
+        ++localProbeGeneration;
+        NetworkTransport active = localTransportProbe;
+        localTransportProbe = null;
+        localProbeRunning = false;
+        localProbeConnected = false;
+        if (active != null) {
+            try { active.disconnect(); } catch (RuntimeException ignored) { }
+        }
+        localProbeStopping = false;
+        setSetupControlsEnabled(true);
+        updateLocalTransportStatus("transport_test_stopped");
+        updateLocalTransportButton();
+    }
+
+    private void finishLocalTransportProbe(long generation, String messageKey) {
+        if (sceneDestroyed || generation != localProbeGeneration || !localProbeRunning) return;
+        NetworkTransport active = localTransportProbe;
+        localTransportProbe = null;
+        localProbeRunning = false;
+        localProbeConnected = false;
+        ++localProbeGeneration;
+        if (active != null) {
+            try { active.disconnect(); } catch (RuntimeException ignored) { }
+        }
+        setSetupControlsEnabled(true);
+        updateLocalTransportStatus(messageKey);
+        updateLocalTransportButton();
+    }
+
+    private void updateLocalTransportStatus(String messageKey) {
+        if (messageKey != null) setConnectionStatus(messageKey);
+    }
+
+    private void updateLocalTransportButton() {
+        if (btnStart == null || "INTERNET".equalsIgnoreCase(selectedTransportType)) return;
+        String key;
+        if (localProbeRunning) key = "transport_test_disconnect";
+        else if ("LAN".equalsIgnoreCase(selectedTransportType)) key = isHost ? "lan_test_host" : "lan_test_connect";
+        else key = isHost ? "bluetooth_test_host" : "bluetooth_test_connect";
+        btnStart.text(Messages.get(key));
+    }
+
+    private void updateBluetoothBrowseButton() {
+        if (btnBluetoothScan == null) return;
+        BluetoothDeviceDiscoveryController.State state = bluetoothDiscovery == null
+                ? BluetoothDeviceDiscoveryController.State.IDLE : bluetoothDiscovery.getState();
+        boolean searching = pendingBluetoothDiscovery
+                || state == BluetoothDeviceDiscoveryController.State.PREPARING
+                || state == BluetoothDeviceDiscoveryController.State.DISCOVERING;
+        boolean devicesAvailable = bluetoothDiscovery != null && !bluetoothDiscovery.getDevices().isEmpty();
+        boolean peerSelected = targetBluetoothAddress != null
+                && targetBluetoothAddress.matches("(?i)^[0-9a-f]{2}(:[0-9a-f]{2}){5}$");
+        String label = searching ? "bt_stop_search"
+                : peerSelected ? "bt_change_device"
+                : devicesAvailable ? "bt_choose_device" : "bt_search_devices";
+        btnBluetoothScan.text(Messages.get(label));
+        btnBluetoothScan.enable(!connectionPending && !localProbeRunning);
     }
 
     private void showBluetoothDevicePicker() {
@@ -681,7 +1304,8 @@ public class MultiplayerSetupScene extends PixelScene {
         final int previousOption = hasPrevious ? 0 : -1;
         final int firstDeviceOption = hasPrevious ? 1 : 0;
         final int nextOption = hasNext ? firstDeviceOption + deviceCount : -1;
-        final int cancelOption = firstDeviceOption + deviceCount + (hasNext ? 1 : 0);
+        final int searchAgainOption = firstDeviceOption + deviceCount + (hasNext ? 1 : 0);
+        final int cancelOption = searchAgainOption + 1;
         String[] options = new String[cancelOption + 1];
 
         if (hasPrevious) options[previousOption] = Messages.get("bt_previous_devices");
@@ -695,6 +1319,7 @@ public class MultiplayerSetupScene extends PixelScene {
                     + " [" + suffix + "]";
         }
         if (hasNext) options[nextOption] = Messages.get("bt_more_devices");
+        options[searchAgainOption] = Messages.get("bt_search_again");
         options[cancelOption] = Messages.get("cancel");
 
         ShatteredPixelDungeon.scene().addToFront(new WndOptions(Messages.get("bt_choose_device"),
@@ -709,6 +1334,10 @@ public class MultiplayerSetupScene extends PixelScene {
                     showBluetoothDevicePicker(page + 1);
                     return;
                 }
+                if (index == searchAgainOption) {
+                    startBluetoothDiscovery();
+                    return;
+                }
                 int selectedIndex = index - firstDeviceOption + firstDevice;
                 if (index < firstDeviceOption || index >= firstDeviceOption + deviceCount
                         || selectedIndex < 0 || selectedIndex >= snapshot.size()
@@ -720,21 +1349,22 @@ public class MultiplayerSetupScene extends PixelScene {
                     if (bluetoothDiscovery.getState() == BluetoothDeviceDiscoveryController.State.DISCOVERING) {
                         bluetoothDiscovery.cancel();
                     }
-                    if (bluetoothSelectionText != null) {
-                        updateCenteredText(bluetoothSelectionText, Messages.get("bt_selected") + " "
-                                + MultiplayerTextFormatting.leftToRight(targetBluetoothName), bluetoothSelectionY);
-                    }
+                    updateBluetoothStatus(Messages.get("bt_selected") + " "
+                            + MultiplayerTextFormatting.leftToRight(targetBluetoothName));
+                    updateBluetoothBrowseButton();
+                    updateStartButtonState();
                 } catch (IllegalStateException disappeared) {
                     targetBluetoothAddress = "";
                     targetBluetoothName = "";
+                    updateBluetoothBrowseButton();
+                    updateStartButtonState();
                     showBluetoothError(disappeared.getMessage());
                 }
             }
         });
     }
     private void updateBluetoothStatus(String message) {
-        if (hostInfoText == null || message == null) return;
-        updateCenteredText(hostInfoText, message, hostInfoY);
+        setConnectionStatusText(message);
     }
 
     private void showBluetoothError(String errorCode) {
@@ -784,7 +1414,7 @@ public class MultiplayerSetupScene extends PixelScene {
 
             connectionPending = true;
             connectionTransitioned = false;
-            lastConnectionStatusKey = null;
+            lastConnectionStatusText = null;
             setSetupControlsEnabled(false);
             setConnectionStatus("multiplayer_connection_connecting");
             MultiplayerManager.getInstance().startSession(endpoint, playerId, transport, isHost);
@@ -804,6 +1434,13 @@ public class MultiplayerSetupScene extends PixelScene {
     public void destroy() {
         sceneDestroyed = true;
         connectionPending = false;
+        ++localProbeGeneration;
+        NetworkTransport probe = localTransportProbe;
+        localTransportProbe = null;
+        localProbeRunning = false;
+        if (probe != null) {
+            try { probe.disconnect(); } catch (RuntimeException ignored) { }
+        }
         if (!connectionTransitioned) MultiplayerManager.getInstance().endSession();
         bluetoothUiGeneration++;
         if (bluetoothDiscovery != null) { bluetoothDiscovery.dispose(); bluetoothDiscovery = null; }

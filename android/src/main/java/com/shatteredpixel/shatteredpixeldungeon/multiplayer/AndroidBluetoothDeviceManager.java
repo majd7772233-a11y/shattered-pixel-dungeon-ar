@@ -15,6 +15,8 @@ import android.location.LocationManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
+import com.shatteredpixel.shatteredpixeldungeon.android.BuildConfig;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,6 +26,7 @@ import java.util.Set;
 /** Owns Android runtime consent, paired-device enumeration and bounded Classic discovery. */
 public final class AndroidBluetoothDeviceManager implements BluetoothDeviceAccess {
 
+    private static final String TAG = "SPD-Bluetooth";
     private static final int REQUEST_PERMISSIONS = 0xB710;
     private static final int REQUEST_ENABLE = 0xB711;
     private static final int REQUEST_DISCOVERABLE = 0xB712;
@@ -157,6 +160,9 @@ public final class AndroidBluetoothDeviceManager implements BluetoothDeviceAcces
     }
 
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "Activity result request=" + requestCode
+                + " result=" + resultCode + " enablePending=" + (pendingAccess != null)
+                + " discoverablePending=" + (pendingDiscoverable != null));
         if (requestCode == REQUEST_ENABLE && pendingAccess != null) {
             boolean enabled = false;
             try {
@@ -168,11 +174,13 @@ public final class AndroidBluetoothDeviceManager implements BluetoothDeviceAcces
             ResultCallback callback = pendingDiscoverable;
             pendingDiscoverable = null;
             boolean visible = resultCode > 0 && resultCode != Activity.RESULT_CANCELED;
+            if (BuildConfig.DEBUG) Log.d(TAG, "Discoverability result visible=" + visible);
             callback.onResult(visible, visible ? null : "BLUETOOTH_DISCOVERABILITY_CANCELLED");
         }
     }
 
     private void finishPendingAccess(boolean success, String errorCode) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "Bluetooth preparation success=" + success + " error=" + errorCode);
         ResultCallback callback = pendingAccess;
         pendingAccess = null;
         pendingMode = null;
@@ -351,6 +359,7 @@ public final class AndroidBluetoothDeviceManager implements BluetoothDeviceAcces
 
     @Override
     public void requestDiscoverable(final int durationSeconds, final ResultCallback callback) {
+        if (BuildConfig.DEBUG) Log.d(TAG, "Requesting discoverability duration=" + durationSeconds);
         if (callback == null) throw new IllegalArgumentException("BLUETOOTH_CALLBACK_REQUIRED");
         runOnMain(new Runnable() {
             @Override public void run() {

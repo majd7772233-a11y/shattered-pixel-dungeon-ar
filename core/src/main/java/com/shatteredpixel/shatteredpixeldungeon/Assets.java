@@ -78,6 +78,9 @@ public class Assets {
 
 		public static final String CHROME   = "interfaces/chrome.png";
 		public static final String ICONS    = "interfaces/icons.png";
+        public static final String MULTIPLAYER_WIFI = "interfaces/multiplayer_wifi.png";
+        public static final String MULTIPLAYER_LAN = "interfaces/multiplayer_lan.png";
+        public static final String MULTIPLAYER_BLUETOOTH = "interfaces/multiplayer_bluetooth.png";
 		public static final String STATUS   = "interfaces/status_pane.png";
 		public static final String MENU     = "interfaces/menu_pane.png";
 		public static final String MENU_BTN = "interfaces/menu_button.png";

@@ -56,14 +56,14 @@ public class MultiplayerTransportScene extends PixelScene {
         float rowStep = (panelHeight - 18f) / 3f;
 
         addChoice(Messages.get("internet_mode"), Messages.get("internet_mode_desc"),
-                Icons.get(Icons.ENTER), "INTERNET", null,
+                MultiplayerSceneStyle.transportIcon("INTERNET"), "INTERNET", null,
                 buttonX, panelY + 9f, buttonWidth, buttonHeight, buttonX, panelY + 9f + buttonHeight + 2f, buttonWidth);
-        addChoice(Messages.get("lan_mode_transport_only"), Messages.get("lan_mode_desc"),
-                Icons.get(Icons.DISPLAY), "LAN", "lan_authority_unavailable",
+        addChoice(Messages.get("lan_mode"), Messages.get("lan_mode_desc"),
+                MultiplayerSceneStyle.transportIcon("LAN"), "LAN", null,
                 buttonX, panelY + 9f + rowStep, buttonWidth, buttonHeight,
                 buttonX, panelY + 9f + rowStep + buttonHeight + 2f, buttonWidth);
-        addChoice(Messages.get("bluetooth_mode_transport_only"), Messages.get("bluetooth_mode_desc"),
-                Icons.get(Icons.PREFS), "BLUETOOTH", "bluetooth_authority_unavailable",
+        addChoice(Messages.get("bluetooth_mode"), Messages.get("bluetooth_mode_desc"),
+                MultiplayerSceneStyle.transportIcon("BLUETOOTH"), "BLUETOOTH", null,
                 buttonX, panelY + 9f + rowStep * 2f, buttonWidth, buttonHeight,
                 buttonX, panelY + 9f + rowStep * 2f + buttonHeight + 2f, buttonWidth);
     }
@@ -77,15 +77,15 @@ public class MultiplayerTransportScene extends PixelScene {
         float buttonHeight = 29f;
 
         addChoice(Messages.get("internet_mode"), Messages.get("internet_mode_desc"),
-                Icons.get(Icons.ENTER), "INTERNET", null,
+                MultiplayerSceneStyle.transportIcon("INTERNET"), "INTERNET", null,
                 x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
         x += cardWidth + gap;
-        addChoice(Messages.get("lan_mode_transport_only"), Messages.get("lan_mode_desc"),
-                Icons.get(Icons.DISPLAY), "LAN", "lan_authority_unavailable",
+        addChoice(Messages.get("lan_mode"), Messages.get("lan_mode_desc"),
+                MultiplayerSceneStyle.transportIcon("LAN"), "LAN", null,
                 x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
         x += cardWidth + gap;
-        addChoice(Messages.get("bluetooth_mode_transport_only"), Messages.get("bluetooth_mode_desc"),
-                Icons.get(Icons.PREFS), "BLUETOOTH", "bluetooth_authority_unavailable",
+        addChoice(Messages.get("bluetooth_mode"), Messages.get("bluetooth_mode_desc"),
+                MultiplayerSceneStyle.transportIcon("BLUETOOTH"), "BLUETOOTH", null,
                 x, buttonY, cardWidth, buttonHeight, x + 2f, buttonY + buttonHeight + 5f, cardWidth - 4f);
     }
 
@@ -97,7 +97,9 @@ public class MultiplayerTransportScene extends PixelScene {
             @Override
             protected void onClick() {
                 if (unavailableKey == null) {
+                    MultiplayerSetupScene.cancelPendingBluetoothSetupOperations();
                     MultiplayerSetupScene.selectedTransportType = transportType;
+                    MultiplayerSetupScene.isHost = true;
                     ShatteredPixelDungeon.switchScene(MultiplayerSetupScene.class);
                 } else {
                     showTransportBoundary(transportType, unavailableKey);
