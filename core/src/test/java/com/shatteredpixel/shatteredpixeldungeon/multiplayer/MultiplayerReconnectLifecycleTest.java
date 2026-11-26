@@ -455,6 +455,9 @@ public class MultiplayerReconnectLifecycleTest {
         Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
         Assert.assertEquals(1, host.sent.size());
         Assert.assertEquals(MessageType.CREATE_ROOM, host.sent.get(0).messageType);
+        Assert.assertFalse("A pending create blocks a repeated create", manager.createRoom());
+        Assert.assertFalse("A pending create blocks a conflicting join", manager.joinRoom());
+        Assert.assertEquals("No duplicate room entry is sent", 1, host.sent.size());
         Assert.assertTrue(host.sent.get(0).payloadJson.contains("COOP_DUNGEON"));
 
         manager.endSession();
@@ -465,6 +468,9 @@ public class MultiplayerReconnectLifecycleTest {
                 "{\"playerId\":\"guest-player\",\"sessionToken\":\"lifecycle-session-token-0002\",\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
         Assert.assertEquals(1, guest.sent.size());
         Assert.assertEquals(MessageType.JOIN_ROOM, guest.sent.get(0).messageType);
+        Assert.assertFalse("A pending join blocks a repeated join", manager.joinRoom());
+        Assert.assertFalse("A pending join blocks a conflicting create", manager.createRoom());
+        Assert.assertEquals("No duplicate room entry is sent", 1, guest.sent.size());
     }
 
     @Test

@@ -1050,13 +1050,13 @@ public class MultiplayerManager implements TransportCallback {
 
    public synchronized boolean createRoom() {
       if (!requirePlayableRoomMode()) return false;
-      return this.roomLifecycleVersion >= 1 && !this.roomMembership
+      return this.roomLifecycleVersion >= 1 && !this.roomMembership && !hasPendingRoomEntryOperation()
             ? this.sendRoomLifecycleOperation(MessageType.CREATE_ROOM,
                   "{\"gameMode\":\"" + this.currentGameMode.getModeName() + "\"}") : false;
    }
 
-   public boolean joinRoom() {
-      return this.roomLifecycleVersion >= 1 && !this.roomMembership ? this.sendRoomLifecycleOperation(MessageType.JOIN_ROOM, "{}") : false;
+   public synchronized boolean joinRoom() {
+      return this.roomLifecycleVersion >= 1 && !this.roomMembership && !hasPendingRoomEntryOperation() ? this.sendRoomLifecycleOperation(MessageType.JOIN_ROOM, "{}") : false;
    }
 
    public static String buildRoomReadyPayload(boolean ready, long seed, long sequence, String className, String heroStateJson) {

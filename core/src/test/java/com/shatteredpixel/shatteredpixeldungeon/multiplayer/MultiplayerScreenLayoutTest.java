@@ -15,7 +15,7 @@ public class MultiplayerScreenLayoutTest {
 
     @Test
     public void centeredButtonsStayInsideNarrowAndWideScreens() {
-        float[] widths = {135f, 160f, 240f, 360f, 480f};
+        float[] widths = {135f, 160f, 240f, 320f, 360f, 480f, 600f, 720f, 900f, 1280f};
         for (float screenWidth : widths) {
             float buttonWidth = MultiplayerScreenLayout.centeredButtonWidth(screenWidth, 190f);
             float x = MultiplayerScreenLayout.centeredX(screenWidth, buttonWidth);
@@ -35,7 +35,7 @@ public class MultiplayerScreenLayoutTest {
 
     @Test
     public void roleButtonsFitWithGapAndBalancedOuterMargins() {
-        float[] widths = {135f, 160f, 240f, 360f, 480f};
+        float[] widths = {135f, 160f, 240f, 320f, 360f, 480f, 600f, 720f, 900f, 1280f};
         for (float screenWidth : widths) {
             float gap = 6f;
             float buttonWidth = MultiplayerScreenLayout.roleButtonWidth(screenWidth, gap);
