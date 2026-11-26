@@ -17,9 +17,14 @@
 
 This repository is the Arabic Shattered Pixel Dungeon codebase with a multiplayer implementation under active development. It is not the Mineclonia project and does not share Mineclonia's architecture, translation process, scripts, or progress state.
 
-## Current continuation checkpoint — 2026-11-19
+## Current continuation checkpoint - 2026-11-25 - Phase 21-A local implementation
 
-Phase 14-A, 14-B1 and 14-B2 are closed. Phase 14-B3 Android connectivity/session code is locally verified, including a monitor-generation fence across Activity monitor teardown/restart. Latest forced Android build/test result: 172/172 JVM tests, 11 JUnit reports, zero failures/errors/skips, and Debug APK compilation SUCCESS. B3 and parent Phase 14 remain open until hosted Worker room-flow acceptance and an actual Android network/background runtime cycle are authorized and passed. No Emulator/ADB app run or hosted room test is claimed by this checkpoint. See `PHASE14-B3_ANDROID_NETWORK_RECOVERY.md` for the evidence and exact APK hash.
+Phase 20-B is committed locally at 38f6572b307792a0805912cf4380b816a1caa776. Phase 21-A source/test implementation is committed locally at 6c82c9d4622abea5ed0ed8eca2c9edda9a509352; the docs checkpoint is synchronized separately. The permitted branch is multiplayer-framework-core-14118577486727081892; no push/PR/merge/deploy or hosted exact-head CI is claimed.
+
+Phase 21-A updates transport/setup UI localization, Arabic-capable rendered text, mixed-direction identifiers and viewport-clamped control geometry. EN/AR multiplayer bundles have 125 unique keys with exact parity. Focused tests pass 10/10; forced test assembleDebug --rerun-tasks passes 58/58 Gradle tasks and 287 Core JVM tests across 29 reports, with zero failures/errors/skips. Debug APK: 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+
+Phase 20 remains open for lobby/world-sync/readiness. Phase 21-A is accepted only for local implementation and automated tests; no emulator/rendered UI or touch/safe-inset visual acceptance is claimed. Phase 21-B has not started and owns visual acceptance, navigation/cleanup, accessibility/focus and stale-state review. No Worker smoke or physical-device match is claimed. See PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md.
+
 ## 2. Product goal
 
 Deliver genuine multiplayer Shattered Pixel Dungeon gameplay on two or more devices. Participants should enter the same match and experience one coherent native SPD run rather than separate local games that merely exchange player coordinates.
@@ -75,7 +80,7 @@ The source tree contains client classes for Internet, LAN, and Bluetooth transpo
 
 That presence does not mean all features have passed end-to-end acceptance.
 
-### Current verified checkpoint — 2026-11-15 — Phase 11-B implementation and CI verified
+### Historical verified checkpoint — 2026-11-15 — Phase 11-B implementation and CI verified
 
 - Latest code/test SHA: `2574489ff25e6f1fedc1e21718161bc5a7a1b230`; exact-head CI [43731016036 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43731016036).
 - Phase 9 remains complete within its explicit fail-closed support boundary; Phase 10-A through 10-E remain closed for the accepted implementation/automated-acceptance scope.

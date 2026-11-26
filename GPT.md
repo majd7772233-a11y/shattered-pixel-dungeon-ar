@@ -1,18 +1,16 @@
-## ACTIVE PROJECT CHECKPOINT — 2026-11-25 (PHASE 20-B IMPLEMENTED LOCALLY; PHASE 20 REMAINS OPEN)
+## ACTIVE PROJECT CHECKPOINT - 2026-11-25 (PHASE 21-A IMPLEMENTED LOCALLY; PHASE 21-B NOT STARTED)
 
 - Repository: majd7772233-a11y/shattered-pixel-dungeon-ar. The only permitted branch is multiplayer-framework-core-14118577486727081892. Never create another branch or touch main.
-- Phase 20-B implementation commit: 5e8323b461bf8bb1a63041cc15af51593518d8d8. A separate documentation checkpoint commit follows. The branch is local-only and remains unpushed; it was 13 commits ahead of origin immediately after the implementation commit.
-- Internet setup now has explicit Host and Join choices. Host gets a fresh read-only eight-character room code and clipboard copy. Join gets validated code entry with the existing WndTextInput clipboard paste support. The CTA changes between Create Room and Join Room.
-- MultiplayerRoomCode canonicalizes to uppercase using Locale.ROOT and validates strict ASCII [A-Z0-9_-], length 3–32. InternetTransport uses that canonical identifier in the URL path so Worker Durable Object routing is case-consistent.
-- MultiplayerManager now preserves the server's correlated ERROR payload code. The setup screen maps not-found/full/not-joinable/already-exists/closed/invalid-code responses distinctly. Host code collisions or a closed room identity cause a new code to be generated and a manual retry prompt; join failures preserve the entered code.
-- EN/AR multiplayer bundles both contain 119 unique keys. No server protocol/schema/lifecycle source was changed; room existence and capacity remain server-authoritative. LAN/Bluetooth remain transport-only.
-- Final forced local command: gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks. PASS: BUILD SUCCESSFUL, 58/58 Gradle tasks, 277 Core JUnit tests / 26 XML reports / 0 failures, errors or skips.
-- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 35,278,404 bytes; SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
-- SDK was supplied only to the build process through ANDROID_HOME and ANDROID_SDK_ROOT pointing to C:\Users\Magd\AppData\Local\Android\Sdk; no local.properties was added.
-- No exact-head CI, deployment/live Worker smoke, emulator/ADB rendered UI, device clipboard test, LAN/Bluetooth pairing or physical two-device session is claimed. Full lobby/world-sync/readiness and RTL/layout remain open. Phase 21 was not started.
-- Hero.java, Mob.java and WorldSnapshot.java remain untouched.
-- Next: continue the remaining Phase 20 lobby/world-sync/readiness and visually verify host/join in a later authorized device/emulator phase. Do not skip to Phase 21 or 22.
-- WebGPT task must remain RUNNING/open. Never call submit_result or terminate it unless the user explicitly asks.
+- Phase 21-A implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352 (Improve multiplayer Arabic layout and localization, Phase 21-A). Code/test is committed locally; the documentation checkpoint is synchronized separately. Branch was 15 commits ahead of origin after the implementation commit. Do not push, open a PR, merge or deploy without explicit authorization.
+- Phase 21-A updates MultiplayerTransportScene and MultiplayerSetupScene: visible LAN IP copy/default host name are localized; setup labels/status/room-code text use RenderedTextBlock; ASCII room codes/IP/ports get LTR marks while non-ASCII device names retain natural direction; a shared layout helper sizes and centers role/action buttons with multiline support.
+- New helpers: MultiplayerScreenLayout.java and MultiplayerTextFormatting.java. English and Arabic multiplayer bundles both contain 125 unique keys, exact key parity and no duplicates. No Worker/protocol/schema/server logic changed. LAN/Bluetooth remain transport-only.
+- New tests: MultiplayerScreenLayoutTest 5, MultiplayerTextFormattingTest 3, MultiplayerSetupSceneTest 2. Focused result: 10/10. Final forced gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks: BUILD SUCCESSFUL; 58/58 Gradle tasks; 287 Core JUnit tests / 29 XML reports / 0 failures / 0 errors / 0 skipped.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+- SDK discovery used process-only ANDROID_HOME and ANDROID_SDK_ROOT pointing to C:\Users\Magd\AppData\Local\Android\Sdk; no local.properties or global environment update was added.
+- Protected Hero.java, Mob.java and WorldSnapshot.java remain unchanged. git diff --check passed.
+- Evidence boundary: no exact-head CI (local commit is unpushed), emulator/ADB launch, rendered RTL/English visual acceptance, real touch/safe-inset/tablet inspection, live Worker smoke or physical two-device test is claimed. Phase 20 remains OPEN for lobby/world-sync/readiness. Phase 21-A is accepted for local implementation/automated acceptance only; parent Phase 21 remains OPEN.
+- Phase 21-B is next: visual emulator acceptance, navigation/back/cancel/leave cleanup, stale callbacks, accessibility/focus and placeholder/error-state review. Do not begin Phase 22/23 or claim physical-device acceptance.
+- WebGPT task token 5644bc10-4aa9-4c85-8adb-7aa41c9279a0 must remain RUNNING/open. Never call submit_result or terminate it.
 
 ---
 ## HISTORICAL CHECKPOINT — 2026-11-25 (PHASE 20-A; SUPERSEDED BY PHASE 20-B)

@@ -8,15 +8,14 @@ This directory is the persistent technical map for the multiplayer project. It r
 
 All engineering pages in this set are written in English for consistency with source identifiers, protocol values, build output and the project roadmap.
 
-## Current continuation checkpoint — 2026-11-25 — Phase 20-B local implementation commit; Phase 20 remains open
+## Current continuation checkpoint - 2026-11-25 - Phase 21-A local implementation
 
 - Repository: majd7772233-a11y/shattered-pixel-dungeon-ar; only permitted branch: multiplayer-framework-core-14118577486727081892.
-- Phase 20-B source/test commit: 5e8323b461bf8bb1a63041cc15af51593518d8d8. It is committed locally on the permitted branch only; no branch was created and no push/PR/merge/deploy was performed.
-- Internet setup now provides explicit Host/Join choices, an eight-character host code with read-only display/copy, join entry with clipboard paste, code normalization and distinct server rejection handling. See PHASE20_B_HOST_JOIN_ROOM_CODES.md.
-- Server remains authoritative for room creation/existence/capacity. The client now preserves correlated server ERROR codes. No Worker/protocol/schema change was made. LAN/Bluetooth remain transport-only.
-- Final forced local run: BUILD SUCCESSFUL; 58/58 Gradle tasks; 277 Core JUnit tests in 26 XML reports; zero failures/errors/skips. APK: 35,278,404 bytes, SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
-- No exact-head CI, hosted service smoke, emulator/ADB UI inspection, device clipboard verification, LAN/Bluetooth pairing or two-device playtest is claimed. Phase 20 still has lobby/world-sync/readiness acceptance remaining; Phase 21 RTL/layout is untouched.
-- Protected Hero.java, Mob.java and WorldSnapshot.java remain unchanged. Continue from the implementation commit on the same branch only.
+- Phase 21-A implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352, local only. No push, PR, merge, deployment or exact-head CI is claimed.
+- The transport/setup screens now use localized EN/AR IP/default-host copy, RenderedTextBlock for Arabic-capable dynamic labels, safe LTR marks for ASCII identifiers, and clamped responsive horizontal button geometry. English/Arabic resources both contain 125 unique keys with exact parity.
+- Forced full local run: BUILD SUCCESSFUL; 58/58 Gradle tasks; 287 Core JUnit tests in 29 XML reports; zero failures/errors/skips. APK: 35,279,728 bytes, SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+- No exact-head CI, emulator/ADB rendered UI, touch/safe-inset/tablet visual acceptance, Worker smoke, LAN/Bluetooth pairing or physical two-device test is claimed. Phase 20 remains open; Phase 21-A is accepted for local implementation/tests only; Phase 21-B has not started.
+- Protected Hero.java, Mob.java and WorldSnapshot.java remain unchanged. Continue on the same branch only.
 
 ## Reading order
 
@@ -41,6 +40,7 @@ All engineering pages in this set are written in English for consistency with so
 19. PHASE19_B_SURVIVAL_AUTHORITATIVE_RUN.md - closed Survival lifecycle-v1 contract and local acceptance.
 20. PHASE20_A_SETUP_CONNECTION_GATE.md - truthful transport availability and authenticated authoritative-room handoff.
 21. PHASE20_B_HOST_JOIN_ROOM_CODES.md - Internet host/join controls, canonical room codes, server error feedback and local test evidence.
+22. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
 
 ## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 
@@ -215,3 +215,11 @@ Phase 17-B defines Ankh-based revival, spectator restrictions, voluntary-leave/r
 - Phase 19-B: full authoritative Survival run - not started.
 
 The parent Phase 19 remains open; Survival is recognized for legacy recovery but is not playable until 19-B passes its full acceptance gate.
+
+
+## Phase 21 - Localization, RTL/layout, navigation and cleanup
+
+- Phase 21-A: PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - local implementation and automated acceptance are complete at the documented boundary.
+- Phase 21-B: not started; owns emulator-visible Arabic/English layout, safe-inset/touch/modal acceptance, navigation/back/cancel/leave cleanup, accessibility/focus and stale-placeholder review.
+
+Phase 20 lobby/world-sync/readiness remains open. Phase 21-A does not claim a visually accepted lobby or complete the parent Phase 21.

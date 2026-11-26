@@ -1,3 +1,15 @@
+## Phase 21-A local Android/Core verification - 2026-11-25
+
+- Branch: multiplayer-framework-core-14118577486727081892; implementation commit 6c82c9d4622abea5ed0ed8eca2c9edda9a509352. Source and docs remain local/unpushed; no hosted exact-head Actions result is claimed.
+- Command: gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks.
+- Result: BUILD SUCCESSFUL; 58/58 actionable Gradle tasks executed.
+- Core JUnit: 287 tests / 29 XML reports / zero failures / zero errors / zero skipped.
+- Focused Phase 21-A: layout 5/5, mixed-direction formatter 3/3 and setup IPv4 validation 2/2; 10/10 total.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+- SDK discovery used process-only ANDROID_HOME/ANDROID_SDK_ROOT pointing at the configured local SDK; no local.properties or machine-wide environment change was added.
+- git diff --check passed. EN/AR multiplayer bundles have 125 unique keys each with exact parity. No Worker/protocol/server source changed.
+- This is local JVM/build evidence only. It does not prove rendered UI, Android touch/safe-inset behavior, a live Worker room, LAN/Bluetooth pairing or a physical two-device session. Emulator-visible RTL/English and cleanup acceptance remain Phase 21-B.
+
 ## Phase 18 current-scope closeout verification - 2026-11-25
 
 - Branch: `multiplayer-framework-core-14118577486727081892`. Source/test baseline: `b4b08daf9a899791c1d4bb884f33583191139f37`; the documentation closeout remains local and unpushed. No hosted exact-head CI result is claimed.

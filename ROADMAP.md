@@ -1019,22 +1019,42 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - The UI never presents a transport connection as a playable match.
 - Every advertised action leads to a real supported operation or an explicit explanation.
 
-## Phase 21 — Localization, RTL/Layout, Navigation and Cleanup
+## Phase 21 - Localization, RTL/Layout, Navigation and Cleanup
 
-**Priority:** P1 · **Dependencies:** Phase 20.
+**Priority:** P1 - **Dependencies:** Phase 20. Phase 21 is split into two ordered slices. The unfinished Phase 20 lobby/world-readiness work remains independently OPEN; Phase 21-A is limited to setup/transport UI foundations that can be implemented and tested without claiming lobby completion.
 
-### Work items
-- [ ] Replace hardcoded new multiplayer text with localized resource keys and verify Arabic and English resources.
-- [ ] Audit Arabic RTL, long room codes, IP addresses, error messages, touch targets, safe insets, portrait/landscape and phone/tablet layouts.
-- [ ] Verify the lobby and reconnect screens visually on the emulator across Arabic/RTL and English, including touch targets and modal transitions.
-- [ ] Make back/cancel/leave actions clean up transport, listeners, pending requests, timers, session membership and authority state.
-- [ ] Check empty/loading/error/retry states, accessibility labels and focus order where supported by the UI framework.
-- [ ] Remove fake/placeholder maps, dummy mobs, stale remote heroes and fabricated success messages from user-visible match states; show actionable failure details.
+### Phase 21-A - Bilingual copy, mixed-direction text and responsive setup layout
 
-### Acceptance criteria
-- UI text and states remain legible in Arabic/RTL and English on supported layouts.
-- Leaving or cancelling does not leak sockets, listeners or room membership.
-- No known false-success or stale-placeholder path remains in the multiplayer setup flow.
+**Status:** LOCAL IMPLEMENTATION AND AUTOMATED ACCEPTANCE PASS on 6c82c9d4622abea5ed0ed8eca2c9edda9a509352. Rendered emulator/device acceptance is deliberately left to 21-B; parent Phase 21 remains OPEN.
+
+- [x] Replace visible hardcoded LAN IP dialog/label and default LAN host display copy with English/Arabic resource keys.
+- [x] Use RenderedTextBlock for multiplayer setup titles, dynamic LAN/Bluetooth status/selection labels and room-code text so the existing Arabic shaping, BiDi, wrapping and RTL alignment path is used.
+- [x] Preserve left-to-right display for ASCII room codes, IPv4 addresses and ports without forcing non-ASCII device names out of their natural direction.
+- [x] Clamp setup/transport horizontal margins, role-button widths, centered button widths and positions to the virtual viewport; allow multiline button labels on narrow layouts.
+- [x] Add pure JVM geometry tests across 135/160/240/360/480 virtual widths, mixed-direction text tests and IPv4 validation tests.
+- [x] Verify English/Arabic resource bundles have 125 unique keys each, exact key parity and no duplicates.
+- [x] Run the forced full Android/Core suite: test assembleDebug --rerun-tasks - 58/58 Gradle tasks; 287 JUnit tests / 29 XML reports / zero failures, errors or skips. Debug APK 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+- [ ] Perform rendered emulator/device visual acceptance, real touch-target and safe-inset review, and portrait/landscape/tablet inspection. This belongs to 21-B, not the headless/JVM result above.
+
+Implementation/evidence: docs/multiplayer/PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md.
+
+### Phase 21-B - Navigation, cleanup, accessibility and visual acceptance
+
+**Status:** NOT STARTED.
+
+- [ ] Verify multiplayer transport/setup/lobby/reconnect screens visually in Arabic/RTL and English, including room codes, IPv4/ports, long error/status text, touch targets, safe insets, portrait/landscape and phone/tablet layouts.
+- [ ] Audit modal transitions and back/cancel/leave actions. Clean up transports, discovery/listeners, pending operations, timers and session membership without hiding authoritative server state.
+- [ ] Add lifecycle/state regressions for stale callbacks, duplicate navigation, cancellation during discovery/connect/join and retry after failure.
+- [ ] Check empty/loading/error/retry states, and accessibility labels/focus order where the current UI framework supports them.
+- [ ] Audit lobby/gameplay presentation for fake/placeholder maps, dummy mobs, stale remote heroes and fabricated success messages; keep actionable failures and authoritative state visible.
+- [ ] Run emulator/in-app navigation and reconnect/exit acceptance for the full host/join/lobby flow without treating emulator acceptance as a physical two-device test.
+
+### Phase 21 acceptance criteria
+
+- [ ] UI text/states remain legible and directionally correct in Arabic/RTL and English on the supported rendered layouts.
+- [ ] Leaving or cancelling does not leak sockets, listeners, timers, pending operations or room membership.
+- [ ] No known false-success or stale-placeholder path remains in the multiplayer setup/lobby flow.
+- [ ] Exact visual/runtime evidence is recorded separately from local JVM/build evidence; emulator success is not claimed as physical-device acceptance.
 
 ## Phase 22 — Automated End-to-End Verification and Deployed-Service Preflight
 

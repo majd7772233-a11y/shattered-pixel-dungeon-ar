@@ -10,7 +10,7 @@ All paths are repository-relative. Reopen each source file at the active branch 
 
 Base path: core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/
 
-The audited tree contains 42 Java files after the Phase 15A/15B LAN transport and discovery split:
+The audited multiplayer package contains 53 Java files at the Phase 21-A checkpoint:
 
 | File | Responsibility observed in source | Related components / change impact |
 |---|---|---|
@@ -35,6 +35,8 @@ The audited tree contains 42 Java files after the Phase 15A/15B LAN transport an
 | MultiHeroManager.java | Gets all active Heroes and nearest Hero for native behavior. | Dungeon, local Hero, remote Hero registry and Mob AI target selection. |
 | MultiplayerActionDispatcher.java | Native Hero action hook and supported NPC/pickup/movement/pit-fall dispatch. | Hero, NetworkActionType, MultiplayerManager, Worker validators. |
 | MultiplayerManager.java | Client session singleton, transport/reconnect lifecycle, room operations, sticky lifecycle gate, player/hero registry, sequence/resync, action sends and native level publication. | Broad client integration impact; room operations and local snapshot readiness must remain distinct and be regression-tested. |
+| MultiplayerScreenLayout.java | Display-independent horizontal margins, content widths, centered button geometry and paired Host/Join button sizing for the virtual viewport. | Keep calculations pure and JVM-tested across narrow and wide virtual widths; this is geometry evidence, not rendered emulator acceptance. |
+| MultiplayerTextFormatting.java | Direction helper for ASCII room codes, IPv4 addresses and ports; Unicode/non-ASCII names remain unwrapped. | Apply LTR marks only to ASCII identifiers; do not force Arabic device names into an LTR base direction. |
 | RoomLobbyState.java | Validated authoritative ROOM_STATE roster and revision shared by the lobby UI. | Keep parsing fail-closed; validate member count/capacity, unique IDs, owner identity and allReady consistency. |
 | RoomMemberInfo.java | Immutable client-side room roster member data. | Do not treat roster state as local native snapshot application or infer authority from display data. |
 | MultiplayerRunProgress.java | Serialize/validate/restore run progression: statistics, catalog, badges, generator/limited drops, rooms, ring identification, chapters, generated levels, dropped items and quickslot placeholders. | Snapshot/reconnect persistence; preserve native Bundle semantics. |
@@ -73,9 +75,9 @@ These files are outside the multiplayer package but part of the feature.
 | core/.../levels/Level.java | Native Level metadata export/restore and branch-level integration. | Geometry, metadata, custom visuals, respawner and floor progression affect snapshots. |
 | core/.../Dungeon.java | Seed, run and level lifecycle are central despite no direct MultiplayerManager reference in inspected Dungeon.java. | Initialization, seed timing, depth/branch, save/load and switchLevel affect full session. |
 | core/.../scenes/TitleScene.java | Multiplayer entry navigation. | Entry visibility, localization, scene navigation. |
-| core/.../scenes/MultiplayerTransportScene.java | Internet/LAN/Bluetooth selection. | Visible availability and labels must match verified status. |
+| core/.../scenes/MultiplayerTransportScene.java | Internet/LAN/Bluetooth selection with localized title and viewport-clamped multiline action buttons (Phase 21-A). | Visible availability/labels must match verified status; emulator touch/safe-inset inspection remains Phase 21-B. |
 | core/.../multiplayer/MultiplayerConnectionFlow.java | Pure setup policy for supported authoritative transport and lifecycle-v1 room confirmation. | Keep raw transport, authenticated session, room membership, retry and terminal failure distinct; only ROOM_CONFIRMED may advance to HeroSelect. |
-| core/.../scenes/MultiplayerSetupScene.java | Transport construction, Internet host/client selection, room/IP defaults, LAN discovery/manual IP, Bluetooth discovery/picker and session start. | Phase 20-A now shows localized connection states, blocks duplicate starts, cleans a pending session on early exit, and waits for lifecycle-v1 room membership before HeroSelect. LAN/Bluetooth are transport-only until they implement authoritative room/readiness/MATCH_START. |
+| core/.../scenes/MultiplayerSetupScene.java | Transport construction, Internet host/join room codes, localized LAN IP input, LAN discovery/manual IP, Bluetooth discovery/picker and session start. | Phase 20-A/20-B supply the authoritative connection gate and host/join codes. Phase 21-A uses RenderedTextBlock for Arabic/BiDi-capable text and clamps buttons/labels to the virtual viewport; visual, navigation and cleanup acceptance remains Phase 21-B. LAN/Bluetooth remain transport-only. |
 | core/.../scenes/HeroSelectScene.java | Applies authoritative seed before native run generation. | Preserve ordering relative to Dungeon generation when startup changes. |
 | core/.../scenes/GameScene.java | Publishes current level/LEVEL_READY, ticks `WndMultiplayerLobby`, and gates native turns/cell input until authoritative PLAYING. | Render-thread safety, scene recreation, FOV, map visuals, snapshot publication and gameplay gating. |
 | core/.../windows/WndMultiplayerLobby.java | In-game room modal: roster/readiness, host Start/readiness reset, Leave, connection errors and retry/exit state. | Keep every action bound to manager requests and authoritative roster state; do not make client display state authoritative. |

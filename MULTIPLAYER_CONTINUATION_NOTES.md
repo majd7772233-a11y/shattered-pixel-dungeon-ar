@@ -1,17 +1,17 @@
-# Current continuation checkpoint — 2026-11-25 (Phase 20-B implementation commit; local acceptance)
+# Current continuation checkpoint - 2026-11-25 (Phase 21-A implementation and local acceptance)
 
-**Repository:** majd7772233-a11y/shattered-pixel-dungeon-ar
-**Only working branch:** multiplayer-framework-core-14118577486727081892
-**Phase 20-B implementation commit:** 5e8323b461bf8bb1a63041cc15af51593518d8d8
-**WebGPT task:** keep token 6764c9ea-0527-477e-9242-e63e75eedfbf RUNNING/open. Do not submit_result or terminate it.
+Repository: majd7772233-a11y/shattered-pixel-dungeon-ar
+Only working branch: multiplayer-framework-core-14118577486727081892
+Phase 21-A implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352
+WebGPT task: keep token 5644bc10-4aa9-4c85-8adb-7aa41c9279a0 RUNNING/open. Do not submit_result or terminate it.
 
-Phase 20-B adds explicit Internet Host/Join selection, host code generation/display/copy, join code input with clipboard paste, shared canonical uppercase room-code validation and distinct server-authoritative rejection messages. The client now preserves actual error codes from correlated ERROR payloads. Host room collisions/closed identifiers generate a replacement code for a manual retry; join failures retain the entered code.
+Phase 21-A replaces remaining visible hardcoded LAN IP labels/dialog/default host name with EN/AR resources; moves setup dynamic labels from Latin-only BitmapText to RenderedTextBlock; preserves LTR presentation for ASCII room codes/IP/ports without forcing Unicode device names; and adds viewport-bounded button/layout calculations for narrow and wide virtual widths. Resource bundles have 125 unique keys each with exact parity and no duplicates.
 
-Final full local acceptance: forced Gradle test assembleDebug passed (58/58 tasks); Core JVM results are 277 tests across 26 reports, zero failures/errors/skips. Debug APK: 35,278,404 bytes; SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
+Focused regressions: 10/10. Final forced Gradle command gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks: BUILD SUCCESSFUL, 58/58 tasks, 287 Core JVM tests / 29 XML reports / zero failures, errors or skipped tests. Debug APK 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
 
-No exact-head CI, Worker deployment/live service smoke, emulator/ADB UI, clipboard-on-device, LAN/Bluetooth pairing or physical multi-device test is claimed. Server code/schema was not changed. Server remains authoritative for room existence and capacity. LAN/Bluetooth remain transport-only. Full lobby/world-sync/readiness and Phase 21 RTL/layout remain open.
+No exact-head CI, emulator/ADB rendered UI, physical touch/safe-inset/tablet acceptance, live Worker smoke, LAN/Bluetooth pairing or physical two-device match is claimed. Phase 20 remains open for lobby/world-sync/readiness. Phase 21-A is complete only for its local implementation and automated acceptance scope; Phase 21-B has not started and owns rendered visual checks, navigation/cleanup, accessibility/focus and stale-placeholder/error-state review. Parent Phase 21 remains open.
 
-Keep the same branch only. No push, PR, merge, deploy, new branch, main modification, fetch/reset/rebase, or history rewrite without explicit user authorization.
+Keep the same permitted branch only. No push, PR, merge, deploy, new branch, main modification, fetch/reset/rebase, or history rewrite without explicit user authorization.
 
 ---
 # Current continuation checkpoint — 2026-11-19 (Phase 14-B3 callback fencing; app/runtime tests deferred)

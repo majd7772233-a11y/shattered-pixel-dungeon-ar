@@ -1,6 +1,19 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## Phase 21-A - Localization, RTL identifiers and responsive setup geometry
+
+Implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352 (local only).
+
+- MultiplayerScreenLayoutTest.java: 5 tests cover bounded margins and centered geometry across virtual widths 135, 160, 240, 360 and 480; preferred button width; role-button spacing; tiny/invalid dimensions.
+- MultiplayerTextFormattingTest.java: 3 tests cover LTR marks on ASCII identifiers, natural Unicode/Arabic device-name direction and null/empty input.
+- MultiplayerSetupSceneTest.java: 2 tests cover strict IPv4 acceptance/rejection including trim, octet boundaries, malformed address count and invalid host text.
+- Focused Phase 21-A run: 10/10 tests, zero failures/errors/skips.
+- Forced full local gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks: 58/58 actionable Gradle tasks, BUILD SUCCESSFUL; 287 Core JUnit tests / 29 XML reports / 0 failures / 0 errors / 0 skipped. Debug APK 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+- English/Arabic multiplayer resource bundles contain 125 unique keys each, exact key-set parity and no duplicates. No Worker/server/protocol/schema source changed.
+- Local automated evidence only. No exact-head CI, emulator/ADB rendered UI, touch/safe-inset/tablet acceptance, LAN/Bluetooth pairing or physical-device match is claimed. Those visual/navigation/cleanup acceptance items are Phase 21-B.
+
+
 > Gameplay/test baseline: bc6c46b03fee040ff20311adb473b19ff78e9bb7; exact gameplay/test CI [43472587588 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43472587588).
 > Phase 10-A protocol contract SHA: d8938190960af64d6efc70f4625a7411bfa3b7de; exact-head CI [43485367695 — all three jobs passed](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/43485367695). Counts distinguish source declarations from mirrored CI executions. This is not a formal security certification or physical-device result. Always inspect the live branch HEAD and exact-head CI before future edits.
 
