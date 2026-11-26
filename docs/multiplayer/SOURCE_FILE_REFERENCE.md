@@ -114,8 +114,10 @@ The package has 49 Java files at the Phase16B local-acceptance checkpoint:
 | MultiHeroManager.java | Native Hero enumeration/nearest-hero helper |
 | MultiplayerActionDispatcher.java | Native Hero action dispatch bridge |
 | MultiplayerManager.java | Client session/reconnect, lifecycle gate, room operations, sequence, identities and publication |
+| MultiplayerLobbyBackAction.java | Pure policy for safe lobby Back behavior and pending/disconnected room flows |
+| MultiplayerSceneStyle.java | Shared animated title background, IconTitle, native Chrome frames and captions for multiplayer scenes |
 | MultiplayerScreenLayout.java | Pure virtual-viewport horizontal margins, centered control sizing and role-button geometry |
-| MultiplayerTextFormatting.java | ASCII-only LTR marking for room codes/IP/ports; preserves non-ASCII names |
+| MultiplayerTextFormatting.java | Keeps protocol identifiers free of visible BiDi control glyphs; RenderedTextBlock handles mixed-direction layout |
 | RoomLobbyState.java | Validated authoritative ROOM_STATE roster and revision for the lobby |
 | RoomMemberInfo.java | Immutable member identity/class/state/readiness/connectivity model |
 | MultiplayerRunProgress.java | Run progress state serialization/restore |
@@ -164,8 +166,8 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | levels/Level.java | Native world geometry, metadata, respawner, terrain and floor fall behavior |
 | Dungeon.java | Run seed, generation, depth and floor lifecycle; seed is injected before generation through HeroSelectScene |
 | scenes/TitleScene.java | Multiplayer entry point |
-| scenes/MultiplayerTransportScene.java | Localized transport selector with responsive multiline controls |
-| scenes/MultiplayerSetupScene.java | Internet host/join room codes, Arabic-capable setup/status labels, responsive controls, LAN endpoint/discovery and Bluetooth peer setup/session start |
+| scenes/MultiplayerTransportScene.java | Shared game-menu visual system; responsive portrait cards and three-column landscape transport selector |
+| scenes/MultiplayerSetupScene.java | Shared game background/header/Chrome room setup; responsive role/code/copy/start controls, localized hints, LAN/Bluetooth discovery and lifecycle cleanup |
 | scenes/HeroSelectScene.java | Applies the authoritative seed before native game creation |
 | scenes/GameScene.java | Publishes current native level, ticks the lobby and gates native turns/cell input until PLAYING |
 | windows/WndMultiplayerLobby.java | In-game lifecycle lobby: authoritative roster/readiness, owner Start/readiness reset, Leave and reconnect/failure exit |

@@ -1,6 +1,17 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## Phase 21-B - Multiplayer visuals, navigation and lifecycle regressions
+
+Implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushed).
+
+- `MultiplayerLobbyBackActionTest.java`: covers Back for an idle connected room member, duplicate in-flight operation suppression, pending room entry cancellation, authenticated but not-yet-joined teardown, failed session exit, disconnected confirmed member exit, error-driven teardown and idle/no-session no-op behavior.
+- `MultiplayerReconnectLifecycleTest.java`: regression that a callback captured from an old session generation cannot restore room membership, active state or roster after `endSession()`.
+- `ArabicHandlerTest.java`: verifies BiDi formatting controls are removed after visual ordering while ZWJ/ZWNJ survive unchanged.
+- `MultiplayerTextFormattingTest.java`: verifies visible room codes/endpoints contain no unsupported directional glyph controls.
+- Latest full Core result: 299 tests / 30 XML reports / 0 failures / 0 errors / 0 skipped. Gradle `test assembleDebug` BUILD SUCCESSFUL; 58 actionable tasks. Details and emulator boundaries: `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
+- Rendered UI checks were manual on Pixel_7_Pro emulator for Arabic transport/setup Host/Join in portrait and forced landscape. These checks are not automated screenshot assertions and do not claim English/tablet/physical device or real network room acceptance.
+
 ## Phase 21-A - Localization, RTL identifiers and responsive setup geometry
 
 Implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352 (local only).

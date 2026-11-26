@@ -1,17 +1,22 @@
-# Current continuation checkpoint - 2026-11-25 (Phase 21-A implementation and local acceptance)
+# Current continuation checkpoint - 2026-11-26 (Phase 21-B visual redesign and lifecycle work partially accepted)
 
 Repository: majd7772233-a11y/shattered-pixel-dungeon-ar
 Only working branch: multiplayer-framework-core-14118577486727081892
-Phase 21-A implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352
-WebGPT task: keep token 5644bc10-4aa9-4c85-8adb-7aa41c9279a0 RUNNING/open. Do not submit_result or terminate it.
+Phase 21-B source commit: 7e1509691c0da232224fc8e2f2aec253637bb39a (local/unpushed; based on 4a2208597897e403ff364024b8a46bbff6de30de)
+WebGPT task: keep token e1dbc355-0437-4f6b-8293-e2b0bd51dcc4 RUNNING/open. Never submit_result or terminate.
 
-Phase 21-A replaces remaining visible hardcoded LAN IP labels/dialog/default host name with EN/AR resources; moves setup dynamic labels from Latin-only BitmapText to RenderedTextBlock; preserves LTR presentation for ASCII room codes/IP/ports without forcing Unicode device names; and adds viewport-bounded button/layout calculations for narrow and wide virtual widths. Resource bundles have 125 unique keys each with exact parity and no duplicates.
+Phase 21-B is now partially implemented locally. The transport/setup screens use the same animated TitleBackground, IconTitle and native Chrome panel/button language used by the rest of the game. The transport selector has portrait stacked cards and a three-column landscape layout. Room setup has a coherent framed layout, compact centered landscape mode, inline room-code/copy row, host/join-specific guidance and no empty connection-status frame. LAN/Bluetooth remain explicitly unavailable for authoritative rooms; Internet remains the supported lifecycle-v1 room transport.
 
-Focused regressions: 10/10. Final forced Gradle command gradlew.bat test assembleDebug --no-daemon --console=plain --rerun-tasks: BUILD SUCCESSFUL, 58/58 tasks, 287 Core JVM tests / 29 XML reports / zero failures, errors or skipped tests. Debug APK 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+Lifecycle work carried into this checkpoint includes a tested lobby Back policy, pending room-entry cancellation, LEAVE-before-teardown ordering, stale callback fencing, discovery/transport cleanup and multiplayer session cleanup on exit/menu paths. Arabic BiDi control characters are stripped only after layout/reordering, with ZWJ/ZWNJ preserved. Do not insert unsupported direction marks into bitmap-font visible text.
 
-No exact-head CI, emulator/ADB rendered UI, physical touch/safe-inset/tablet acceptance, live Worker smoke, LAN/Bluetooth pairing or physical two-device match is claimed. Phase 20 remains open for lobby/world-sync/readiness. Phase 21-A is complete only for its local implementation and automated acceptance scope; Phase 21-B has not started and owns rendered visual checks, navigation/cleanup, accessibility/focus and stale-placeholder/error-state review. Parent Phase 21 remains open.
+Latest local validation: `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel` => BUILD SUCCESSFUL; 58 actionable tasks (10 executed, 48 up-to-date); 299 Core tests / 30 XML reports / 0 failures, errors or skipped tests. EN/AR multiplayer resources: 132 keys each, exact parity, no duplicates. `git diff --check` passes.
 
-Keep the same permitted branch only. No push, PR, merge, deploy, new branch, main modification, fetch/reset/rebase, or history rewrite without explicit user authorization.
+APK: android/build/outputs/apk/debug/android-debug.apk; 37,077,213 bytes; SHA-256 3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683.
+
+Emulator: Pixel_7_Pro / emulator-5554. Arabic transport/setup portrait and forced-landscape layouts plus Host/Join states were inspected. The emulator size/rotation overrides were reset. Not done: English rendered acceptance, tablet, thorough touch/focus/screen-reader review, full lobby/reconnect/live-service flow, Worker smoke, LAN/Bluetooth pairing or physical multi-device test.
+
+Protected Hero.java, Mob.java and WorldSnapshot.java remain unchanged. Phase 20 remains OPEN. Parent Phase 21 remains OPEN and Phase 21-B is PARTIAL. Next: commit the synchronized Phase 21-B documentation locally, re-check branch/status and exact source SHA, then continue the remaining English/tablet/accessibility/lobby/service acceptance gaps in this same phase. Do not push/PR/merge/deploy.
+---
 
 ---
 # Current continuation checkpoint — 2026-11-19 (Phase 14-B3 callback fencing; app/runtime tests deferred)

@@ -8,14 +8,14 @@ This directory is the persistent technical map for the multiplayer project. It r
 
 All engineering pages in this set are written in English for consistency with source identifiers, protocol values, build output and the project roadmap.
 
-## Current continuation checkpoint - 2026-11-25 - Phase 21-A local implementation
+## Current continuation checkpoint - 2026-11-26 - Phase 21-B partial visual/lifecycle acceptance
 
 - Repository: majd7772233-a11y/shattered-pixel-dungeon-ar; only permitted branch: multiplayer-framework-core-14118577486727081892.
-- Phase 21-A implementation commit: 6c82c9d4622abea5ed0ed8eca2c9edda9a509352, local only. No push, PR, merge, deployment or exact-head CI is claimed.
-- The transport/setup screens now use localized EN/AR IP/default-host copy, RenderedTextBlock for Arabic-capable dynamic labels, safe LTR marks for ASCII identifiers, and clamped responsive horizontal button geometry. English/Arabic resources both contain 125 unique keys with exact parity.
-- Forced full local run: BUILD SUCCESSFUL; 58/58 Gradle tasks; 287 Core JUnit tests in 29 XML reports; zero failures/errors/skips. APK: 35,279,728 bytes, SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
-- No exact-head CI, emulator/ADB rendered UI, touch/safe-inset/tablet visual acceptance, Worker smoke, LAN/Bluetooth pairing or physical two-device test is claimed. Phase 20 remains open; Phase 21-A is accepted for local implementation/tests only; Phase 21-B has not started.
-- Protected Hero.java, Mob.java and WorldSnapshot.java remain unchanged. Continue on the same branch only.
+- Phase 21-B source implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushed), based on the Phase 21-A documentation checkpoint `4a2208597897e403ff364024b8a46bbff6de30de`. This page and the matching documentation updates are a separate local docs commit. No push, PR, merge, deployment or exact-head CI is claimed.
+- Redesigned transport/setup scenes use the animated TitleBackground, IconTitle, native Chrome styling and portrait/landscape-specific layouts. Room setup includes role-specific localized guidance and a responsive room code/copy row. LAN/Bluetooth remain visibly transport-only; Internet remains the only authoritative lifecycle-v1 room path.
+- Lifecycle changes cover lobby Back/Leave, pending room-entry cancellation, stale callbacks, scene resource cleanup and session cleanup on game/menu exits. BiDi controls are removed before bitmap glyph rendering; ZWJ/ZWNJ are preserved.
+- Local Android/Core result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 299 tests / 30 JUnit XML reports / 0 failures/errors/skips. EN/AR resources: 132 keys each, exact parity. APK 37,077,213 bytes; SHA-256 `3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683`.
+- Arabic transport/setup/Host/Join screens inspected on Pixel_7_Pro emulator in portrait and forced landscape. English, tablet, full accessibility/focus/touch audit, server-backed lobby/reconnect, Worker smoke, LAN/Bluetooth pairing and physical two-device testing remain unverified. Phase 20 stays OPEN; Phase 21-B and parent Phase 21 remain OPEN (partial only).
 
 ## Reading order
 
@@ -41,6 +41,7 @@ All engineering pages in this set are written in English for consistency with so
 20. PHASE20_A_SETUP_CONNECTION_GATE.md - truthful transport availability and authenticated authoritative-room handoff.
 21. PHASE20_B_HOST_JOIN_ROOM_CODES.md - Internet host/join controls, canonical room codes, server error feedback and local test evidence.
 22. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
+23. PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md - shared game-menu styling, portrait/landscape visual acceptance, Back/Leave lifecycle cleanup, tests and remaining acceptance gaps.
 
 ## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 

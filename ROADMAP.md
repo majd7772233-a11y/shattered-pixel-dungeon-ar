@@ -1034,20 +1034,28 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - [x] Add pure JVM geometry tests across 135/160/240/360/480 virtual widths, mixed-direction text tests and IPv4 validation tests.
 - [x] Verify English/Arabic resource bundles have 125 unique keys each, exact key parity and no duplicates.
 - [x] Run the forced full Android/Core suite: test assembleDebug --rerun-tasks - 58/58 Gradle tasks; 287 JUnit tests / 29 XML reports / zero failures, errors or skips. Debug APK 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
-- [ ] Perform rendered emulator/device visual acceptance, real touch-target and safe-inset review, and portrait/landscape/tablet inspection. This belongs to 21-B, not the headless/JVM result above.
+- [x] Arabic transport/setup Host/Join visual checks were performed in Phase 21-B on Pixel_7_Pro emulator in portrait and forced landscape. English, tablet, touch-target and full safe-inset/accessibility review remain open Phase 21-B work.
 
 Implementation/evidence: docs/multiplayer/PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md.
 
 ### Phase 21-B - Navigation, cleanup, accessibility and visual acceptance
 
-**Status:** NOT STARTED.
+**Status:** PARTIALLY IMPLEMENTED / LOCAL AUTOMATED ACCEPTANCE PASS / ARABIC EMULATOR VISUAL ACCEPTANCE PARTIAL. Parent Phase 21 remains OPEN.
 
-- [ ] Verify multiplayer transport/setup/lobby/reconnect screens visually in Arabic/RTL and English, including room codes, IPv4/ports, long error/status text, touch targets, safe insets, portrait/landscape and phone/tablet layouts.
-- [ ] Audit modal transitions and back/cancel/leave actions. Clean up transports, discovery/listeners, pending operations, timers and session membership without hiding authoritative server state.
-- [ ] Add lifecycle/state regressions for stale callbacks, duplicate navigation, cancellation during discovery/connect/join and retry after failure.
-- [ ] Check empty/loading/error/retry states, and accessibility labels/focus order where the current UI framework supports them.
-- [ ] Audit lobby/gameplay presentation for fake/placeholder maps, dummy mobs, stale remote heroes and fabricated success messages; keep actionable failures and authoritative state visible.
-- [ ] Run emulator/in-app navigation and reconnect/exit acceptance for the full host/join/lobby flow without treating emulator acceptance as a physical two-device test.
+**Local implementation commit:** `7e1509691c0da232224fc8e2f2aec253637bb39a` (not pushed; docs checkpoint is being committed separately).
+
+- [x] Rebuild MultiplayerTransportScene and MultiplayerSetupScene around the game's animated TitleBackground, IconTitle header, dark readability overlay and native Chrome panels/buttons. Use stacked cards in portrait and three transport cards in landscape.
+- [x] Give room setup a consistent framed surface, responsive Host/Join controls, room-code/copy layout, role-specific guidance and status feedback that does not render an empty frame. Keep unavailable LAN/Bluetooth authoritative-room modes visibly unavailable.
+- [x] Add localized English/Arabic descriptions and Host/Join hints; verify 132 unique keys in each bundle, exact parity and no duplicates.
+- [x] Harden user exit: leave before teardown when possible; cancel pending CREATE/JOIN; handle disconnected transport; clean up discovery/transports and ignore stale callbacks; clean sessions on relevant gameplay/menu exits.
+- [x] Add regressions for lobby Back decisions, old-generation callbacks and BiDi control stripping without removing ZWJ/ZWNJ.
+- [x] Run local Android/Core tests and build: 58 actionable Gradle tasks; 299 Core JUnit tests / 30 XML reports / zero failures/errors/skips. Debug APK 37,077,213 bytes; SHA-256 `3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683`.
+- [x] Inspect Arabic transport/setup and Host/Join screens on Pixel_7_Pro emulator in portrait (1440x3120) and forced landscape (3120x1440); reset emulator overrides afterward.
+- [ ] Verify rendered English text/direction on emulator, including mixed identifiers and long error/status strings.
+- [ ] Complete tablet/small-screen layout, physical touch-target and safe-inset review; audit accessibility labels/focus order/screen-reader behavior where supported.
+- [ ] Inspect the actual lobby, reconnect, cancel-during-connect/discovery, retry and server-confirmed leave/rejoin paths end-to-end. Current emulator work verified setup navigation only, not a real network session.
+- [ ] Audit gameplay/lobby placeholder states, maps, mobs, remote heroes and false-success presentation; test authoritative errors and loading/retry/empty states.
+- [ ] Run emulator/in-app acceptance for the full host/join/lobby flow. Emulator evidence is not a physical two-device test; no live Worker smoke, LAN/Bluetooth pairing or physical match is claimed.
 
 ### Phase 21 acceptance criteria
 

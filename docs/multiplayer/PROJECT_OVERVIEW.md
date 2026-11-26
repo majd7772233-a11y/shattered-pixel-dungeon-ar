@@ -17,13 +17,15 @@
 
 This repository is the Arabic Shattered Pixel Dungeon codebase with a multiplayer implementation under active development. It is not the Mineclonia project and does not share Mineclonia's architecture, translation process, scripts, or progress state.
 
-## Current continuation checkpoint - 2026-11-25 - Phase 21-A local implementation
+## Current continuation checkpoint - 2026-11-26 - Phase 21-B partial visual/lifecycle acceptance
 
-Phase 20-B is committed locally at 38f6572b307792a0805912cf4380b816a1caa776. Phase 21-A source/test implementation is committed locally at 6c82c9d4622abea5ed0ed8eca2c9edda9a509352; the docs checkpoint is synchronized separately. The permitted branch is multiplayer-framework-core-14118577486727081892; no push/PR/merge/deploy or hosted exact-head CI is claimed.
+The permitted branch remains `multiplayer-framework-core-14118577486727081892`. Phase 21-A source/docs checkpoint: `4a2208597897e403ff364024b8a46bbff6de30de`. Phase 21-B source implementation is committed locally at `7e1509691c0da232224fc8e2f2aec253637bb39a`; documentation is synchronized in this separate local checkpoint commit.
 
-Phase 21-A updates transport/setup UI localization, Arabic-capable rendered text, mixed-direction identifiers and viewport-clamped control geometry. EN/AR multiplayer bundles have 125 unique keys with exact parity. Focused tests pass 10/10; forced test assembleDebug --rerun-tasks passes 58/58 Gradle tasks and 287 Core JVM tests across 29 reports, with zero failures/errors/skips. Debug APK: 35,279,728 bytes; SHA-256 D82D03BB865269EB9F29729B8D3C7D4F85741FF80BEEE69E75BDC8D6704A3914.
+The multiplayer transport and setup scenes now share the game's animated `TitleBackground`, dark overlay, `IconTitle` and native `Chrome` panel/button styling. The transport selector has portrait and landscape-specific card layouts. Room setup has a framed responsive layout, compact landscape code/copy row, localized Host/Join guidance, and hides inactive status chrome. LAN/Bluetooth remain transport-only and visibly unavailable for authoritative room creation; Internet is the only lifecycle-v1 room path.
 
-Phase 20 remains open for lobby/world-sync/readiness. Phase 21-A is accepted only for local implementation and automated tests; no emulator/rendered UI or touch/safe-inset visual acceptance is claimed. Phase 21-B has not started and owns visual acceptance, navigation/cleanup, accessibility/focus and stale-state review. No Worker smoke or physical-device match is claimed. See PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md.
+The same local Phase 21-B work hardens Back/Leave/exit cleanup, pending room entry cancellation, stale callbacks, scene discovery ownership and Arabic BiDi rendering. Local validation: `test assembleDebug` BUILD SUCCESSFUL; 299 Core tests / 30 XML reports / zero failures/errors/skips; 132 EN and 132 AR resource keys with exact parity. APK 37,077,213 bytes; SHA-256 `3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683`.
+
+Arabic transport/setup and Host/Join UI was visually inspected on Pixel_7_Pro emulator in portrait and forced landscape. English rendered acceptance, tablet/screen-reader/touch-target review, full server-backed lobby/reconnect/leave flow, exact-head CI, live Worker smoke, LAN/Bluetooth pairing and physical two-device testing are not claimed. Phase 20 remains OPEN for lobby/world-sync/readiness. Phase 21-B and parent Phase 21 remain OPEN; this is partial local acceptance only. See `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
 
 ## 2. Product goal
 

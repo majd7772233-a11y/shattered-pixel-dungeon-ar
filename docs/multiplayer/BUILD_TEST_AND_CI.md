@@ -1,3 +1,14 @@
+## Phase 21-B local Android/Core verification - 2026-11-26
+
+- Branch: `multiplayer-framework-core-14118577486727081892`; source implementation commit `7e1509691c0da232224fc8e2f2aec253637bb39a` is local/unpushed. No exact-head Actions result, push or deployment is claimed.
+- Command: `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel` (process-local `ANDROID_HOME`/`ANDROID_SDK_ROOT`).
+- Result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date).
+- Core JUnit: 299 tests / 30 XML reports / 0 failures / 0 errors / 0 skipped.
+- EN/AR multiplayer resource bundles: 132 unique keys each, exact parity, no duplicate keys.
+- Debug APK: `android/build/outputs/apk/debug/android-debug.apk`; 37,077,213 bytes; SHA-256 `3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683`.
+- `git diff --check` passes. Protected `Hero.java`, `Mob.java` and `WorldSnapshot.java` are unchanged.
+- Arabic rendered emulator inspection: Pixel_7_Pro in portrait and forced landscape for transport/setup Host/Join surfaces. English, tablet, comprehensive touch/accessibility, full server-backed lobby/reconnect, live Worker, LAN/Bluetooth and physical two-device acceptance remain NOT RUN.
+
 ## Phase 21-A local Android/Core verification - 2026-11-25
 
 - Branch: multiplayer-framework-core-14118577486727081892; implementation commit 6c82c9d4622abea5ed0ed8eca2c9edda9a509352. Source and docs remain local/unpushed; no hosted exact-head Actions result is claimed.
