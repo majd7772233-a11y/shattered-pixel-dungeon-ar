@@ -815,3 +815,13 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - npm test: 9 Vitest files / 485 tests passed; all six protocol/schema/routing/payload guards passed. npm run build: PASS.
 - Android/JVM command gradlew.bat test assembleDebug --no-daemon --rerun-tasks --console=plain: PASS; 24 JUnit XML reports, 262 tests, 0 failures/errors/skips; includes selectedSurvivalModeCannotCreateOrStartAnUnsupportedRoom. Debug APK generated (35,268,324 bytes; SHA-256 87528B25671EB241ED6AC9012D12AC728544DA7D6B8A0DB51336DB7FE04D058A).
 - Native Headless affected class rerun separately: PASS, 2/2 using gradlew.bat :core:headlessTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeHeadlessGenerationIntegrationTest --no-daemon --console=plain. An earlier combined forced task-graph run had one same-seed terrain mismatch at cell 43 (expected 12, actual 4); the isolated full class rerun passed and no SPD source was modified. Cause of the combined-run mismatch remains unconfirmed.
+
+## Phase 21-B UI completeness follow-up - 2026-11-26 (local acceptance)
+
+- Tested code commit: db5daa76e6a6b2fa2750a37729c13573fd474d94; parent b9f6d4f9f335fb4648b0277d4944704b8950a028; local/unpushed.
+- Command: gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel.
+- Result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 30 Core JUnit XML reports / 300 tests / 0 failures / 0 errors / 0 skipped.
+- Multiplayer resource parity: 181 EN keys / 181 AR keys; no duplicates or missing keys.
+- Debug APK: 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
+- git diff --check passed before docs update. Protected Hero.java, Mob.java and WorldSnapshot.java are unchanged.
+- Not performed for this revision: rendered UI on ADB, S9 install, emulator install, English/tablet/a11y pass, LAN peer connection, physical Bluetooth pairing, authoritative LAN/BT room or gameplay. ADB had no devices; the S9 connection timed out and AVD did not finish package-manager boot.

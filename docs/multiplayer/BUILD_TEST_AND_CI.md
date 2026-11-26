@@ -458,3 +458,12 @@ Phase 17-B uses TypeScript build/unit tests, Durable Object SQLite integration, 
 - Native Headless: gradlew.bat :core:headlessTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeHeadlessGenerationIntegrationTest --no-daemon --console=plain PASS; both methods passed (2/2).
 
 - Verification caveat: an earlier combined forced command test :core:headlessTest assembleDebug reported one same-seed terrain mismatch (terrain cell 43 expected 12, actual 4). The whole affected headless class passed when rerun separately after the Android/JVM/APK build. The cause of the combined-run mismatch is unconfirmed; no native SPD gameplay code was modified to mask it.
+
+## Phase 21-B setup UI capability follow-up - 2026-11-26
+- Source commit: db5daa76e6a6b2fa2750a37729c13573fd474d94; local/unpushed; parent b9f6d4f9f335fb4648b0277d4944704b8950a028.
+- Exact local command: set ANDROID_HOME and ANDROID_SDK_ROOT to C:\Users\Magd\AppData\Local\Android\Sdk, then gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel.
+- Result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); Core JUnit 300 tests / 30 XML reports / 0 failures / 0 errors / 0 skipped.
+- EN/AR multiplayer resources: 181 keys each, exact parity, no duplicate or missing keys. git diff --check passed.
+- Debug APK: 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
+- No GitHub Actions exact-head run exists for this unpushed commit. No hosted Worker smoke or deployment was performed.
+- ADB was unavailable at the end: the S9 endpoint 192.168.137.23:5555 timed out and Pixel_7_Pro did not complete package-manager boot. The latest APK was not installed or visually rendered after the final LAN shared-action-row adjustment.

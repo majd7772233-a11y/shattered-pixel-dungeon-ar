@@ -8,13 +8,13 @@ This directory is the persistent technical map for the multiplayer project. It r
 
 All engineering pages in this set are written in English for consistency with source identifiers, protocol values, build output and the project roadmap.
 
-## Current continuation checkpoint - 2026-11-26 - Phase 21-B partial visual/lifecycle acceptance
+## Current continuation checkpoint - 2026-11-26 - Phase 21-B partial UI/lifecycle acceptance
 
 - Repository: majd7772233-a11y/shattered-pixel-dungeon-ar; only permitted branch: multiplayer-framework-core-14118577486727081892.
 - Phase 21-B source implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushed), based on the Phase 21-A documentation checkpoint `4a2208597897e403ff364024b8a46bbff6de30de`. This page and the matching documentation updates are committed locally in docs checkpoint `d4fffd56113ab53f5050624d4a257bfcae9a6425`. No push, PR, merge, deployment or exact-head CI is claimed.
 - Redesigned transport/setup scenes use the animated TitleBackground, IconTitle, native Chrome styling and portrait/landscape-specific layouts. Room setup includes role-specific localized guidance and a responsive room code/copy row. LAN/Bluetooth remain visibly transport-only; Internet remains the only authoritative lifecycle-v1 room path.
 - Lifecycle changes cover lobby Back/Leave, pending room-entry cancellation, stale callbacks, scene resource cleanup and session cleanup on game/menu exits. BiDi controls are removed before bitmap glyph rendering; ZWJ/ZWNJ are preserved.
-- Local Android/Core result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 299 tests / 30 JUnit XML reports / 0 failures/errors/skips. EN/AR resources: 132 keys each, exact parity. APK 37,077,213 bytes; SHA-256 `3D7E67DB03B6E20D379E333E621DE3204E25FE4C8F23D5B29DEF11D7E8171683`.
+- Local Android/Core result: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 300 tests / 30 JUnit XML reports / 0 failures/errors/skips. EN/AR resources: 181 keys each, exact parity. APK 37,086,606 bytes; SHA-256 `A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1`.
 - Arabic transport/setup/Host/Join screens inspected on Pixel_7_Pro emulator in portrait and forced landscape. English, tablet, full accessibility/focus/touch audit, server-backed lobby/reconnect, Worker smoke, LAN/Bluetooth pairing and physical two-device testing remain unverified. Phase 20 stays OPEN; Phase 21-B and parent Phase 21 remain OPEN (partial only).
 
 ## Reading order

@@ -58,3 +58,15 @@ This is rendered emulator evidence for the Arabic transport/setup surfaces only.
 - No exact-head GitHub Actions, live Worker room smoke, LAN/Bluetooth pairing or physical two-device match was run. No source changes were pushed or deployed.
 
 Phase 20 remains OPEN for lobby/world-sync/readiness. Phase 21-B remains PARTIAL and parent Phase 21 remains OPEN. Do not mark this phase complete until the remaining acceptance gaps are tested on the exact current code.
+
+## 2026-11-26 follow-up - setup feature visibility and LAN/BT UI refinement (PARTIAL)
+
+Code commit: db5daa76e6a6b2fa2750a37729c13573fd474d94 (parent b9f6d4f9f335fb4648b0277d4944704b8950a028); local/unpushed on the permitted branch, now ahead 20.
+
+- Online transport copy names the server-backed room-code/lobby path and all four modes (Co-op, PvP, Deathmatch, Survival), with the six-player maximum qualified as mode-dependent.
+- LAN Host presents IPv4:port endpoints on a separate LTR line and provides one copy action. Copy + Start test share a compact bottom row to avoid stacked controls in landscape. LAN Join retains discovery selection and manual IPv4 entry.
+- Bluetooth Join changes its action label after a peer is selected. Existing permission/adapter preparation and discovery continuations remain generation-fenced and delayed until Android's external activity has returned and the scene has settled.
+- The dynamic status panel is 20 units high, centers its text after wrapping and leaves a gap under the action row. The three 64x64 connection icon atlases remain in the game assets; original files under D:\MyApps\Resource\icons were not modified.
+- Latest local acceptance: BUILD SUCCESSFUL; 58 actionable Gradle tasks (10 executed, 48 up-to-date); 300 Core tests / 30 JUnit reports / 0 failures / 0 errors / 0 skipped; git diff --check passed. EN/AR resources have 181 unique keys each with exact parity. APK 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
+- ADB returned no attached devices after the final source change. 192.168.137.23:5555 timed out; Pixel_7_Pro AVD did not complete package-manager boot. The latest LAN Host copy/start row was therefore not visually inspected and the latest APK was not installed on either device. No live LAN peer handshake, physical Bluetooth pairing or two-device match was performed.
+- Phase 21-B remains PARTIAL; parent Phase 21 remains OPEN. English rendered acceptance, tablet, focus order, screen reader, touch targets, full lobby reconnect/leave and hosted service checks remain outstanding. Phase 20 remains OPEN for full shared lobby/world readiness; LAN/Bluetooth remain transport-only.

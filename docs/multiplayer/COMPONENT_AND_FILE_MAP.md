@@ -207,3 +207,10 @@ Phase 11-B remains closed at SHA `2574489ff25e6f1fedc1e21718161bc5a7a1b230` / CI
 
 - MultiplayerReconnectLifecycleTest.java: deterministic stale callback/session replacement race; the suite now includes the B1 regression alongside authenticated resume, retry budget and timeout cases.
 - InternetTransportProtocolTest.java: cancellation while HTTP Upgrade is pending; the suite now has 18 tests, including localhost WebSocket lifecycle/framing behavior.
+
+## 2026-11-26 multiplayer setup UI follow-up
+The current Phase 21-B follow-up keeps feature controls grouped by the real transport boundary:
+- Internet: room code, Host/Join, four game modes, server-backed lobby/readiness and mode-dependent capacity.
+- LAN: Host/Join, host IPv4:port display/copy, UDP discovery, manual IPv4 fallback, TCP test start/stop. No authoritative local room is advertised.
+- Bluetooth: discoverability/Host, paired and nearby peer search, explicit device selection/change, RFCOMM test start/stop. No authoritative local room is advertised.
+- Status and action layout use one connection-state area; LAN Host copy and start-test actions share the bottom row in compact landscape.
