@@ -1305,5 +1305,5 @@ A stage is complete only when all moved source is accounted for, no original beh
 ### 2026-11-26 - Phase 21-B pending room-entry guard and contract-test follow-up (PARTIAL)
 - Local code/test commit: 15a40b6265c703ab655026c8d290db0a4d2e2c2b; branch remains multiplayer-framework-core-14118577486727081892; no push or hosted exact-head CI.
 - Added synchronized CREATE/JOIN idempotency guard and host/guest regressions, resource-bundle/source-reference contract tests, and a wider 10-point geometry matrix.
-- Latest full local evidence: Gradle BUILD SUCCESSFUL, 58 actionable tasks (8 executed, 50 up-to-date); 31 XML reports / 302 Core tests / 0 failures/errors/skips; EN/AR 181-key parity; APK 37,086,479 bytes, SHA-256 334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B.
+- Latest full local evidence: Gradle BUILD SUCCESSFUL, 58 actionable tasks (2 executed, 56 up-to-date); 31 XML reports / 302 Core tests / 0 failures/errors/skips; EN/AR 181-key parity; APK 37,086,479 bytes, SHA-256 334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B.
 - No current-revision device/emulator rendering, live Worker room, LAN/Bluetooth pairing or physical two-device match was performed. Phase 21-B and parent Phase 21 remain OPEN; Phase 20 remains OPEN and LAN/Bluetooth remain transport-only.

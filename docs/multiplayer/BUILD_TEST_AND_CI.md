@@ -2,7 +2,7 @@
 
 - Branch: `multiplayer-framework-core-14118577486727081892`; code/test commit `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (local only, unpushed).
 - Command: `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel`, using process-local `ANDROID_HOME` and `ANDROID_SDK_ROOT` set to the configured Android SDK.
-- Result: `BUILD SUCCESSFUL`; 58 actionable Gradle tasks (8 executed, 50 up-to-date).
+- Result: `BUILD SUCCESSFUL`; 58 actionable Gradle tasks (2 executed, 56 up-to-date).
 - Core JUnit: 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped. Focused lifecycle + resource-contract tests passed; resource-contract suite passed again after unused-import cleanup.
 - EN/AR multiplayer resource bundles: 181 unique keys each with exact parity. The new source/resource contract test checks duplicates, empty values, unmatched keys and referenced UI/error keys.
 - APK: `android/build/outputs/apk/debug/android-debug.apk`; 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.

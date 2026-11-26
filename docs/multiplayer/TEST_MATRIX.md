@@ -9,7 +9,7 @@ Implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushe
 - `MultiplayerReconnectLifecycleTest.java`: regression that a callback captured from an old session generation cannot restore room membership, active state or roster after `endSession()`.
 - `ArabicHandlerTest.java`: verifies BiDi formatting controls are removed after visual ordering while ZWJ/ZWNJ survive unchanged.
 - `MultiplayerTextFormattingTest.java`: verifies visible room codes/endpoints contain no unsupported directional glyph controls.
-- Latest full Core result (2026-11-26 follow-up): 302 tests / 31 XML reports / 0 failures / 0 errors / 0 skipped. Gradle `test assembleDebug` BUILD SUCCESSFUL; 58 actionable tasks (8 executed, 50 up-to-date). See the latest room-entry idempotency/resource-contract section below and `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
+- Latest full Core result (2026-11-26 follow-up): 302 tests / 31 XML reports / 0 failures / 0 errors / 0 skipped. Gradle `test assembleDebug` BUILD SUCCESSFUL; 58 actionable tasks (2 executed, 56 up-to-date). See the latest room-entry idempotency/resource-contract section below and `PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md`.
 - Rendered UI checks were manual on Pixel_7_Pro emulator for Arabic transport/setup Host/Join in portrait and forced landscape. These checks are not automated screenshot assertions and do not claim English/tablet/physical device or real network room acceptance.
 
 ## Phase 21-A - Localization, RTL identifiers and responsive setup geometry
@@ -833,6 +833,6 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - `MultiplayerResourceBundleContractTest`: 2 tests check duplicate/empty/missing EN/AR properties and references from multiplayer setup/transport/lobby/error sources. Both bundles have 181 unique matching keys.
 - `MultiplayerScreenLayoutTest`: the existing centered and paired-role geometry cases now cover ten virtual widths from 135 through 1280.
 - Focused lifecycle + resource contract: PASS. Resource contract rerun after cleanup: PASS.
-- Full Gradle `test assembleDebug`: BUILD SUCCESSFUL; 58 actionable tasks (8 executed, 50 up-to-date); Core JUnit 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped.
+- Full Gradle `test assembleDebug`: BUILD SUCCESSFUL; 58 actionable tasks (2 executed, 56 up-to-date); Core JUnit 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped.
 - Debug APK: 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
 - No current-revision emulator/ADB rendering, device test, exact-head CI, live Worker smoke, LAN/Bluetooth pairing or physical multiplayer match is claimed. Phase 21-B and parent Phase 21 stay OPEN.

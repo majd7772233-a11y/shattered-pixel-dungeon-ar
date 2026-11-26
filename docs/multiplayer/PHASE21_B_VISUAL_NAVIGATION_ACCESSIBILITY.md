@@ -80,7 +80,7 @@ Code/test commit: `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (parent `3925b524c9
 - `MultiplayerResourceBundleContractTest` adds two automated checks: English/Arabic property declarations are unique, non-empty and have exact key parity; multiplayer UI/error source references resolve in both bundles. The bundles currently contain 181 unique keys each.
 - `MultiplayerScreenLayoutTest` exercises centered and paired role-button geometry at virtual widths 135, 160, 240, 320, 360, 480, 600, 720, 900 and 1280.
 - Focused lifecycle + resource contract run: BUILD SUCCESSFUL. The resource contract class was rerun after import cleanup and passed.
-- Full local `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel`: BUILD SUCCESSFUL; 58 actionable Gradle tasks (8 executed, 50 up-to-date). Core JUnit: 31 XML reports, 302 tests, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
+- Full local `gradlew.bat test assembleDebug --no-daemon --console=plain --max-workers=1 --no-parallel`: BUILD SUCCESSFUL; 58 actionable Gradle tasks (2 executed, 56 up-to-date). Core JUnit: 31 XML reports, 302 tests, 0 failures, 0 errors, 0 skipped. `git diff --check` passed.
 - Debug APK: `android/build/outputs/apk/debug/android-debug.apk`; 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
 - No emulator/ADB/device rendering, live Worker, exact-head Actions, LAN/Bluetooth peer or physical two-device test was run for this follow-up. Earlier Arabic emulator evidence applies to its recorded earlier revision only. No push, PR, merge or deployment occurred.
 
