@@ -19,7 +19,7 @@ This repository is the Arabic Shattered Pixel Dungeon codebase with a multiplaye
 
 ## Current continuation checkpoint - 2026-11-26 - Phase 21-B partial visual/lifecycle acceptance
 
-The permitted branch remains `multiplayer-framework-core-14118577486727081892`. Phase 21-A source/docs checkpoint: `4a2208597897e403ff364024b8a46bbff6de30de`. Phase 21-B source implementation is committed locally at `7e1509691c0da232224fc8e2f2aec253637bb39a`; documentation is synchronized in this separate local checkpoint commit.
+The permitted branch remains `multiplayer-framework-core-14118577486727081892`. Phase 21-A source/docs checkpoint: `4a2208597897e403ff364024b8a46bbff6de30de`. Phase 21-B source implementation is committed locally at `7e1509691c0da232224fc8e2f2aec253637bb39a`; documentation checkpoint `d4fffd56113ab53f5050624d4a257bfcae9a6425` is committed locally.
 
 The multiplayer transport and setup scenes now share the game's animated `TitleBackground`, dark overlay, `IconTitle` and native `Chrome` panel/button styling. The transport selector has portrait and landscape-specific card layouts. Room setup has a framed responsive layout, compact landscape code/copy row, localized Host/Join guidance, and hides inactive status chrome. LAN/Bluetooth remain transport-only and visibly unavailable for authoritative room creation; Internet is the only lifecycle-v1 room path.
 

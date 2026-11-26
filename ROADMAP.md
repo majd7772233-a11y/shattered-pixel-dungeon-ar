@@ -1042,7 +1042,7 @@ Implementation/evidence: docs/multiplayer/PHASE21_A_LOCALIZATION_RESPONSIVE_LAYO
 
 **Status:** PARTIALLY IMPLEMENTED / LOCAL AUTOMATED ACCEPTANCE PASS / ARABIC EMULATOR VISUAL ACCEPTANCE PARTIAL. Parent Phase 21 remains OPEN.
 
-**Local implementation commit:** `7e1509691c0da232224fc8e2f2aec253637bb39a` (not pushed; docs checkpoint is being committed separately).
+**Local implementation commit:** `7e1509691c0da232224fc8e2f2aec253637bb39a` (not pushed; documentation checkpoint `d4fffd56113ab53f5050624d4a257bfcae9a6425` is committed locally).
 
 - [x] Rebuild MultiplayerTransportScene and MultiplayerSetupScene around the game's animated TitleBackground, IconTitle header, dark readability overlay and native Chrome panels/buttons. Use stacked cards in portrait and three transport cards in landscape.
 - [x] Give room setup a consistent framed surface, responsive Host/Join controls, room-code/copy layout, role-specific guidance and status feedback that does not render an empty frame. Keep unavailable LAN/Bluetooth authoritative-room modes visibly unavailable.
