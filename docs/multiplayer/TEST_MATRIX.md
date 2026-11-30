@@ -856,6 +856,7 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - Local results only; they do not replace deployed Worker smoke, exact-head CI, rendered UI/device acceptance, or a two-device match.
 
 ### 2026-11-30 - Phase 20-C room-code and lobby presentation
+- Implementation commit: 44568df3419329776e3c7c636c4d71ace898074b (local/unpushed).
 
 - RoomLobbyPresentationTest: 3 tests for supported server room states, player life-state mappings (including unknown future values) and owner Cancel eligibility in LOBBY/READY only.
 - Focused command also passed MultiplayerResourceBundleContractTest, MultiplayerSetupSceneTest and MultiplayerLobbyBackActionTest.

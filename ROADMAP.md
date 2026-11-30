@@ -201,6 +201,7 @@ The detailed phase requirements and acceptance gates below are the authoritative
 **Status: Complete for implementation and automated acceptance after the consistency audit.** Server snapshot admission now matches Android's full-snapshot requirements for typed dimensions/seed/floor entrance and exit coordinates, unique tile and exploration cells, unique Mob IDs/positions/stable IDs, unique heap/trap/plant positions and blob classes, and required native Mob runtime fields. Native bundles that the server cannot decode remain length-bounded and are validated by the native client before restore. Exact code SHA `73cf9c76c936f0dd0eade1689c8f9e8bbdb1af30` passed [CI run 39655327420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/39655327420): backend TypeScript build/tests and Android JVM tests/debug APK build both succeeded. Physical two-device testing remains a Phase 10 release gate.
 
 ### 2026-11-30 - Phase 20-C room-code and authoritative lobby UX (local acceptance only)
+- Implementation commit: 44568df3419329776e3c7c636c4d71ace898074b (local/unpushed).
 
 - Invalid room-code submission retains the editor and value for correction. Valid confirmation normalizes the code and starts JOIN_ROOM directly; existing WndTextInput clipboard paste is reused.
 - Before server-confirmed membership, the lobby does not present a local mode or fake roster as authoritative. After membership, it displays server mode, room status, count/capacity, ready count, owner, each member's class/life/connection/readiness state, and sync waits.

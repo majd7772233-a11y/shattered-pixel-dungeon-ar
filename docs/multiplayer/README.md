@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-11-30 - Phase 20-C room-code and lobby UX
 
-- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; Batch 2 parent: 8cd4b829e; Phase 20-C source/docs remain local to the permitted branch; no push or deployment.
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; Batch 2 parent: 8cd4b829e; implementation commit: 44568df3419329776e3c7c636c4d71ace898074b (local/unpushed); no push or deployment.
 - Join room-code dialog preserves invalid input and starts JOIN_ROOM directly for valid confirmation. Existing WndTextInput clipboard-paste controls are reused.
 - Lobby waits for authoritative membership before displaying server-selected mode or roster. It then presents room status, capacity, owner, readiness, member life/connection state and sync waits. Ready/Start/Cancel/Leave respect roles, pending operations, room state and snapshot readiness.
 - Local acceptance: Core 310/310 (32 JUnit XML reports; no failures/errors/skips); Debug APK forced rebuild PASS (46/46 actionable tasks executed); EN/AR resource contract PASS (197 keys each, exact parity).
