@@ -70,6 +70,7 @@ class MemoryMatchRoomSql {
 
   exec(queryValue: string, ...args: any[]) {
     const query = String(queryValue).replace(/\s+/g, " ").trim();
+    if (query === "SELECT entrance_pos FROM levels WHERE depth = ?") return this.cursor([]);
 
     if (query === "PRAGMA table_info(processed_actions)") {
       return this.cursor(Array.from(this.processedActionColumns).map(name => ({ name })));
@@ -109,9 +110,39 @@ class MemoryMatchRoomSql {
         .map(player => ({ player_id: player.player_id, pos: player.pos, hp: player.hp,
           ht: player.ht, session_token: player.session_token })));
     }
+    if (query === "SELECT connected FROM players WHERE player_id = ?") {
+      const player = this.players.get(String(args[0]));
+      return this.cursor(player ? [{ connected: player.connected }] : []);
+    }
     if (query === "SELECT state,connected FROM players WHERE player_id = ?") {
       const player = this.players.get(String(args[0]));
       return this.cursor(player ? [{ state: player.state, connected: player.connected }] : []);
+    }
+    if (query === "SELECT player_id FROM players LIMIT 1") {
+      const first = this.players.values().next().value;
+      return this.cursor(first ? [{ player_id: first.player_id }] : []);
+    }
+    if (query === "SELECT player_id FROM players WHERE player_id = ?") {
+      const player = this.players.get(String(args[0]));
+      return this.cursor(player ? [{ player_id: player.player_id }] : []);
+    }
+    if (query === "INSERT INTO players (player_id, session_token, pos, connected) VALUES (?, ?, ?, 1)" || query === "INSERT OR IGNORE INTO players (player_id, session_token, pos, connected) VALUES (?, ?, ?, 1)") {
+      const [playerId, sessionToken, pos] = args;
+      this.players.set(String(playerId), {
+        player_id: String(playerId),
+        session_token: String(sessionToken),
+        pos: Number(pos),
+        connected: 1,
+        class_name: "WARRIOR",
+        hp: 20,
+        ht: 20,
+        ready: 0,
+        state: "ALIVE",
+        kills: 0,
+        deaths: 0,
+        score: 0
+      });
+      return this.cursor();
     }
     if (query === "SELECT player_id FROM players WHERE session_token = ?") {
       const rows = Array.from(this.players.values())
@@ -123,6 +154,11 @@ class MemoryMatchRoomSql {
         .filter(player => String(player.state) === "ALIVE" && Number(player.connected) === 1)
         .sort((a,b) => String(a.player_id).localeCompare(String(b.player_id)))
         .map(player => ({ player_id: player.player_id, pos: player.pos, hp: player.hp, ht: player.ht, session_token: player.session_token })));
+    }
+    if (query === "UPDATE players SET ready = 0, connected = 1 WHERE player_id = ?") {
+      const player = this.players.get(String(args[0]));
+      if (player) { player.ready = 0; player.connected = 1; }
+      return this.cursor();
     }
     if (query === "UPDATE players SET ready = 0 WHERE player_id = ?") {
       const player = this.players.get(String(args[0]));
@@ -184,6 +220,10 @@ class MemoryMatchRoomSql {
         .map(player => ({
           player_id: player.player_id, pos: player.pos, hp: player.hp, ht: player.ht
         })));
+    }
+    if (query === "SELECT value FROM room_meta WHERE key = 'levelPublisherTerm'") {
+      const value = this.roomMeta.get("levelPublisherTerm");
+      return this.cursor(value === undefined ? [] : [{ value }]);
     }
     if (query === "SELECT value FROM room_meta WHERE key = ?") {
       const value = this.roomMeta.get(String(args[0]));
@@ -5533,5 +5573,206 @@ describe("Phase 18-A authoritative PvP target admission", () => {
     expect(fixture.sql.events).toHaveLength(0);
     expect(fixture.room.currentSequence).toBe(0);
     expect(fixture.sql.roomMeta.has("pendingCombat:" + requestId)).toBe(true);
+  });
+});
+
+
+
+describe("MatchRoom room-entry lifecycle WebSocket protocol", () => {
+  function playerRow(playerId: string, sessionToken: string): Row {
+    return {
+      player_id: playerId,
+      session_token: sessionToken,
+      connected: 1,
+      class_name: "WARRIOR",
+      pos: 100,
+      hp: 20,
+      ht: 20,
+      ready: 0,
+      state: "ALIVE",
+      kills: 0,
+      deaths: 0,
+      score: 0
+    };
+  }
+
+  function lifecycleSocket(playerId: string, sessionToken: string) {
+    return {
+      send: vi.fn(),
+      close: vi.fn(),
+      deserializeAttachment: () => ({ playerId, sessionToken })
+    };
+  }
+
+  function lifecycleFrame(messageType: string, requestId: string, payload: Row): string {
+    return JSON.stringify({
+      protocolVersion: "1.0.0",
+      messageType,
+      requestId,
+      payloadJson: JSON.stringify(payload)
+    });
+  }
+
+  it("correlates CREATE_ROOM and JOIN_ROOM ACKs and follows each with authoritative ROOM_STATE", async () => {
+    const sql = new MemoryMatchRoomSql();
+    sql.roomMeta.set("roomLifecycleVersion", "1");
+    sql.players.set("lifecycle-host", playerRow("lifecycle-host", "lifecycle-host-session"));
+    const room = makeRoom(sql);
+    room.gameStatus = "LOBBY";
+    room.matchSeed = 424242;
+    (room as any).getCurrentLevelSnapshot = () => null;
+    (room as any).preflightSnapshotDelivery = vi.fn();
+    (room as any).levelPublisherStateMessage = (reason: string) => ({
+      protocolVersion: "1.0.0",
+      messageType: "LEVEL_PUBLISHER_STATE",
+      senderId: "SERVER",
+      sequence: room.currentSequence,
+      payloadJson: JSON.stringify({ reason })
+    });
+
+    const hostSocket = lifecycleSocket("lifecycle-host", "lifecycle-host-session");
+    const sockets: any[] = [hostSocket];
+    room.state.getWebSockets = () => sockets;
+
+    const createRequestId = "create-room-request-0001";
+    await room.webSocketMessage(hostSocket as any, lifecycleFrame("CREATE_ROOM", createRequestId, {
+      gameMode: "COOP_DUNGEON"
+    }));
+
+    const hostFrames = hostSocket.send.mock.calls.map((call) => JSON.parse(String(call[0])));
+    const createAckIndex = hostFrames.findIndex((frame: Row) => frame.messageType === "ACK");
+    const createStateIndex = hostFrames.findIndex((frame: Row) => frame.messageType === "ROOM_STATE");
+    expect(createAckIndex).toBeGreaterThanOrEqual(0);
+    expect(createStateIndex).toBeGreaterThan(createAckIndex);
+    expect(hostFrames[createAckIndex].requestId).toBe(createRequestId);
+    expect(JSON.parse(hostFrames[createAckIndex].payloadJson)).toEqual({
+      accepted: true,
+      operation: "CREATE_ROOM"
+    });
+    const createdState = JSON.parse(hostFrames[createStateIndex].payloadJson);
+    expect(createdState).toMatchObject({
+      roomCreated: true,
+      roomClosed: false,
+      ownerId: "lifecycle-host",
+      roomStatus: "LOBBY",
+      memberCount: 1,
+      members: [{ playerId: "lifecycle-host" }]
+    });
+
+    sql.players.set("lifecycle-guest", playerRow("lifecycle-guest", "lifecycle-guest-session"));
+    const guestSocket = lifecycleSocket("lifecycle-guest", "lifecycle-guest-session");
+    sockets.push(guestSocket);
+    const joinRequestId = "join-room-request-0002";
+    await room.webSocketMessage(guestSocket as any, lifecycleFrame("JOIN_ROOM", joinRequestId, {}));
+
+    const guestFrames = guestSocket.send.mock.calls.map((call) => JSON.parse(String(call[0])));
+    const joinAckIndex = guestFrames.findIndex((frame: Row) => frame.messageType === "ACK");
+    const joinStateIndex = guestFrames.findIndex((frame: Row) => frame.messageType === "ROOM_STATE");
+    expect(joinAckIndex).toBeGreaterThanOrEqual(0);
+    expect(joinStateIndex).toBeGreaterThan(joinAckIndex);
+    expect(guestFrames[joinAckIndex].requestId).toBe(joinRequestId);
+    expect(JSON.parse(guestFrames[joinAckIndex].payloadJson)).toEqual({
+      accepted: true,
+      operation: "JOIN_ROOM"
+    });
+    const joinedState = JSON.parse(guestFrames[joinStateIndex].payloadJson);
+    expect(joinedState).toMatchObject({
+      roomCreated: true,
+      ownerId: "lifecycle-host",
+      roomStatus: "LOBBY",
+      memberCount: 2
+    });
+
+    expect(joinedState.members.map((member: Row) => member.playerId).sort())
+      .toEqual(["lifecycle-guest", "lifecycle-host"]);
+    const hostLatestState = hostSocket.send.mock.calls
+      .map((call) => JSON.parse(String(call[0])))
+      .filter((frame: Row) => frame.messageType === "ROOM_STATE")
+      .map((frame: Row) => JSON.parse(frame.payloadJson))
+      .at(-1);
+    expect(hostLatestState.memberCount).toBe(2);
+    expect(sql.roomMeta.has("roomMember:lifecycle-host")).toBe(true);
+    expect(sql.roomMeta.has("roomMember:lifecycle-guest")).toBe(true);
+    expect(sql.unexpectedQueries).toEqual([]);
+  });
+
+  it("returns a correlated ROOM_NOT_FOUND error for JOIN_ROOM without creating a room", async () => {
+    const sql = new MemoryMatchRoomSql();
+    sql.roomMeta.set("roomLifecycleVersion", "1");
+    sql.players.set("missing-room-guest", playerRow("missing-room-guest", "missing-room-session"));
+    const room = makeRoom(sql);
+    room.gameStatus = "LOBBY";
+    const socket = lifecycleSocket("missing-room-guest", "missing-room-session");
+    room.state.getWebSockets = () => [socket];
+
+    const requestId = "join-missing-room-request-0003";
+    await room.webSocketMessage(socket as any, lifecycleFrame("JOIN_ROOM", requestId, {}));
+
+    const frames = socket.send.mock.calls.map((call) => JSON.parse(String(call[0])));
+    expect(frames).toHaveLength(1);
+    expect(frames[0].messageType).toBe("ERROR");
+    expect(frames[0].requestId).toBe(requestId);
+    expect(JSON.parse(frames[0].payloadJson).error).toBe("ROOM_NOT_FOUND");
+    expect(sql.roomMeta.has("roomCreated")).toBe(false);
+    expect(sql.unexpectedQueries).toEqual([]);
+  });
+});
+
+
+describe("MatchRoom lifecycle-v1 WebSocket negotiation", () => {
+  it("enables lifecycle v1 from the upgrade query and advertises it in SESSION", async () => {
+    const sql = new MemoryMatchRoomSql();
+    const room = makeRoom(sql);
+    room.gameStatus = "LOBBY";
+
+    const clientSocket = {};
+    const serverSocket = {
+      send: vi.fn(),
+      close: vi.fn(),
+      serializeAttachment: vi.fn()
+    };
+    const socketPair = { 0: clientSocket, 1: serverSocket };
+    const FakeWebSocketPair = function () { return socketPair; };
+    room.state.acceptWebSocket = vi.fn();
+
+    class UpgradeResponse {
+      status: number;
+      webSocket: unknown;
+      constructor(_body: unknown, init: any = {}) {
+        this.status = Number(init.status || 200);
+        this.webSocket = init.webSocket || null;
+      }
+    }
+
+    vi.stubGlobal("WebSocketPair", FakeWebSocketPair);
+    vi.stubGlobal("Response", UpgradeResponse);
+
+    try {
+      const playerId = "lifecycle-handshake-player";
+      const response = await room.fetch(new Request(
+        "https://worker.example/room/ENTRY123/websocket?lifecycle=1&playerId=" + playerId,
+        { headers: { Upgrade: "websocket" } }
+      ));
+
+      expect(response.status).toBe(101);
+      expect((response as any).webSocket).toBe(clientSocket);
+      expect(room.state.acceptWebSocket).toHaveBeenCalledWith(serverSocket);
+      expect(serverSocket.serializeAttachment).toHaveBeenCalledWith(
+        expect.objectContaining({ playerId, sessionToken: expect.any(String) })
+      );
+      expect(sql.roomMeta.get("roomLifecycleVersion")).toBe("1");
+      expect(sql.players.get(playerId)).toMatchObject({ player_id: playerId, connected: 1 });
+
+      const welcome = JSON.parse(String(serverSocket.send.mock.calls[0][0]));
+      expect(welcome.messageType).toBe("SESSION");
+      expect(JSON.parse(welcome.payloadJson)).toMatchObject({
+        playerId,
+        roomLifecycleVersion: 1,
+        roomMembership: false
+      });
+      expect(sql.unexpectedQueries).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

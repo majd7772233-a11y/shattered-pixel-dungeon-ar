@@ -66,7 +66,7 @@ Android SDK discovery for this run used the existing SDK at C:\Users\Magd\AppDat
 
 ## Continuation boundary
 
-Continue from implementation commit 5e8323b461bf8bb1a63041cc15af51593518d8d8 on the same branch. Do not create branches, touch main, fetch/reset/rebase/merge, push, open a PR, merge or deploy without explicit authorization. Keep the WebGPT task RUNNING/open; do not submit or terminate it.
+Continue from client implementation commit cb2e5605819511bac5ce4a983f4742b6bb000d83 on the same branch. Do not create branches, touch main, fetch/reset/rebase/merge, push, open a PR, merge or deploy without explicit authorization. Keep the WebGPT task RUNNING/open; do not submit or terminate it.
 ## Follow-up — 2026-11-30 — lifecycle-v1 room-entry acknowledgement repair
 
 This is a bounded client-side follow-up to the previously committed Host/Join UI. It does not close Phase 20 or claim that a deployed room was exercised.
@@ -91,3 +91,11 @@ This is a bounded client-side follow-up to the previously committed Host/Join UI
 - No deployed Worker create/join smoke, no Worker deployment, no exact-head CI, no emulator/ADB or rendered UI inspection, and no physical-device test was performed. The endpoint and request/response contract are verified locally; live service compatibility still requires the later deployed-service preflight.
 - LAN/Bluetooth, native world sync, lobby readiness/MATCH_START acceptance, and gameplay modes were not changed. Protected native SPD files remain outside this slice.
 - Parent Phase 20 remains OPEN. This is local client implementation and automated acceptance only; it is not proof that the production room service currently accepts a host and a second client.
+
+### Re-verification — 2026-11-30 — test-only lifecycle negotiation coverage
+
+- Backend full suite: 495/495 Vitest tests across 10 files passed, with all six protocol/schema/routing/payload guards. TypeScript build passed.
+- Worker entrypoint test verifies that the same WebSocket Request, including lifecycle=1, reaches the named Durable Object. MatchRoom integration tests exercise the real fetch upgrade path and verify lifecycle v1 is persisted and advertised in SESSION.
+- MatchRoom room-entry tests verify correlated CREATE_ROOM and JOIN_ROOM ACK order, authoritative ROOM_STATE membership/roster updates, and correlated ROOM_NOT_FOUND rejection. Server production source was not changed by this follow-up.
+- Android Core full suite: 307 tests across 31 JUnit XML reports; zero failures, errors or skipped tests. Debug APK build passed (46 actionable tasks; 5 executed, 41 up-to-date). APK: 37,160,695 bytes; SHA-256 7F06F3BDB9C99DBCFDE5931CDB2ADE42FE38BD6637197853B44ADF34C2D774A3.
+- These are local automated results only. No Worker deploy/live room smoke, exact-head CI, emulator/ADB rendering, or physical-device match is claimed. Phase 20 remains OPEN.

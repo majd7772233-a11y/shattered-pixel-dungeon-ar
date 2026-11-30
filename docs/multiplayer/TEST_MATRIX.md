@@ -843,7 +843,14 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - `MultiplayerErrorMessagesTest`: maps room-state timeout and invalid/mismatched ACK conditions to the existing localized timeout/rejection messages and validates accepted CREATE/JOIN ACK payloads.
 - `InternetTransportProtocolTest`: endpoint includes `?lifecycle=1`; request-target construction preserves the URL query.
 - `MultiplayerSetupScene`: room-code dialog is opened in the current scene and is guarded against a destroyed scene or pending connection.
-- Forced focused Core run: five XML reports / **73 tests / 0 failures / 0 errors / 0 skipped**. Suite totals: InternetTransportProtocolTest 23, MultiplayerErrorMessagesTest 9, MultiplayerReconnectLifecycleTest 35, MultiplayerRoomCodeTest 4, MultiplayerSetupSceneTest 2.
-- Backend unchanged in this slice: `npm test` passed 492 tests across 10 files plus six protocol/schema/routing/payload guards; `npm run build` passed.
-- Debug APK `android/build/outputs/apk/debug/android-debug.apk`: 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`; forced assembleDebug 46/46 tasks passed.
+- Android Core full suite re-verification: 307 tests / 31 JUnit XML reports / 0 failures / 0 errors / 0 skipped.
+- Backend test-only lifecycle integration coverage added: npm test passed 495 tests across 10 files plus six protocol/schema/routing/payload guards; npm run build passed. No backend production source was changed.
+- Debug APK android/build/outputs/apk/debug/android-debug.apk: 37,160,695 bytes; SHA-256 7F06F3BDB9C99DBCFDE5931CDB2ADE42FE38BD6637197853B44ADF34C2D774A3; assembleDebug 46 tasks (5 executed, 41 up-to-date) passed.
 - Local automated evidence only. No deployed Worker smoke/deploy, exact-head CI, emulator/ADB, rendered UI, LAN/Bluetooth, or physical two-device match is claimed.
+
+### 2026-11-30 — Server room-entry lifecycle verification
+
+- entrypoint.test.ts: verifies that the Worker routes the named room and forwards the same WebSocket Request with the lifecycle=1 query intact.
+- lifelink-death.integration.test.ts: exercises the real MatchRoom.fetch() upgrade path; confirms lifecycle v1 is persisted and advertised in SESSION. Room-entry tests verify correlated CREATE_ROOM/JOIN_ROOM ACK ordering, authoritative ROOM_STATE membership/roster updates, and correlated ROOM_NOT_FOUND rejection.
+- Full local acceptance after this coverage: Backend 495/495 across 10 files plus six protocol/schema/routing/payload guards; TypeScript build PASS. Android Core: 307 tests / 31 XML reports / no failures, errors or skips; Debug APK build PASS.
+- Local results only; they do not replace deployed Worker smoke, exact-head CI, rendered UI/device acceptance, or a two-device match.

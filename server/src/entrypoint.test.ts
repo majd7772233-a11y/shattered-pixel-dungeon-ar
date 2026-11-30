@@ -17,7 +17,7 @@ describe("Worker compatibility entry", () => {
     });
     const get = vi.fn((_id: unknown) => ({ fetch: roomFetch }));
     const env = { MATCH_ROOM: { idFromName, get } } as unknown as Env;
-    const request = new Request("https://worker.example/room/deep-dungeon/websocket?protocol=1");
+    const request = new Request("https://worker.example/room/deep-dungeon/websocket?protocol=1&lifecycle=1");
 
     const response = await worker.fetch(request, env);
 

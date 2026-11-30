@@ -1009,7 +1009,8 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - Explicitly request lifecycle-v1 on the Internet room WebSocket upgrade; preserve the query through the WebSocket request target.
 - Treat correlated CREATE_ROOM/JOIN_ROOM ACK as acceptance only. Keep the entry operation pending until a lifecycle-v1 ROOM_STATE confirms this player's room membership, and distinguish operation timeout from missing room-state timeout.
 - Keep room-code input inside the active setup scene and guard it against destroyed/pending scenes.
-- Focused Android/Core: 73 tests across five classes, zero failures/errors/skips; Backend: 492 Vitest tests across 10 files plus six protocol/schema guards; TypeScript build PASS; forced Debug APK build PASS (46/46 tasks).
+- Full Android Core suite: 307 tests / 31 JUnit XML / 0 failures, errors or skips; :android:assembleDebug PASS (46 actionable tasks). Debug APK: 37,160,695 bytes; SHA-256 7F06F3BDB9C99DBCFDE5931CDB2ADE42FE38BD6637197853B44ADF34C2D774A3.
+- Backend re-verification: 495/495 Vitest tests across 10 files plus six protocol/schema/routing/payload guards PASS; TypeScript build PASS. Worker/MatchRoom tests verify lifecycle=1 forwarding, lifecycle-v1 SESSION negotiation, correlated CREATE/JOIN ACK then ROOM_STATE, and correlated ROOM_NOT_FOUND rejection. Server production source was not changed.
 - No Worker deployment/live create-join smoke, exact-head CI, emulator/ADB, or physical-device acceptance is claimed. Phase 20 remains OPEN.
 
 ### Work items
@@ -1023,6 +1024,8 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - [ ] Show connecting, session-bound, waiting for peer, syncing world, ready, starting, retrying, disconnected and match-ended states distinctly.
 - [ ] Disable start/gameplay controls until the selected transport, session and native world are actually ready.
 - [x] Add deterministic room-error payload extraction and localized rejection-mapping tests (Phase 20-B).
+- [x] Verify Worker forwarding preserves the lifecycle=1 WebSocket upgrade query and MatchRoom advertises lifecycle v1 in SESSION.
+- [x] Verify server CREATE_ROOM/JOIN_ROOM correlated ACK ordering, authoritative ROOM_STATE membership and correlated ROOM_NOT_FOUND rejection.
 - [ ] Add UI/state tests for late callbacks, duplicate taps and complete connection-failure flows.
 - [ ] Perform emulator/in-app acceptance of the complete host/join/lobby flow: lobby open/close, owner/non-owner controls, retry/failure exit and MATCH_START transition.
 
