@@ -7,6 +7,8 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerLobbyBack
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomMemberInfo;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomLobbyState;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomLobbyPresentation;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerTextFormatting;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.GameScene;
 import com.shatteredpixel.shatteredpixeldungeon.scenes.MultiplayerSetupScene;
 import com.watabou.noosa.Game;
@@ -76,51 +78,54 @@ public class WndMultiplayerLobby extends WndOptions {
 
     private static String buildMessage() {
         MultiplayerManager manager = manager();
-        StringBuilder body = new StringBuilder(256);
+        StringBuilder body = new StringBuilder(384);
+        String roomCode = MultiplayerSetupScene.roomName;
         body.append(Messages.get("room_name")).append(' ')
-                .append(MultiplayerSetupScene.roomName).append('\n');        body.append(Messages.get("multiplayer_lobby_mode")).append(' ')
-                .append(Messages.get(gameModeTitleKey(manager.getGameMode()))).append('\n');
+                .append(MultiplayerTextFormatting.leftToRight(roomCode == null ? "" : roomCode))
+                .append('\n');
+        body.append(Messages.get("multiplayer_lobby_mode")).append(' ');
+        if (manager.isRoomMember()) body.append(Messages.get(gameModeTitleKey(manager.getGameMode())));
+        else body.append(Messages.get("multiplayer_lobby_mode_waiting"));
+        body.append('\n');
+        body.append(Messages.get("multiplayer_lobby_room_status")).append(' ')
+                .append(Messages.get(RoomLobbyPresentation.roomStatusMessageKey(
+                        manager.isRoomMember() ? manager.getRoomStatus() : null)));
         if (manager.getSessionState() == MultiplayerManager.SessionState.RECONNECTING) {
-            body.append(Messages.get("multiplayer_lobby_reconnecting")).append('\n');
+            body.append('\n').append(Messages.get("multiplayer_lobby_reconnecting"));
         }
-        body.append(Messages.get("multiplayer_lobby_players")).append(' ')
-                .append(manager.getRoomMemberCount()).append('/')
-                .append(manager.getRoomMaxPlayers());
-        RoomMemberInfo[] members = RoomLobbyState.getMembers();
-        int readyCount = 0;
-        for (RoomMemberInfo member : members) {
-            if (member.isConnected() && member.isReady()) readyCount++;
-        }
-        body.append('\n').append(Messages.get("multiplayer_lobby_ready_count"))
-                .append(' ').append(readyCount).append('/').append(members.length);
-        if (isOwner(manager)) body.append(" - ").append(Messages.get("multiplayer_lobby_host"));
-
-        for (RoomMemberInfo member : members) {
-            body.append('\n');
-            if (member.getPlayerId().equals(manager.getLocalPlayerId())) {
-                body.append(Messages.get("multiplayer_lobby_you"));
-            } else {
-                String id = member.getPlayerId();
-                body.append(id.length() > 8 ? id.substring(0, 8) : id);
+        if (!manager.isRoomMember()) {
+            body.append('\n').append(Messages.get("multiplayer_lobby_waiting_for_membership"));
+        } else {
+            body.append('\n').append(Messages.get("multiplayer_lobby_players")).append(' ')
+                    .append(manager.getRoomMemberCount()).append('/')
+                    .append(manager.getRoomMaxPlayers());
+            RoomMemberInfo[] members = RoomLobbyState.getMembers();
+            int readyCount = 0;
+            for (RoomMemberInfo member : members) {
+                if (member.isConnected() && member.isReady()) readyCount++;
             }
-            if (member.getPlayerId().equals(manager.getRoomOwnerId())) {
-                body.append(" ( ").append(Messages.get("multiplayer_lobby_host")).append(" )");
+            body.append('\n').append(Messages.get("multiplayer_lobby_ready_count"))
+                    .append(' ').append(readyCount).append('/').append(members.length);
+            if (isOwner(manager)) body.append(" - ").append(Messages.get("multiplayer_lobby_host"));
+            for (RoomMemberInfo member : members) {
+                body.append('\n');
+                if (member.getPlayerId().equals(manager.getLocalPlayerId())) body.append(Messages.get("multiplayer_lobby_you"));
+                else {
+                    String id = member.getPlayerId();
+                    body.append(id.length() > 8 ? id.substring(0, 8) : id);
+                }
+                if (member.getPlayerId().equals(manager.getRoomOwnerId())) {
+                    body.append(" ( ").append(Messages.get("multiplayer_lobby_host")).append(" )");
+                }
+                body.append(" - ").append(member.getClassName()).append(" - ")
+                        .append(Messages.get(RoomLobbyPresentation.playerStateMessageKey(member.getState())))
+                        .append(" - ");
+                if (!member.isConnected()) body.append(Messages.get("multiplayer_lobby_offline"));
+                else if (member.isReady()) body.append(Messages.get("multiplayer_lobby_ready"));
+                else body.append(Messages.get("multiplayer_lobby_not_ready"));
             }
-            body.append(" - ").append(member.getClassName()).append(" - ");
-            if (!member.isConnected()) {
-                body.append(Messages.get("multiplayer_lobby_offline"));
-            } else if (member.isReady()) {
-                body.append(Messages.get("multiplayer_lobby_ready"));
-            } else {
-                body.append(Messages.get("multiplayer_lobby_not_ready"));
-            }
-        }
-
-        if (manager.isRoomMember() && !manager.isRoomSnapshotReady()) {
-            body.append('\n').append(Messages.get("multiplayer_lobby_waiting_sync"));
-        }
-        if (manager.isRoomMember() && !manager.areAllRoomMembersReady()) {
-            body.append('\n').append(Messages.get("multiplayer_lobby_waiting_players"));
+            if (!manager.isRoomSnapshotReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_sync"));
+            if (!manager.areAllRoomMembersReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_players"));
         }
         String error = manager.getRoomLifecycleError() != null ? manager.getRoomLifecycleError()
                 : manager.getSessionError() != null ? manager.getSessionError() : RoomLobbyState.getError();
@@ -138,7 +143,7 @@ public class WndMultiplayerLobby extends WndOptions {
         if (manager.getSessionState() == MultiplayerManager.SessionState.FAILED) return index == 0;
         if (manager.hasPendingRoomOperations()) return false;
         if (!manager.isRoomMember()) return index == 0 && hasError();
-        if (RoomLobbyState.getError() != null) {
+        if (hasError()) {
             return isOwner(manager) ? index == 3 : index == 1;
         }
 
@@ -153,7 +158,7 @@ public class WndMultiplayerLobby extends WndOptions {
                         && manager.isRoomSnapshotReady()
                         && manager.getSessionState() == MultiplayerManager.SessionState.READY;
             }
-            if (index == 2) return "LOBBY".equals(manager.getRoomStatus());
+            if (index == 2) return RoomLobbyPresentation.ownerCanCancel(manager.getRoomStatus());
             return index == 3;
         }
         return index == 1;

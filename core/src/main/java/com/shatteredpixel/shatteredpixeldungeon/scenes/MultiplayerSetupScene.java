@@ -208,13 +208,16 @@ public class MultiplayerSetupScene extends PixelScene {
                     addToFront(new WndTextInput(
                             Messages.get("room_code_input_title"), Messages.get("room_code_prompt"),
                             roomName, 32, false, Messages.get("join_room_action"), Messages.get("cancel")) {
-                        @Override public void onSelect(boolean positive, String text) {
-                            if (sceneDestroyed || !positive) return;
+                        @Override protected boolean onSelectAndShouldClose(boolean positive, String text) {
+                            if (!positive || sceneDestroyed) return true;
                             try {
                                 roomName = MultiplayerRoomCode.normalize(text);
                                 refreshRoomCodeLabel();
+                                startMultiplayerSession();
+                                return true;
                             } catch (IllegalArgumentException invalidCode) {
                                 addToFront(new WndError(Messages.get("room_code_invalid")));
+                                return false;
                             }
                         }
                     });

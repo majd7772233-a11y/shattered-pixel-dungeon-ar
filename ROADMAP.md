@@ -200,6 +200,15 @@ The detailed phase requirements and acceptance gates below are the authoritative
 **Priority:** P0  
 **Status: Complete for implementation and automated acceptance after the consistency audit.** Server snapshot admission now matches Android's full-snapshot requirements for typed dimensions/seed/floor entrance and exit coordinates, unique tile and exploration cells, unique Mob IDs/positions/stable IDs, unique heap/trap/plant positions and blob classes, and required native Mob runtime fields. Native bundles that the server cannot decode remain length-bounded and are validated by the native client before restore. Exact code SHA `73cf9c76c936f0dd0eade1689c8f9e8bbdb1af30` passed [CI run 39655327420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/39655327420): backend TypeScript build/tests and Android JVM tests/debug APK build both succeeded. Physical two-device testing remains a Phase 10 release gate.
 
+### 2026-11-30 - Phase 20-C room-code and authoritative lobby UX (local acceptance only)
+
+- Invalid room-code submission retains the editor and value for correction. Valid confirmation normalizes the code and starts JOIN_ROOM directly; existing WndTextInput clipboard paste is reused.
+- Before server-confirmed membership, the lobby does not present a local mode or fake roster as authoritative. After membership, it displays server mode, room status, count/capacity, ready count, owner, each member's class/life/connection/readiness state, and sync waits.
+- Room/player states map to localized EN/AR values. Owner Cancel is enabled in LOBBY and READY, matching MultiplayerManager; pending operations, reconnecting, role and snapshot gates continue to control actions.
+- Local acceptance: Core 310 tests / 32 JUnit XML / 0 failures/errors/skips; Debug APK forced rebuild PASS (46/46 actionable tasks executed); EN/AR resource contract PASS (197 keys each, exact parity).
+- APK: 35,304,581 bytes; SHA-256 7DF0ED3BBF48E7D240BB9AEE6FDCBBA06B4BE6E8886AC00055418021373EAC71.
+- Evidence: docs/multiplayer/PHASE20_C_ROOM_LOBBY.md. No rendered UI/keyboard/clipboard/device acceptance, Worker deployment/live room smoke, exact-head CI, LAN/Bluetooth authority or physical-device match is claimed. Phase 20 remains OPEN.
+
 ### Work items
 
 - [x] Define one documented snapshot schema/version shared by `SPDLevelSnapshot`, `MessageRouter`, `WorldSnapshot`, the server's `LEVEL_DATA` validator, `getCurrentLevelSnapshot()`, and `protocol/schema.json`.
@@ -1020,12 +1029,15 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - [x] Distinguish pre-ACK operation timeout from post-ACK room-state timeout and map both to localized feedback.
 - [x] Keep the Join room-code dialog attached to the active setup scene and guard destroyed/pending scene state.
 - [x] Provide explicit Internet host/join choice, room-code create/join/copy and authoritative rejection feedback (Phase 20-B).
-- [ ] Complete remaining transport-specific LAN/Bluetooth integration, and present only server-authoritative mode/capacity information.
+- [ ] Complete remaining transport-specific LAN/Bluetooth integration.
+- [x] Present Internet lobby mode, room status, capacity, owner, member life/connection state and readiness from authoritative ROOM_STATE.
 - [ ] Show connecting, session-bound, waiting for peer, syncing world, ready, starting, retrying, disconnected and match-ended states distinctly.
 - [ ] Disable start/gameplay controls until the selected transport, session and native world are actually ready.
 - [x] Add deterministic room-error payload extraction and localized rejection-mapping tests (Phase 20-B).
 - [x] Verify Worker forwarding preserves the lifecycle=1 WebSocket upgrade query and MatchRoom advertises lifecycle v1 in SESSION.
 - [x] Verify server CREATE_ROOM/JOIN_ROOM correlated ACK ordering, authoritative ROOM_STATE membership and correlated ROOM_NOT_FOUND rejection.
+- [x] Gate Internet lobby Ready/Start/Cancel/Leave by server membership, role, pending operations, snapshot readiness and lifecycle status.
+- [x] Keep invalid room-code input editable and start JOIN_ROOM directly on valid dialog confirmation.
 - [ ] Add UI/state tests for late callbacks, duplicate taps and complete connection-failure flows.
 - [ ] Perform emulator/in-app acceptance of the complete host/join/lobby flow: lobby open/close, owner/non-owner controls, retry/failure exit and MATCH_START transition.
 

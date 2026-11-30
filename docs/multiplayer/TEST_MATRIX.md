@@ -854,3 +854,12 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - lifelink-death.integration.test.ts: exercises the real MatchRoom.fetch() upgrade path; confirms lifecycle v1 is persisted and advertised in SESSION. Room-entry tests verify correlated CREATE_ROOM/JOIN_ROOM ACK ordering, authoritative ROOM_STATE membership/roster updates, and correlated ROOM_NOT_FOUND rejection.
 - Full local acceptance after this coverage: Backend 495/495 across 10 files plus six protocol/schema/routing/payload guards; TypeScript build PASS. Android Core: 307 tests / 31 XML reports / no failures, errors or skips; Debug APK build PASS.
 - Local results only; they do not replace deployed Worker smoke, exact-head CI, rendered UI/device acceptance, or a two-device match.
+
+### 2026-11-30 - Phase 20-C room-code and lobby presentation
+
+- RoomLobbyPresentationTest: 3 tests for supported server room states, player life-state mappings (including unknown future values) and owner Cancel eligibility in LOBBY/READY only.
+- Focused command also passed MultiplayerResourceBundleContractTest, MultiplayerSetupSceneTest and MultiplayerLobbyBackActionTest.
+- Full Android Core: 310 tests / 32 JUnit XML reports / 0 failures / 0 errors / 0 skipped.
+- Android Debug APK: 35,304,581 bytes; SHA-256 7DF0ED3BBF48E7D240BB9AEE6FDCBBA06B4BE6E8886AC00055418021373EAC71; :android:assembleDebug --rerun-tasks PASS (46/46 actionable tasks executed).
+- EN/AR resource contract: exact key parity, no duplicate/blank keys, and no missing UI resource references.
+- Local automated/source-level results only; no actual keyboard/IME/clipboard rendering, landscape/tablet/accessibility presentation, live Worker or device gameplay is claimed.

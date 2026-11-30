@@ -1,13 +1,13 @@
 # Multiplayer Engineering Documentation
 
-## Current continuation checkpoint — 2026-11-30 — Internet lifecycle-v1 room-entry follow-up
+## Current continuation checkpoint - 2026-11-30 - Phase 20-C room-code and lobby UX
 
-- Same repository/branch: `majd7772233-a11y/shattered-pixel-dungeon-ar` / `multiplayer-framework-core-14118577486727081892`; parent implementation base: `88b1d2a0d`; latest client implementation commit: `cb2e5605819511bac5ce4a983f4742b6bb000d83` (local/unpushed).
-- Local client follow-up: Internet room WebSocket explicitly requests lifecycle-v1; CREATE/JOIN require a correlated accepted ACK and then an authoritative ROOM_STATE confirming membership; operation timeout and missing-state timeout are distinct; Join room-code input remains in its active setup scene.
-- Local acceptance: Android Core full suite 307/307 (31 JUnit XML reports); Backend 495/495 across 10 files plus six schema/protocol guards; TypeScript build PASS; forced Debug APK build 46/46 tasks PASS.
-- APK: 37,160,695 bytes; SHA-256 `7F06F3BDB9C99DBCFDE5931CDB2ADE42FE38BD6637197853B44ADF34C2D774A3`.
-- Test-only Worker/MatchRoom coverage verifies lifecycle query forwarding, lifecycle-v1 SESSION negotiation, correlated CREATE/JOIN ACK then ROOM_STATE, and ROOM_NOT_FOUND. No Worker deploy/live room create-join smoke, exact-head CI, emulator/ADB or physical-device gameplay is claimed. Phase 20 remains OPEN. Keep current WebGPT task `3103fdfb-4651-46c0-8f1c-2b0121d177f4` RUNNING/open; do not submit or terminate.
-
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; Batch 2 parent: 8cd4b829e; Phase 20-C source/docs remain local to the permitted branch; no push or deployment.
+- Join room-code dialog preserves invalid input and starts JOIN_ROOM directly for valid confirmation. Existing WndTextInput clipboard-paste controls are reused.
+- Lobby waits for authoritative membership before displaying server-selected mode or roster. It then presents room status, capacity, owner, readiness, member life/connection state and sync waits. Ready/Start/Cancel/Leave respect roles, pending operations, room state and snapshot readiness.
+- Local acceptance: Core 310/310 (32 JUnit XML reports; no failures/errors/skips); Debug APK forced rebuild PASS (46/46 actionable tasks executed); EN/AR resource contract PASS (197 keys each, exact parity).
+- APK: 35,304,581 bytes; SHA-256 7DF0ED3BBF48E7D240BB9AEE6FDCBBA06B4BE6E8886AC00055418021373EAC71.
+- Evidence: PHASE20_C_ROOM_LOBBY.md. No rendered UI/keyboard/clipboard acceptance, Worker deploy/live room smoke, exact-head CI, emulator/ADB, LAN/Bluetooth peer gameplay or physical-device match is claimed. Phase 20 remains OPEN. Keep WebGPT task 36c31e97-dd6b-46c2-a6c1-34f2371a586f RUNNING/open; do not submit or terminate.
 ---
 
 > Source-grounded documentation for the multiplayer implementation in Shattered Pixel Dungeon AR. Batch 1 architecture baseline: 1c48f0e5c70c9e774a3931ee08e332c7c79d8220. Batch 2 detailed-source baseline: eb2075b3f09ca4779773140b7e6539a6655f6824. The pages describe observed source and evidence; they do not imply every feature is complete.
@@ -50,8 +50,9 @@ All engineering pages in this set are written in English for consistency with so
 19. PHASE19_B_SURVIVAL_AUTHORITATIVE_RUN.md - closed Survival lifecycle-v1 contract and local acceptance.
 20. PHASE20_A_SETUP_CONNECTION_GATE.md - truthful transport availability and authenticated authoritative-room handoff.
 21. PHASE20_B_HOST_JOIN_ROOM_CODES.md - Internet host/join controls, canonical room codes, server error feedback and local test evidence.
-22. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
-23. PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md - shared game-menu styling, portrait/landscape visual acceptance, Back/Leave lifecycle cleanup, tests and remaining acceptance gaps.
+22. PHASE20_C_ROOM_LOBBY.md - validated room-code submission, authoritative lobby presentation, localized states and final local test/build evidence.
+23. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
+24. PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md - shared game-menu styling, portrait/landscape visual acceptance, Back/Leave lifecycle cleanup, tests and remaining acceptance gaps.
 
 ## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 

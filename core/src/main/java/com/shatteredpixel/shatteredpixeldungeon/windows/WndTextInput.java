@@ -82,8 +82,7 @@ public class WndTextInput extends Window {
 			@Override
 			public void enterPressed() {
 				//triggers positive action on enter pressed, only with non-multiline though.
-				onSelect(true, getText());
-				hide();
+				if (onSelectAndShouldClose(true, getText())) hide();
 			}
 
 			@Override
@@ -95,7 +94,7 @@ public class WndTextInput extends Window {
 			@Override
 			public void onClipBoardUpdate() {
 				super.onClipBoardUpdate();
-				btnPaste.enable(Gdx.app.getClipboard().hasContents());
+				if (btnPaste != null) btnPaste.enable(Gdx.app.getClipboard().hasContents());
 			}
 		};
 		if (initialValue != null) textBox.setText(initialValue);
@@ -173,8 +172,7 @@ public class WndTextInput extends Window {
 		final RedButton positiveBtn = new RedButton(posTxt) {
 			@Override
 			protected void onClick() {
-				onSelect(true, textBox.getText());
-				hide();
+				if (onSelectAndShouldClose(true, textBox.getText())) hide();
 			}
 		};
 
@@ -183,8 +181,7 @@ public class WndTextInput extends Window {
 			negativeBtn = new RedButton(negTxt) {
 				@Override
 				protected void onClick() {
-					onSelect(false, textBox.getText());
-					hide();
+					if (onSelectAndShouldClose(false, textBox.getText())) hide();
 				}
 			};
 		} else {
@@ -228,6 +225,12 @@ public class WndTextInput extends Window {
 	}
 
 	public void onSelect(boolean positive, String text){ }
+
+	/** Allows validated inputs to remain open while the current value is corrected. */
+	protected boolean onSelectAndShouldClose(boolean positive, String text) {
+		onSelect(positive, text);
+		return true;
+	}
 
 	@Override
 	public void onBackPressed() {
