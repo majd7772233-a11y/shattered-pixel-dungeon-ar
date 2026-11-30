@@ -83,6 +83,7 @@ public class MultiplayerManager implements TransportCallback {
    private volatile long roomSequence;
    private volatile long roomSeed;
    private final Map<String, MessageType> pendingRoomOperations;
+   private final Map<String, Boolean> acknowledgedRoomOperations = new ConcurrentHashMap<>();
    private final Map<String, ScheduledFuture<?>> pendingRoomOperationTimeouts = new ConcurrentHashMap<>();
    private volatile long sessionGeneration;
    private volatile ScheduledFuture<?> sessionHandshakeTimeoutTask;
@@ -370,6 +371,7 @@ public class MultiplayerManager implements TransportCallback {
 
    private void clearPendingRoomOperations() {
       pendingRoomOperations.clear();
+      acknowledgedRoomOperations.clear();
       RoomLobbyState.clear();
       for (ScheduledFuture<?> pending : pendingRoomOperationTimeouts.values()) {
          if (pending != null) pending.cancel(false);
@@ -978,6 +980,25 @@ public class MultiplayerManager implements TransportCallback {
       return fallback;
    }
 
+   static String roomOperationAckErrorCode(String payloadJson, MessageType operation) {
+      String fallback = "INVALID_ROOM_OPERATION_ACK";
+      if (payloadJson == null || payloadJson.trim().isEmpty()) return fallback;
+      try {
+         JsonValue payload = (new JsonReader()).parse(payloadJson);
+         JsonValue accepted = payload == null ? null : payload.get("accepted");
+         JsonValue acknowledgedOperation = payload == null ? null : payload.get("operation");
+         if (payload == null || !payload.isObject() || accepted == null || !accepted.isBoolean()
+                 || !accepted.asBoolean() || acknowledgedOperation == null || !acknowledgedOperation.isString()) {
+            return fallback;
+         }
+         if (operation == null || !operation.name().equals(acknowledgedOperation.asString())) {
+            return "ROOM_OPERATION_ACK_MISMATCH";
+         }
+         return null;
+      } catch (RuntimeException malformedPayload) {
+         return fallback;
+      }
+   }
    public String getRoomLifecycleError() {
       return this.roomLifecycleError;
    }
@@ -1007,8 +1028,9 @@ public class MultiplayerManager implements TransportCallback {
          if (generation != sessionGeneration) return;
          MessageType expired = pendingRoomOperations.remove(requestId);
          pendingRoomOperationTimeouts.remove(requestId);
+         boolean acknowledged = Boolean.TRUE.equals(acknowledgedRoomOperations.remove(requestId));
          if (expired != null) {
-            roomLifecycleError = "ROOM_OPERATION_TIMEOUT:" + expired.name();
+            roomLifecycleError = (acknowledged ? "ROOM_STATE_TIMEOUT:" : "ROOM_OPERATION_TIMEOUT:") + expired.name();
          notifyRoomLobbyStateChanged();
          }
       }, roomOperationTimeoutMs, TimeUnit.MILLISECONDS);
@@ -1026,16 +1048,18 @@ public class MultiplayerManager implements TransportCallback {
       message.requestId = UUID.randomUUID().toString();
       message.payloadJson = payload;
       this.pendingRoomOperations.put(message.requestId, type);
-       notifyRoomLobbyStateChanged();
+      this.acknowledgedRoomOperations.remove(message.requestId);
+      notifyRoomLobbyStateChanged();
       this.scheduleRoomOperationTimeout(message.requestId, this.sessionGeneration);
       try {
          transport.send(message);
          return true;
       } catch (RuntimeException failure) {
          this.pendingRoomOperations.remove(message.requestId);
+         this.acknowledgedRoomOperations.remove(message.requestId);
          this.cancelRoomOperationTimeout(message.requestId);
          this.roomLifecycleError = failure.getMessage() == null ? "ROOM_OPERATION_SEND_FAILED" : failure.getMessage();
-        notifyRoomLobbyStateChanged();
+         notifyRoomLobbyStateChanged();
          return false;
       }
    }
@@ -1113,6 +1137,22 @@ public class MultiplayerManager implements TransportCallback {
       NetworkTransport transport = this.activeTransport;
       if (transport == null || !transport.isConnected()) return false;
       return this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
+   }
+
+   private void completePendingRoomEntryOperationsAfterRoomState() {
+      if (!this.roomMembership || this.roomLifecycleVersion != 1) return;
+      boolean completed = false;
+      for (Map.Entry<String, MessageType> entry : this.pendingRoomOperations.entrySet()) {
+         MessageType type = entry.getValue();
+         if (type != MessageType.CREATE_ROOM && type != MessageType.JOIN_ROOM) continue;
+         String requestId = entry.getKey();
+         if (this.pendingRoomOperations.remove(requestId, type)) {
+            this.acknowledgedRoomOperations.remove(requestId);
+            this.cancelRoomOperationTimeout(requestId);
+            completed = true;
+         }
+      }
+      if (completed) notifyRoomLobbyStateChanged();
    }
 
    public void markWorldSynchronized() {
@@ -1274,6 +1314,9 @@ public class MultiplayerManager implements TransportCallback {
                this.sessionState = MultiplayerManager.SessionState.WORLD_SYNCED;
             } else {
                this.sessionState = MultiplayerManager.SessionState.ROOM_JOINED;
+            }
+            if (this.roomMembership && created != null && created.isBoolean() && created.asBoolean()) {
+               completePendingRoomEntryOperationsAfterRoomState();
             }
          } catch (RuntimeException var19) {
             this.roomLifecycleError = "INVALID_ROOM_STATE";
@@ -1932,18 +1975,38 @@ public class MultiplayerManager implements TransportCallback {
                }
 
                if (message.requestId != null && (message.messageType == MessageType.ACK || message.messageType == MessageType.ERROR)) {
-                  MessageType completedRoomOperation = this.pendingRoomOperations.remove(message.requestId);
-                  this.cancelRoomOperationTimeout(message.requestId);
-                  if (completedRoomOperation != null) {
+                  MessageType pendingRoomOperation = this.pendingRoomOperations.get(message.requestId);
+                  if (pendingRoomOperation != null) {
                      if (message.messageType == MessageType.ERROR) {
-                        this.roomLifecycleError = roomOperationErrorCode(message.payloadJson, completedRoomOperation);
+                        if (this.pendingRoomOperations.remove(message.requestId, pendingRoomOperation)) {
+                           this.acknowledgedRoomOperations.remove(message.requestId);
+                           this.cancelRoomOperationTimeout(message.requestId);
+                           this.roomLifecycleError = roomOperationErrorCode(message.payloadJson, pendingRoomOperation);
+                           notifyRoomLobbyStateChanged();
+                        }
                      } else {
-                        this.roomLifecycleError = null;
+                        String acknowledgementError = roomOperationAckErrorCode(message.payloadJson, pendingRoomOperation);
+                        if (acknowledgementError != null) {
+                           this.pendingRoomOperations.remove(message.requestId, pendingRoomOperation);
+                           this.acknowledgedRoomOperations.remove(message.requestId);
+                           this.cancelRoomOperationTimeout(message.requestId);
+                           this.roomLifecycleError = acknowledgementError;
+                        } else if (pendingRoomOperation == MessageType.CREATE_ROOM
+                                || pendingRoomOperation == MessageType.JOIN_ROOM) {
+                           // Entry ACK acknowledges command acceptance only. Membership is completed by ROOM_STATE.
+                           this.acknowledgedRoomOperations.put(message.requestId, true);
+                           this.roomLifecycleError = null;
+                        } else {
+                           // READY, MATCH_START and LEAVE remain ACK-completed protocol operations.
+                           this.pendingRoomOperations.remove(message.requestId, pendingRoomOperation);
+                           this.acknowledgedRoomOperations.remove(message.requestId);
+                           this.cancelRoomOperationTimeout(message.requestId);
+                           this.roomLifecycleError = null;
+                        }
+                        notifyRoomLobbyStateChanged();
                      }
-                  notifyRoomLobbyStateChanged();
                   }
                }
-
                if ((message.messageType == MessageType.ACTION_ACCEPTED || message.messageType == MessageType.ACK) && message.requestId != null) {
                   this.pendingActions.remove(message.requestId);
                } else if (message.messageType == MessageType.ERROR && message.requestId != null) {

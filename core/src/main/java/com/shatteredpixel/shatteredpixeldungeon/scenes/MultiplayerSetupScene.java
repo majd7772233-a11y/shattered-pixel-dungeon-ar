@@ -204,7 +204,8 @@ public class MultiplayerSetupScene extends PixelScene {
 
             btnRoomCode = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get("room_code_enter")) {
                 @Override protected void onClick() {
-                    Game.runOnRenderThread(() -> GameScene.show(new WndTextInput(
+                    if (sceneDestroyed || connectionPending) return;
+                    addToFront(new WndTextInput(
                             Messages.get("room_code_input_title"), Messages.get("room_code_prompt"),
                             roomName, 32, false, Messages.get("join_room_action"), Messages.get("cancel")) {
                         @Override public void onSelect(boolean positive, String text) {
@@ -213,10 +214,10 @@ public class MultiplayerSetupScene extends PixelScene {
                                 roomName = MultiplayerRoomCode.normalize(text);
                                 refreshRoomCodeLabel();
                             } catch (IllegalArgumentException invalidCode) {
-                                GameScene.show(new WndError(Messages.get("room_code_invalid")));
+                                addToFront(new WndError(Messages.get("room_code_invalid")));
                             }
                         }
-                    }));
+                    });
                 }
             };
             btnRoomCode.multiline = true;

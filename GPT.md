@@ -1,3 +1,14 @@
+## ACTIVE PROJECT CHECKPOINT — 2026-11-30 (INTERNET ROOM-ENTRY LIFECYCLE FOLLOW-UP; LOCAL ACCEPTANCE PASS; LIVE SERVICE GATE OPEN)
+
+- Current WebGPT task: `3103fdfb-4651-46c0-8f1c-2b0121d177f4`. Keep RUNNING/open; do not submit or terminate it.
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; only permitted branch: `multiplayer-framework-core-14118577486727081892`. Current base HEAD before this local follow-up: `88b1d2a0d`. Do not touch main, create branches, fetch/reset/rebase, push, open PR, merge, or deploy without explicit authorization.
+- Batch 1 repaired the Internet room client path: request `?lifecycle=1`, correlated CREATE/JOIN ACK validation, pending-until-authoritative ROOM_STATE membership, distinct operation/state timeout codes, and room-code dialog ownership by the active setup scene.
+- Local evidence: focused Android/Core 5 classes / 73 tests / 0 failures/errors/skips; Backend 492/492 Vitest tests plus six protocol/schema guards; TypeScript build PASS; forced Debug APK build 46/46 tasks PASS. APK 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`.
+- No live Worker create/join smoke, Worker deploy, exact-head CI, emulator/ADB, rendered UI, LAN/Bluetooth integration, or physical-device match was run. Production service compatibility is not claimed. Parent Phase 20 remains OPEN.
+- Preserve unrelated pre-existing worktree changes `server/src/match-room/lifelink-death.integration.test.ts`, `server/.wrangler/`, and the temporary untracked planning file `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md`; do not stage or delete them as part of this slice.
+- Protected native files `Hero.java`, `Mob.java`, and `WorldSnapshot.java` remain untouched. Continue within the bounded batch only; defer physical device acceptance to the later planned phase.
+
+---
 ## ACTIVE PROJECT CHECKPOINT - 2026-11-26 (PHASE 21-B PARTIAL; ROOM ENTRY GUARD + LOCAL TEST ACCEPTANCE PASS; DEVICE ACCEPTANCE OPEN)
 ### Latest Phase 21-B follow-up (2026-11-26)
 - Latest code/test commit: `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (`Guard pending room entry and expand UI contract tests`), parent `3925b524c947a2b7391771227e10ec380295feaf`; local/unpushed. Documentation checkpoint is being updated separately. Current branch is ahead 22 commits of its configured origin at this code commit; no exact-head CI exists.

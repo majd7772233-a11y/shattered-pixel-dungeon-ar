@@ -43,8 +43,11 @@ public final class MultiplayerErrorMessages {
         if (code.contains("ROOM_NOT_JOINABLE") || code.contains("MATCH_ALREADY_STARTED")) return "connection_room_not_joinable";
         if (code.contains("ROOM_ALREADY_EXISTS")) return "connection_room_code_taken";
         if (code.contains("ROOM_CLOSED")) return "connection_room_closed";
-        if (code.contains("ROOM_OPERATION_TIMEOUT")) return "connection_room_timeout";
-        if (code.contains("ROOM_OPERATION_REJECTED") || code.contains("INVALID_ROOM_STATE")
+        if (code.contains("ROOM_OPERATION_TIMEOUT") || code.contains("ROOM_STATE_TIMEOUT")) return "connection_room_timeout";
+        if (code.contains("ROOM_OPERATION_REJECTED")
+                || code.contains("ROOM_OPERATION_ACK_MISMATCH")
+                || code.contains("INVALID_ROOM_OPERATION_ACK")
+                || code.contains("INVALID_ROOM_STATE")
                 || code.contains("INVALID_MATCH_START")) {
             return "connection_room_rejected";
         }

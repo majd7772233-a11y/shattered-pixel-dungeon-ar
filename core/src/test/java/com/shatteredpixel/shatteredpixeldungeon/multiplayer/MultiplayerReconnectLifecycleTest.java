@@ -2,6 +2,7 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 
@@ -474,6 +475,15 @@ public class MultiplayerReconnectLifecycleTest {
     }
 
     @Test
+    public void createAndJoinRoomOperationsCompleteOnCorrelatedAckAndAuthoritativeRoomState() throws Exception {
+        com.badlogic.gdx.Application previousApplication = Gdx.app;
+        Gdx.app = createSynchronousRenderQueue();
+        try {            RecordingInternetTransport host = new RecordingInternetTransport();            manager.startSession("https://example.invalid/room/create-room/websocket",                    "room-owner", host, true);            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,                    "{\"playerId\":\"room-owner\",\"sessionToken\":\"create-room-session-token-0001\","                            + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));            Assert.assertEquals(1, host.sent.size());            NetworkMessage create = host.sent.get(0);            Assert.assertEquals(MessageType.CREATE_ROOM, create.messageType);            Assert.assertNotNull("CREATE_ROOM must carry a correlation ID", create.requestId);            Assert.assertTrue(manager.hasPendingRoomOperations());            NetworkMessage createAck = new NetworkMessage(MessageType.ACK,                    "{\"accepted\":true,\"operation\":\"CREATE_ROOM\"}");            createAck.requestId = create.requestId;            manager.onMessageReceived(createAck);            Assert.assertTrue("ACK is provisional until authoritative ROOM_STATE", manager.hasPendingRoomOperations());            Assert.assertNull(manager.getRoomLifecycleError());            manager.onMessageReceived(roomStateForCreatedRoom("COOP_DUNGEON", "room-owner"));            Assert.assertFalse("CREATE_ROOM completes only after authoritative ROOM_STATE", manager.hasPendingRoomOperations());            Assert.assertTrue(manager.isRoomMember());            Assert.assertEquals(MultiplayerManager.SessionState.ROOM_JOINED, manager.getSessionState());            Assert.assertEquals("room-owner", manager.getRoomOwnerId());            Assert.assertEquals(1, manager.getRoomMembers().length);            manager.endSession();            RecordingInternetTransport guest = new RecordingInternetTransport();            manager.startSession("https://example.invalid/room/create-room/websocket",                    "joining-player", guest, false);            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,                    "{\"playerId\":\"joining-player\",\"sessionToken\":\"join-room-session-token-0002\","                            + "\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));            Assert.assertEquals(1, guest.sent.size());            NetworkMessage join = guest.sent.get(0);            Assert.assertEquals(MessageType.JOIN_ROOM, join.messageType);            Assert.assertNotNull("JOIN_ROOM must carry a correlation ID", join.requestId);            Assert.assertTrue(manager.hasPendingRoomOperations());            NetworkMessage joinAck = new NetworkMessage(MessageType.ACK,                    "{\"accepted\":true,\"operation\":\"JOIN_ROOM\"}");            joinAck.requestId = join.requestId;            manager.onMessageReceived(joinAck);            Assert.assertTrue("JOIN ACK is provisional until authoritative ROOM_STATE", manager.hasPendingRoomOperations());            String joinedState = "{\"lifecycleVersion\":1,\"gameMode\":\"COOP_DUNGEON\","                    + "\"roomCreated\":true,\"roomClosed\":false,\"roomStatus\":\"LOBBY\","                    + "\"gameStatus\":\"LOBBY\",\"ownerId\":\"room-owner\","                    + "\"memberCount\":2,\"maxPlayers\":4,\"allReady\":false,"                    + "\"worldSnapshotReady\":false,\"seed\":12345,\"sequence\":0,"                    + "\"members\":[{\"playerId\":\"room-owner\",\"className\":\"WARRIOR\","                    + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":true},"                    + "{\"playerId\":\"joining-player\",\"className\":\"HUNTRESS\","                    + "\"state\":\"ALIVE\",\"ready\":false,\"connected\":true}]}";            manager.onMessageReceived(roomState(joinedState));            Assert.assertFalse("JOIN_ROOM completes only after authoritative ROOM_STATE", manager.hasPendingRoomOperations());            Assert.assertTrue(manager.isRoomMember());            Assert.assertEquals(MultiplayerManager.SessionState.ROOM_JOINED, manager.getSessionState());            Assert.assertEquals("room-owner", manager.getRoomOwnerId());            Assert.assertEquals(2, manager.getRoomMembers().length);            Assert.assertNull(manager.getRoomLifecycleError());        } finally {
+            manager.endSession();
+            Gdx.app = previousApplication;
+        }
+    }
+    @Test
     public void roomStateKeepsServerSnapshotAvailabilitySeparateFromLocalSyncAndAllowsUnreadyAgain() {
         RecordingInternetTransport transport = new RecordingInternetTransport();
         manager.startSession("https://example.invalid/room/state-room/websocket", "host-player", transport, true);
@@ -712,6 +722,26 @@ public class MultiplayerReconnectLifecycleTest {
         awaitRoomLifecycleError("ROOM_OPERATION_TIMEOUT:CREATE_ROOM");
         Assert.assertTrue(manager.isMultiplayerActive());
         Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
+    }
+
+    @Test
+    public void acknowledgedCreateRoomStillTimesOutWhenAuthoritativeRoomStateNeverArrives() throws Exception {
+        com.badlogic.gdx.Application previousApplication = Gdx.app;
+        Gdx.app = createSynchronousRenderQueue();
+        try {            RecordingInternetTransport transport = new RecordingInternetTransport();            manager.setSessionTimingForTests(5000L, 30L, 5L, 1);            manager.startSession("https://example.invalid/room/ack-without-state/websocket", "ack-player", transport, true);            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,                    "{\"playerId\":\"ack-player\",\"sessionToken\":\"ack-session-token-0001\",\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));            Assert.assertEquals(1, transport.sent.size());            NetworkMessage create = transport.sent.get(0);            NetworkMessage ack = new NetworkMessage(MessageType.ACK,                    "{\"accepted\":true,\"operation\":\"CREATE_ROOM\"}");            ack.requestId = create.requestId;            manager.onMessageReceived(ack);            Assert.assertTrue("ACK must not complete membership", manager.hasPendingRoomOperations());            Assert.assertNull(manager.getRoomLifecycleError());            awaitRoomLifecycleError("ROOM_STATE_TIMEOUT:CREATE_ROOM");            Assert.assertFalse(manager.hasPendingRoomOperations());            Assert.assertFalse(manager.isRoomMember());            Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());        } finally {
+            manager.endSession();
+            Gdx.app = previousApplication;
+        }
+    }
+
+    @Test
+    public void roomOperationAckMustMatchThePendingRequestAndOperation() throws Exception {
+        com.badlogic.gdx.Application previousApplication = Gdx.app;
+        Gdx.app = createSynchronousRenderQueue();
+        try {            RecordingInternetTransport transport = new RecordingInternetTransport();            manager.startSession("https://example.invalid/room/ack-correlation/websocket",                    "correlation-player", transport, true);            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,                    "{\"playerId\":\"correlation-player\",\"sessionToken\":\"correlation-session-token-0001\",\"sequence\":0,\"seed\":12345,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));            NetworkMessage create = transport.sent.get(0);            NetworkMessage unrelatedAck = new NetworkMessage(MessageType.ACK,                    "{\"accepted\":true,\"operation\":\"CREATE_ROOM\"}");            unrelatedAck.requestId = "unrelated-request-id";            manager.onMessageReceived(unrelatedAck);            Assert.assertTrue("An unrelated ACK cannot release the pending create", manager.hasPendingRoomOperations());            NetworkMessage mismatchedAck = new NetworkMessage(MessageType.ACK,                    "{\"accepted\":true,\"operation\":\"JOIN_ROOM\"}");            mismatchedAck.requestId = create.requestId;            manager.onMessageReceived(mismatchedAck);            Assert.assertFalse(manager.hasPendingRoomOperations());            Assert.assertEquals("ROOM_OPERATION_ACK_MISMATCH", manager.getRoomLifecycleError());        } finally {
+            manager.endSession();
+            Gdx.app = previousApplication;
+        }
     }
 
     @Test
@@ -960,6 +990,28 @@ public class MultiplayerReconnectLifecycleTest {
                         q + "state" + q + ":" + q + "RESPAWNING" + q), "SURVIVAL"));
     }
 
+    private static com.badlogic.gdx.Application createSynchronousRenderQueue() {
+        return (com.badlogic.gdx.Application) java.lang.reflect.Proxy.newProxyInstance(
+                com.badlogic.gdx.Application.class.getClassLoader(),
+                new Class<?>[]{com.badlogic.gdx.Application.class}, (proxy, method, args) -> {
+                    if ("postRunnable".equals(method.getName())) {
+                        ((Runnable) args[0]).run();
+                        return null;
+                    }
+                    if ("toString".equals(method.getName())) return "SynchronousRenderQueue";
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("equals".equals(method.getName())) return proxy == args[0];
+                    Class<?> result = method.getReturnType();
+                    if (!result.isPrimitive() || result == void.class) return null;
+                    if (result == boolean.class) return false;
+                    if (result == char.class) return (char) 0;
+                    if (result == long.class) return 0L;
+                    if (result == float.class) return 0F;
+                    if (result == double.class) return 0D;
+                    return 0;
+                });
+    }
+
     private static NetworkMessage roomState(String payload) {
         JsonValue parsed = new JsonReader().parse(payload);
         if (parsed != null && parsed.get("gameMode") == null) {
@@ -969,6 +1021,18 @@ public class MultiplayerReconnectLifecycleTest {
         return new NetworkMessage(MessageType.ROOM_STATE, payload);
     }
 
+    private static NetworkMessage roomStateForCreatedRoom(String mode, String playerId) {
+        String payload = roomStateForMode(mode).payloadJson;
+        String quote = Character.toString((char) 34);
+        String modePrefix = quote + "gameMode" + quote + ":" + quote + mode + quote + ",";
+        String createdPrefix = modePrefix + quote + "roomCreated" + quote + ":true," + quote + "roomClosed" + quote + ":false,";
+        payload = payload.replace(modePrefix, createdPrefix);
+        payload = payload.replace(quote + "ownerId" + quote + ":" + quote + "room-owner" + quote,
+                quote + "ownerId" + quote + ":" + quote + playerId + quote);
+        payload = payload.replace(quote + "playerId" + quote + ":" + quote + "room-owner" + quote,
+                quote + "playerId" + quote + ":" + quote + playerId + quote);
+        return roomState(payload);
+    }
     private static NetworkMessage roomStateForMode(String mode) {
         return new NetworkMessage(MessageType.ROOM_STATE,
                 "{\"lifecycleVersion\":1,\"gameMode\":\"" + mode + "\","

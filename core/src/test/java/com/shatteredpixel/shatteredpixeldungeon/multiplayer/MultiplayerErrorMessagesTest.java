@@ -111,6 +111,39 @@ public class MultiplayerErrorMessagesTest {
     }
 
     @Test
+    public void mapsRoomStateTimeoutAndAcknowledgementFailuresToLocalizedMessages() {
+        Assert.assertEquals("connection_room_timeout",
+                MultiplayerErrorMessages.messageKey("ROOM_STATE_TIMEOUT:CREATE_ROOM"));
+        Assert.assertEquals("connection_room_timeout",
+                MultiplayerErrorMessages.messageKey("ROOM_STATE_TIMEOUT:JOIN_ROOM"));
+        Assert.assertEquals("connection_room_rejected",
+                MultiplayerErrorMessages.messageKey("ROOM_OPERATION_ACK_MISMATCH"));
+        Assert.assertEquals("connection_room_rejected",
+                MultiplayerErrorMessages.messageKey("INVALID_ROOM_OPERATION_ACK"));
+    }
+
+    @Test
+    public void validatesAcceptedRoomOperationAcknowledgements() {
+        String quote = String.valueOf((char) 34);
+        String acceptedCreate = "{" + quote + "accepted" + quote + ":true," + quote
+                + "operation" + quote + ":" + quote + "CREATE_ROOM" + quote + "}";
+        String acceptedJoin = "{" + quote + "accepted" + quote + ":true," + quote
+                + "operation" + quote + ":" + quote + "JOIN_ROOM" + quote + "}";
+        String rejected = "{" + quote + "accepted" + quote + ":false," + quote
+                + "operation" + quote + ":" + quote + "CREATE_ROOM" + quote + "}";
+        String missingOperation = "{" + quote + "accepted" + quote + ":true}";
+        Assert.assertNull(MultiplayerManager.roomOperationAckErrorCode(acceptedCreate, MessageType.CREATE_ROOM));
+        Assert.assertNull(MultiplayerManager.roomOperationAckErrorCode(acceptedJoin, MessageType.JOIN_ROOM));
+        Assert.assertEquals("ROOM_OPERATION_ACK_MISMATCH",
+                MultiplayerManager.roomOperationAckErrorCode(acceptedJoin, MessageType.CREATE_ROOM));
+        Assert.assertEquals("INVALID_ROOM_OPERATION_ACK",
+                MultiplayerManager.roomOperationAckErrorCode(rejected, MessageType.CREATE_ROOM));
+        Assert.assertEquals("INVALID_ROOM_OPERATION_ACK",
+                MultiplayerManager.roomOperationAckErrorCode(missingOperation, MessageType.CREATE_ROOM));
+        Assert.assertEquals("INVALID_ROOM_OPERATION_ACK",
+                MultiplayerManager.roomOperationAckErrorCode("not-json", MessageType.CREATE_ROOM));
+    }
+    @Test
     public void mapsUnavailableServerAndUnknownErrorsSafely() {
         Assert.assertEquals("connection_server_unavailable",
                 MultiplayerErrorMessages.messageKey("java.net.SocketTimeoutException: connect timed out"));

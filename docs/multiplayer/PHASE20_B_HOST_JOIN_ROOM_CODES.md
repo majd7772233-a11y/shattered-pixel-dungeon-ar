@@ -67,3 +67,27 @@ Android SDK discovery for this run used the existing SDK at C:\Users\Magd\AppDat
 ## Continuation boundary
 
 Continue from implementation commit 5e8323b461bf8bb1a63041cc15af51593518d8d8 on the same branch. Do not create branches, touch main, fetch/reset/rebase/merge, push, open a PR, merge or deploy without explicit authorization. Keep the WebGPT task RUNNING/open; do not submit or terminate it.
+## Follow-up — 2026-11-30 — lifecycle-v1 room-entry acknowledgement repair
+
+This is a bounded client-side follow-up to the previously committed Host/Join UI. It does not close Phase 20 or claim that a deployed room was exercised.
+
+### Source changes
+
+- The canonical Internet room endpoint now requests lifecycle-v1 explicitly with `?lifecycle=1`. The WebSocket HTTP request-target builder preserves the query string, and the Worker forwards the original request to the Durable Object. The Durable Object's initial `SESSION` reports `roomLifecycleVersion: 1` when this flag is active.
+- `CREATE_ROOM` and `JOIN_ROOM` now validate the correlated ACK payload: `accepted` must be true and `operation` must match the pending operation. Unrelated request IDs do not release the pending entry operation.
+- A successful ACK is provisional for room entry. The client keeps CREATE/JOIN pending until a lifecycle-v1 `ROOM_STATE` confirms that this client is a room member in a created room. The pending timeout now distinguishes `ROOM_OPERATION_TIMEOUT` (no accepted ACK) from `ROOM_STATE_TIMEOUT` (ACK accepted but no authoritative room state).
+- READY, MATCH_START and LEAVE retain their ACK-completed behavior. Server ERROR codes remain correlated and are surfaced through the existing localized rejection mapper.
+- The Join room-code dialog is attached to the active setup scene rather than switching through `GameScene.show`; it refuses to open after the setup scene is destroyed or while connection submission is pending.
+
+### Local verification
+
+- Focused Android/Core run: five JUnit XML reports / **73 tests / 0 failures / 0 errors / 0 skipped**. Classes: `InternetTransportProtocolTest` (23), `MultiplayerErrorMessagesTest` (9), `MultiplayerReconnectLifecycleTest` (35), `MultiplayerRoomCodeTest` (4), and `MultiplayerSetupSceneTest` (2). The run used `--rerun-tasks`.
+- Backend: `npm test` — **492 tests across 10 files passed**, along with all six protocol/schema/routing/payload guards. `npm run build` (TypeScript) passed. No backend source change was required in this follow-up.
+- Android Debug APK: `android/build/outputs/apk/debug/android-debug.apk`, **35,303,207 bytes**, SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`. The forced `:android:assembleDebug --rerun-tasks` completed 46/46 tasks.
+- `git diff --check` passed.
+
+### Not verified / continuation boundary
+
+- No deployed Worker create/join smoke, no Worker deployment, no exact-head CI, no emulator/ADB or rendered UI inspection, and no physical-device test was performed. The endpoint and request/response contract are verified locally; live service compatibility still requires the later deployed-service preflight.
+- LAN/Bluetooth, native world sync, lobby readiness/MATCH_START acceptance, and gameplay modes were not changed. Protected native SPD files remain outside this slice.
+- Parent Phase 20 remains OPEN. This is local client implementation and automated acceptance only; it is not proof that the production room service currently accepts a host and a second client.

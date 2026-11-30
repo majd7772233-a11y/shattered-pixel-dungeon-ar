@@ -1004,8 +1004,20 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - Final forced local acceptance: 58/58 Gradle tasks, BUILD SUCCESSFUL, 277 Core JVM tests / 26 XML reports / 0 failures/errors/skips. Debug APK 35,278,404 bytes, SHA-256 C96283D21CD4E07396D6A269EFA7715DD69FFBF997F628E01C0E5C19396288BE.
 - No exact-head CI, production Worker deployment/live room test, emulator/ADB rendered UI or physical-device match is claimed. Complete lobby/world-sync/readiness acceptance and Phase 21 RTL/layout remain open. See docs/multiplayer/PHASE20_B_HOST_JOIN_ROOM_CODES.md.
 
+### 2026-11-30 — lifecycle-v1 room-entry follow-up (local acceptance only)
+
+- Explicitly request lifecycle-v1 on the Internet room WebSocket upgrade; preserve the query through the WebSocket request target.
+- Treat correlated CREATE_ROOM/JOIN_ROOM ACK as acceptance only. Keep the entry operation pending until a lifecycle-v1 ROOM_STATE confirms this player's room membership, and distinguish operation timeout from missing room-state timeout.
+- Keep room-code input inside the active setup scene and guard it against destroyed/pending scenes.
+- Focused Android/Core: 73 tests across five classes, zero failures/errors/skips; Backend: 492 Vitest tests across 10 files plus six protocol/schema guards; TypeScript build PASS; forced Debug APK build PASS (46/46 tasks).
+- No Worker deployment/live create-join smoke, exact-head CI, emulator/ADB, or physical-device acceptance is claimed. Phase 20 remains OPEN.
+
 ### Work items
 - [x] Audit TitleScene, MultiplayerTransportScene and MultiplayerSetupScene as one end-to-end flow (Phase 20-A).
+- [x] Request lifecycle-v1 on the actual Internet room WebSocket upgrade and preserve the query through the handshake.
+- [x] Keep CREATE_ROOM/JOIN_ROOM pending through correlated ACK until authoritative lifecycle-v1 ROOM_STATE confirms room membership.
+- [x] Distinguish pre-ACK operation timeout from post-ACK room-state timeout and map both to localized feedback.
+- [x] Keep the Join room-code dialog attached to the active setup scene and guard destroyed/pending scene state.
 - [x] Provide explicit Internet host/join choice, room-code create/join/copy and authoritative rejection feedback (Phase 20-B).
 - [ ] Complete remaining transport-specific LAN/Bluetooth integration, and present only server-authoritative mode/capacity information.
 - [ ] Show connecting, session-bound, waiting for peer, syncing world, ready, starting, retrying, disconnected and match-ended states distinctly.

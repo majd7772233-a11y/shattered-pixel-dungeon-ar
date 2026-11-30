@@ -28,9 +28,9 @@ public class InternetTransportProtocolTest {
 
     @Test
     public void buildsRoomEndpointsFromTheConfiguredWorkerAndNormalizedRoomCode() {
-        Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket",
+        Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket?lifecycle=1",
                 InternetTransport.buildRoomEndpoint(" ABC_123 "));
-        Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket",
+        Assert.assertEquals("https://spd-multiplayer-backend.magd.workers.dev/room/ABC_123/websocket?lifecycle=1",
                 InternetTransport.buildRoomEndpoint(" aBc_123 "));
     }
 

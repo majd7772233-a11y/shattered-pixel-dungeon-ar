@@ -836,3 +836,14 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - Full Gradle `test assembleDebug`: BUILD SUCCESSFUL; 58 actionable tasks (2 executed, 56 up-to-date); Core JUnit 31 XML reports / 302 tests / 0 failures / 0 errors / 0 skipped.
 - Debug APK: 37,086,479 bytes; SHA-256 `334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B`.
 - No current-revision emulator/ADB rendering, device test, exact-head CI, live Worker smoke, LAN/Bluetooth pairing or physical multiplayer match is claimed. Phase 21-B and parent Phase 21 stay OPEN.
+
+## 2026-11-30 — Internet lifecycle-v1 CREATE/JOIN acceptance follow-up
+
+- `MultiplayerReconnectLifecycleTest`: correlated CREATE/JOIN ACK remains pending until authoritative ROOM_STATE confirms membership; ACK without ROOM_STATE expires as `ROOM_STATE_TIMEOUT`; an unrelated request ID cannot complete an operation; an ACK naming the wrong operation is rejected.
+- `MultiplayerErrorMessagesTest`: maps room-state timeout and invalid/mismatched ACK conditions to the existing localized timeout/rejection messages and validates accepted CREATE/JOIN ACK payloads.
+- `InternetTransportProtocolTest`: endpoint includes `?lifecycle=1`; request-target construction preserves the URL query.
+- `MultiplayerSetupScene`: room-code dialog is opened in the current scene and is guarded against a destroyed scene or pending connection.
+- Forced focused Core run: five XML reports / **73 tests / 0 failures / 0 errors / 0 skipped**. Suite totals: InternetTransportProtocolTest 23, MultiplayerErrorMessagesTest 9, MultiplayerReconnectLifecycleTest 35, MultiplayerRoomCodeTest 4, MultiplayerSetupSceneTest 2.
+- Backend unchanged in this slice: `npm test` passed 492 tests across 10 files plus six protocol/schema/routing/payload guards; `npm run build` passed.
+- Debug APK `android/build/outputs/apk/debug/android-debug.apk`: 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`; forced assembleDebug 46/46 tasks passed.
+- Local automated evidence only. No deployed Worker smoke/deploy, exact-head CI, emulator/ADB, rendered UI, LAN/Bluetooth, or physical two-device match is claimed.

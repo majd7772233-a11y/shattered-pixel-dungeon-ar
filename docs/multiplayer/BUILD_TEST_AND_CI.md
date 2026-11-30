@@ -478,3 +478,12 @@ Phase 17-B uses TypeScript build/unit tests, Durable Object SQLite integration, 
 - Debug APK: 37,086,606 bytes; SHA-256 A230FA296BA40B85AFCF6E5014D63F8DD59EC213C5961917D672C4770FCD07F1.
 - No GitHub Actions exact-head run exists for this unpushed commit. No hosted Worker smoke or deployment was performed.
 - ADB was unavailable at the end: the S9 endpoint 192.168.137.23:5555 timed out and Pixel_7_Pro did not complete package-manager boot. The latest APK was not installed or visually rendered after the final LAN shared-action-row adjustment.
+
+## 2026-11-30 — Internet lifecycle-v1 room-entry follow-up
+
+- Forced focused command: `gradlew.bat :core:test --tests ...InternetTransportProtocolTest --tests ...MultiplayerReconnectLifecycleTest --tests ...MultiplayerErrorMessagesTest --tests ...MultiplayerRoomCodeTest --tests ...MultiplayerSetupSceneTest --rerun-tasks --no-daemon --console=plain --max-workers=1`.
+- Result: BUILD SUCCESSFUL; five JUnit XML files / 73 tests / 0 failures / 0 errors / 0 skipped.
+- Backend `npm test`: 492/492 across 10 Vitest files plus six protocol/schema/routing/payload guards; `npm run build` TypeScript PASS.
+- `gradlew.bat :android:assembleDebug --rerun-tasks`: BUILD SUCCESSFUL, 46/46 actionable tasks executed. Android SDK path was supplied only as process-scoped ANDROID_HOME/ANDROID_SDK_ROOT; no repository local.properties was written.
+- Debug APK: 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`.
+- No Worker deployment or live room smoke, exact-head CI, emulator/ADB, or physical-device testing is included in this result.

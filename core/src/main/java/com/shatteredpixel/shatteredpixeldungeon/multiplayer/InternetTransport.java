@@ -62,7 +62,7 @@ public class InternetTransport implements NetworkTransport {
 
     public static String buildRoomEndpoint(String roomCode) {
         String normalizedRoomCode = MultiplayerRoomCode.normalize(roomCode);
-        return "https://" + DEFAULT_SERVER_HOST + "/room/" + normalizedRoomCode + "/websocket";
+        return "https://" + DEFAULT_SERVER_HOST + "/room/" + normalizedRoomCode + "/websocket?lifecycle=1";
     }
 
     synchronized void setHeartbeatTimingForTests(long intervalMs, long timeoutMs) {

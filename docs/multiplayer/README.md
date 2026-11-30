@@ -1,5 +1,15 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint — 2026-11-30 — Internet lifecycle-v1 room-entry follow-up
+
+- Same repository/branch: `majd7772233-a11y/shattered-pixel-dungeon-ar` / `multiplayer-framework-core-14118577486727081892`; base HEAD before this local follow-up: `88b1d2a0d`.
+- Local client follow-up: Internet room WebSocket explicitly requests lifecycle-v1; CREATE/JOIN require a correlated accepted ACK and then an authoritative ROOM_STATE confirming membership; operation timeout and missing-state timeout are distinct; Join room-code input remains in its active setup scene.
+- Local acceptance: Android/Core focused 73/73 across five classes; Backend 492/492 across 10 files plus six schema/protocol guards; TypeScript build PASS; forced Debug APK build 46/46 tasks PASS.
+- APK: 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`.
+- No Worker deploy/live room create-join smoke, exact-head CI, emulator/ADB or physical-device gameplay is claimed. Phase 20 remains OPEN. Keep current WebGPT task `3103fdfb-4651-46c0-8f1c-2b0121d177f4` RUNNING/open; do not submit or terminate.
+
+---
+
 > Source-grounded documentation for the multiplayer implementation in Shattered Pixel Dungeon AR. Batch 1 architecture baseline: 1c48f0e5c70c9e774a3931ee08e332c7c79d8220. Batch 2 detailed-source baseline: eb2075b3f09ca4779773140b7e6539a6655f6824. The pages describe observed source and evidence; they do not imply every feature is complete.
 
 ## Purpose
