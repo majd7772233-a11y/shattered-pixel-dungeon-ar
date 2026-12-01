@@ -151,6 +151,86 @@ public class LocalRoomPeerAuthenticationProtocolTest {
                 response, "socket-a", "another-transport"));
     }
 
+
+    @Test
+    public void guestClientSessionAuthenticatesCommandsAndRecipientBoundDeliveries() {
+        LocalRoomAuthority authority = createAuthority();
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, createRoomCommand(host.getPlayerId())).isAccepted());
+        String ticket = authority.createInvitation(host);
+        LocalRoomAuthority.InviteChallenge hostChallenge =
+                authority.beginPeerAuthentication("socket-guest-session");
+        NetworkMessage challengeWire = LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
+                hostChallenge, "host-transport");
+
+        LocalRoomPeerClientSession client = new LocalRoomPeerClientSession(
+                "host-transport", "guest-transport", ticket);
+        NetworkMessage proofWire = client.respondToChallenge(challengeWire);
+        Assert.assertEquals(MessageType.ROOM_AUTH_RESPONSE, proofWire.messageType);
+        Assert.assertFalse(proofWire.payloadJson.contains(ticket));
+        Assert.assertEquals(LocalRoomPeerClientSession.State.AWAITING_ACCEPTANCE, client.getState());
+
+        LocalRoomPeerAuthenticationProtocol.Proof parsedProof =
+                LocalRoomPeerAuthenticationProtocol.parseProofMessage(
+                        proofWire, "socket-guest-session", "guest-transport");
+        Assert.assertNotNull(parsedProof);
+        LocalRoomAuthority.Session guest = authority.authenticatePeer(
+                parsedProof.getChallenge(), parsedProof.getProof());
+        Assert.assertNotNull(guest);
+        NetworkMessage accepted = LocalRoomPeerAuthenticationProtocol.createAcceptedMessage(
+                guest, hostChallenge, "host-transport");
+        Assert.assertTrue(client.acceptAcceptance(accepted));
+        Assert.assertEquals(guest.getPlayerId(), client.getAssignedPlayerId());
+        Assert.assertTrue(client.isAuthenticated());
+
+        NetworkMessage join = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        join.senderId = "untrusted-transport-identity";
+        join.requestId = "guest-client-session-join";
+        NetworkMessage wrappedCommand = client.wrapCommand(join);
+        Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_FRAME, wrappedCommand.messageType);
+        NetworkMessage unwrappedCommand =
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                        wrappedCommand, "socket-guest-session", "guest-transport", authority, guest);
+        Assert.assertNotNull(unwrappedCommand);
+        Assert.assertEquals(guest.getPlayerId(), unwrappedCommand.senderId);
+
+        NetworkMessage roomState = new NetworkMessage(MessageType.ROOM_STATE, "{\"roomStatus\":\"LOBBY\"}");
+        roomState.senderId = host.getPlayerId();
+        NetworkMessage delivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                roomState, guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+        NetworkMessage received = client.unwrapDelivery(delivery);
+        Assert.assertNotNull(received);
+        Assert.assertEquals(MessageType.ROOM_STATE, received.messageType);
+        Assert.assertEquals(roomState.payloadJson, received.payloadJson);
+
+        Assert.assertNull("A signed delivery cannot be replayed to another guest",
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedDelivery(
+                        delivery, "host-transport", "another-player", guest.getIntegrityKey()));
+        NetworkMessage wrongHost = NetworkMessage.parseLanJson(delivery.toJson());
+        Assert.assertNull("A delivery from another host identity is rejected",
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedDelivery(
+                        wrongHost, "other-host", guest.getPlayerId(), guest.getIntegrityKey()));
+        NetworkMessage tampered = NetworkMessage.parseLanJson(delivery.toJson());
+        tampered.payloadJson = tampered.payloadJson.replace(
+                guest.getPlayerId(), "another-player");
+        Assert.assertNull("Changing the signed recipient invalidates the delivery",
+                client.unwrapDelivery(tampered));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.ACTION));
+        try {
+            LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                    new NetworkMessage(MessageType.ACTION, "{}"),
+                    guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+            Assert.fail("raw gameplay messages must not enter the authenticated authority delivery channel");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals("ROOM_AUTH_DELIVERY_TYPE_REQUIRED", expected.getMessage());
+        }
+
+        client.close();
+        Assert.assertEquals(LocalRoomPeerClientSession.State.CLOSED, client.getState());
+        Assert.assertFalse(client.isAuthenticated());
+        authority.disconnect(guest);
+    }
+
     private static LocalRoomAuthority createAuthority() {
         return new LocalRoomAuthority("host-player", "host-local-session", new PreWorldNativePort());
     }

@@ -242,6 +242,90 @@ public final class LocalRoomPeerAuthenticationProtocol {
         }
     }
 
+
+    /**
+     * Wraps one authority-authored message for exactly one authenticated guest. The recipient
+     * identity is included in the signed inner envelope, so a valid delivery cannot be replayed
+     * to another guest that happens to share the same authority key only by mistake.
+     */
+    public static NetworkMessage wrapAuthenticatedDelivery(NetworkMessage delivery, byte[] sessionKey,
+                                                           String hostTransportPlayerId,
+                                                           String recipientPlayerId) {
+        requireTransportPlayerId(hostTransportPlayerId);
+        if (recipientPlayerId == null || !recipientPlayerId.matches("[A-Za-z0-9._~-]{1,80}")) {
+            throw new IllegalArgumentException("ROOM_DELIVERY_RECIPIENT_INVALID");
+        }
+        if (delivery == null || !RoomAuthorityProtocol.isAuthorityDelivery(delivery.messageType)) {
+            throw new IllegalArgumentException("ROOM_AUTH_DELIVERY_TYPE_REQUIRED");
+        }
+
+        Map<String, String> signedPayload = new LinkedHashMap<>();
+        signedPayload.put("recipientPlayerId", recipientPlayerId);
+        signedPayload.put("messageJson", delivery.toJson());
+        NetworkMessage signedDelivery = new NetworkMessage(
+                MessageType.ROOM_AUTHENTICATED_DELIVERY, toJson(signedPayload));
+        signedDelivery.senderId = hostTransportPlayerId;
+
+        Map<String, String> outerPayload = new LinkedHashMap<>();
+        outerPayload.put("messageJson", signedDelivery.toJson());
+        outerPayload.put("authenticationTag",
+                LocalRoomAuthority.createFrameAuthenticationTag(sessionKey, signedDelivery));
+        NetworkMessage frame = new NetworkMessage(
+                MessageType.ROOM_AUTHENTICATED_DELIVERY, toJson(outerPayload));
+        frame.senderId = hostTransportPlayerId;
+        return frame;
+    }
+
+    /**
+     * Verifies host transport identity, the signed recipient binding and the authority message
+     * allowlist before exposing an inner message to MultiplayerManager/MessageRouter.
+     */
+    public static NetworkMessage unwrapAuthenticatedDelivery(
+            NetworkMessage frame, String expectedHostTransportPlayerId,
+            String expectedRecipientPlayerId, byte[] sessionKey) {
+        if (!isControlEnvelope(frame, MessageType.ROOM_AUTHENTICATED_DELIVERY)
+                || !isTransportPlayerId(expectedHostTransportPlayerId)
+                || !expectedHostTransportPlayerId.equals(frame.senderId)
+                || expectedRecipientPlayerId == null
+                || !expectedRecipientPlayerId.matches("[A-Za-z0-9._~-]{1,80}")) return null;
+
+        JsonValue outerPayload = parseExactObject(frame.payloadJson,
+                "messageJson", "authenticationTag");
+        if (outerPayload == null) return null;
+        try {
+            String messageJson = outerPayload.getString("messageJson");
+            String authenticationTag = outerPayload.getString("authenticationTag");
+            if (messageJson == null || messageJson.length() > MAX_FRAME_JSON_LENGTH
+                    || authenticationTag == null || authenticationTag.length() < 40
+                    || authenticationTag.length() > MAX_AUTH_TAG_LENGTH
+                    || !authenticationTag.matches("[A-Za-z0-9_=-]+")) return null;
+
+            NetworkMessage signedDelivery = NetworkMessage.parseJson(messageJson);
+            if (!isControlEnvelope(signedDelivery, MessageType.ROOM_AUTHENTICATED_DELIVERY)
+                    || !expectedHostTransportPlayerId.equals(signedDelivery.senderId)) return null;
+            String expectedTag = LocalRoomAuthority.createFrameAuthenticationTag(
+                    sessionKey, signedDelivery);
+            if (!MessageDigest.isEqual(
+                    expectedTag.getBytes(StandardCharsets.US_ASCII),
+                    authenticationTag.getBytes(StandardCharsets.US_ASCII))) return null;
+
+            JsonValue signedPayload = parseExactObject(signedDelivery.payloadJson,
+                    "recipientPlayerId", "messageJson");
+            if (signedPayload == null
+                    || !expectedRecipientPlayerId.equals(signedPayload.getString("recipientPlayerId"))) {
+                return null;
+            }
+            String deliveryJson = signedPayload.getString("messageJson");
+            if (deliveryJson == null || deliveryJson.length() > MAX_FRAME_JSON_LENGTH) return null;
+            NetworkMessage delivery = NetworkMessage.parseJson(deliveryJson);
+            if (delivery.messageType == null
+                    || !RoomAuthorityProtocol.isAuthorityDelivery(delivery.messageType)) return null;
+            return delivery;
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
     private static boolean isControlEnvelope(NetworkMessage message, MessageType expectedType) {
         return message != null && message.messageType == expectedType
                 && NetworkMessage.PROTOCOL_VERSION.equals(message.protocolVersion)

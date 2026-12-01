@@ -586,7 +586,8 @@ public class LANTransport implements NetworkTransport {
 
     private static boolean isValidServerMessage(MessageType type) {
         if (type == MessageType.ROOM_AUTH_CHALLENGE
-                || type == MessageType.ROOM_AUTH_ACCEPTED) return true;
+                || type == MessageType.ROOM_AUTH_ACCEPTED
+                || type == MessageType.ROOM_AUTHENTICATED_DELIVERY) return true;
         switch (type) {
             case ROOM_STATE:
             case PLAYER_JOINED:

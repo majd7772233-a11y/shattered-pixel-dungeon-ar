@@ -26,6 +26,28 @@ public final class RoomAuthorityProtocol {
                 || type == MessageType.READY || type == MessageType.LEVEL_PUBLISHER_CHANGED;
     }
 
+    /** Strict allowlist of authority-authored payloads permitted inside authenticated LAN delivery. */
+    public static boolean isAuthorityDelivery(MessageType type) {
+        if (type == null) return false;
+        switch (type) {
+            case ROOM_STATE:
+            case MATCH_START:
+            case PLAYER_JOINED:
+            case PLAYER_LEFT:
+            case READY:
+            case LEVEL_PUBLISHER_CHANGED:
+            case SNAPSHOT:
+            case ACTION_ACCEPTED:
+            case EVENT_BATCH:
+            case ACK:
+            case ERROR:
+            case MATCH_END:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** Responses whose requestId is consumed by MultiplayerManager before typed routing. */
     public static boolean isCorrelationResponse(MessageType type) {
         return type == MessageType.ACK || type == MessageType.ERROR;
