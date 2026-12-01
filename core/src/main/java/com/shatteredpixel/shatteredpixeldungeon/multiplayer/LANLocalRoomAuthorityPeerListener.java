@@ -16,8 +16,9 @@ import java.util.Map;
  * LocalRoomAuthority.handle() or disconnect(). It rejects all non-authentication frames before
  * a Session exists, and rejects all raw gameplay frames after authentication.
  *
- * Delivery routing remains an explicit EventHandler responsibility. This class does not make
- * LAN multiplayer playable until the owner wires those deliveries to local Manager and peers.
+ * Authority deliveries are routed on the game thread by the authority-assigned recipient ID.
+ * Guest deliveries are HMAC-wrapped and written only to the socket bound to that Session; host
+ * deliveries are handed to EventHandler for local Manager application.
  */
 public final class LANLocalRoomAuthorityPeerListener implements LANTransport.PeerListener, AutoCloseable {
 
@@ -39,6 +40,9 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
         void onPeerDisconnected(String connectionId, String transportPlayerId,
                                 LocalRoomAuthority.Session session, LocalRoomAuthority.Result result);
         void onPeerRejected(String connectionId, String transportPlayerId, String reason);
+
+        /** Receives authority output addressed to the host's local authority Session. */
+        default void onHostAuthorityDelivery(NetworkMessage message) {}
     }
 
     private static final class PeerState {
@@ -263,7 +267,70 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
             return;
         }
         LocalRoomAuthority.Result result = authority.handle(state.session, command);
-        eventHandler.onAuthorityResult(connectionId, state.transportPlayerId, state.session, result);
+        try {
+            eventHandler.onAuthorityResult(connectionId, state.transportPlayerId, state.session, result);
+        } catch (RuntimeException observerFailure) {
+            // Observability must not suppress committed, recipient-bound authority deliveries.
+        }
+        dispatchAuthorityDeliveries(result);
+    }
+
+
+    /**
+     * Routes only explicit recipient deliveries. LocalRoomAuthority materializes broadcasts as
+     * one Delivery per connected room member; a null or unknown recipient is never widened into
+     * a transport broadcast. Guest output is signed with that recipient Session key and sent via
+     * the host-generated socket connection ID, not the guest HELLO claim.
+     */
+    private void dispatchAuthorityDeliveries(LocalRoomAuthority.Result result) {
+        if (result == null || result.getDeliveries().isEmpty()) return;
+        String hostPlayerId = authority.getHostSession().getPlayerId();
+        List<String> failedConnections = new ArrayList<>();
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery == null || delivery.getMessage() == null) continue;
+            String recipientPlayerId = delivery.getRecipientPlayerId();
+            if (recipientPlayerId == null) continue;
+
+            if (hostPlayerId.equals(recipientPlayerId)) {
+                try {
+                    eventHandler.onHostAuthorityDelivery(delivery.getMessage());
+                } catch (RuntimeException localDeliveryFailure) {
+                    // A local UI/router callback failure must not misattribute failure to the guest.
+                }
+                continue;
+            }
+
+            String connectionId = null;
+            PeerState recipient = null;
+            for (Map.Entry<String, PeerState> entry : peersByConnection.entrySet()) {
+                PeerState candidate = entry.getValue();
+                if (candidate.session != null
+                        && recipientPlayerId.equals(candidate.session.getPlayerId())
+                        && authority.isCurrentSession(candidate.session)) {
+                    connectionId = entry.getKey();
+                    recipient = candidate;
+                    break;
+                }
+            }
+            // A disconnected or not-yet-member player is not a routable recipient.
+            if (recipient == null || connectionId == null) continue;
+
+            NetworkMessage authenticatedDelivery;
+            try {
+                authenticatedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                        delivery.getMessage(), recipient.session.getIntegrityKey(),
+                        hostTransportPlayerId, recipientPlayerId);
+            } catch (RuntimeException invalidDelivery) {
+                failedConnections.add(connectionId);
+                continue;
+            }
+            if (!connections.sendToConnectionId(connectionId, authenticatedDelivery)) {
+                failedConnections.add(connectionId);
+            }
+        }
+        for (String failedConnection : failedConnections) {
+            rejectPeer(failedConnection, "LOCAL_ROOM_AUTHORITY_DELIVERY_FAILED");
+        }
     }
 
     private void handlePeerDisconnected(String connectionId, String transportPlayerId) {
@@ -280,6 +347,7 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
             return;
         }
         LocalRoomAuthority.Result result = authority.disconnect(state.session);
+        dispatchAuthorityDeliveries(result);
         eventHandler.onPeerDisconnected(connectionId, state.transportPlayerId, state.session, result);
     }
 
@@ -290,6 +358,7 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
                 authority.cancelPeerAuthentication(state.challenge);
             } else {
                 LocalRoomAuthority.Result result = authority.disconnect(state.session);
+                dispatchAuthorityDeliveries(result);
                 eventHandler.onPeerDisconnected(
                         connectionId, state.transportPlayerId, state.session, result);
             }

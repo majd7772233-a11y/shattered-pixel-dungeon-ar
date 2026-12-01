@@ -695,3 +695,10 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Not wired into MultiplayerSetupScene or MultiplayerManager yet. Guest auth state/handshake, invite distribution, host-to-guest authenticated Delivery/event envelope, delivery routing, guest ID rebinding, RemoteHero materialization, native transactional leave/publisher handoff and playable LAN match remain open. Batch 4 and Phases 15/20 remain OPEN.
 - No Emulator/ADB/physical-device tests before Phase 22; Phase 23 remains user-led.
 - WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe is still RUNNING/open. Never call submit_result or close it unless the user explicitly requests that.
+
+### 2026-12-01 — Recipient-bound LAN authority delivery checkpoint
+
+- Added host-side dispatch of `LocalRoomAuthority.Delivery` only to the authenticated Session whose authority-assigned player ID matches the recipient.
+- Guest deliveries are wrapped with `ROOM_AUTHENTICATED_DELIVERY`, HMAC-protected using the exact recipient Session key, and sent by the host-generated socket connection ID. Local-host deliveries use a dedicated EventHandler callback.
+- Added a two-guest regression test proving an authenticated non-member receives no room-state delivery and cannot unwrap the other guest's signed frame.
+- Verification is recorded separately after the focused and full Core test runs. This is not yet end-to-end LAN gameplay integration; `MultiplayerManager` and `MultiplayerSetupScene` still need wiring.

@@ -1371,3 +1371,13 @@ LANTransport.disconnectPeerConnectionId removes a selected socket from the routa
 This is not a playable connection path yet: MultiplayerSetupScene and MultiplayerManager do not install the adapter. Invitation distribution, guest-side Session/key storage and signed command production, host-to-guest authenticated Delivery/event messages, Delivery routing, RemoteHero materialization, transactional leave/publisher handoff and full host/guest lifecycle remain open. The EventHandler receives authority results but this slice does not transmit their Deliveries.
 
 Verification: forced Core suite 352/352, 38 reports, no failures/errors/skips; adapter tests 6/6, LANTransportTest 13/13, LocalRoomAuthorityTest 15/15, LocalRoomPeerAuthenticationProtocolTest 3/3. Android assembleDebug successful (46 tasks, 7 executed). APK 37,148,535 bytes, SHA-256 CAF923B6CDEB3BE3F16F14A31882AD040826F1DE6FB8241EC57C9B24F1C14F86. No emulator/ADB/device/deployment/live multiplayer test.
+
+### LAN authenticated Delivery routing (in progress)
+
+- [x] Guest client session challenge/proof/acceptance and signed command codec.
+- [x] Authenticated host-to-guest delivery envelope with exact recipient binding.
+- [x] Host adapter resolves authority delivery recipients to live sessions and their exact TCP sockets; local host output is exposed separately.
+- [x] Regression coverage for member-only routing and cross-recipient replay rejection.
+- [ ] Wire host authority creation/invitation lifecycle and guest ticket entry into `MultiplayerSetupScene`.
+- [ ] Integrate the guest session and local-host delivery callback into `MultiplayerManager` and route all authoritative gameplay frames through the authenticated channel.
+- [ ] Run full Core tests and Android build after the integration batch; no emulator/device tests before Phase22.

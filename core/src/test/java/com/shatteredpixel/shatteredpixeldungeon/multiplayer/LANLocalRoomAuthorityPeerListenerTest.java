@@ -80,6 +80,57 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
     }
 
+
+    @Test
+    public void authorityDeliveriesReachOnlyTheMatchingAuthenticatedRoomMember() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+        LocalRoomPeerClientSession guestA = fixture.authenticateGuest(
+                "socket-a", "guest-transport-a", fixture.ticket);
+
+        fixture.connect("socket-b", "guest-transport-b");
+        String secondTicket = fixture.authority.createInvitation(fixture.authority.getHostSession());
+        LocalRoomPeerClientSession guestB = fixture.authenticateGuest(
+                "socket-b", "guest-transport-b", secondTicket);
+
+        NetworkMessage join = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        join.requestId = "join-a";
+        NetworkMessage authenticatedJoin = guestA.wrapCommand(join);
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", authenticatedJoin));
+        fixture.dispatcher.drain();
+
+        Assert.assertEquals(1, fixture.events.authorityResults.size());
+        Assert.assertTrue(fixture.events.authorityResults.get(0).isAccepted());
+        Assert.assertTrue("host-local room-state delivery must be surfaced to the local owner",
+                containsType(fixture.events.hostAuthorityDeliveries, MessageType.ROOM_STATE));
+
+        NetworkMessage firstGuestDelivery = firstMessageOfType(
+                fixture.connections.messages("socket-a"), MessageType.ROOM_AUTHENTICATED_DELIVERY);
+        Assert.assertNotNull("joined guest must receive signed authority output", firstGuestDelivery);
+        NetworkMessage unwrappedForA = guestA.unwrapDelivery(firstGuestDelivery);
+        Assert.assertNotNull(unwrappedForA);
+        Assert.assertTrue(RoomAuthorityProtocol.isAuthorityDelivery(unwrappedForA.messageType));
+
+        Assert.assertEquals("an authenticated but non-member peer receives no member state",
+                0, fixture.connections.countSent("socket-b", MessageType.ROOM_AUTHENTICATED_DELIVERY));
+        Assert.assertNull("guest A's signed frame cannot be replayed with guest B's session key",
+                guestB.unwrapDelivery(firstGuestDelivery));
+        Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
+    }
+
+    private static boolean containsType(List<NetworkMessage> messages, MessageType type) {
+        return firstMessageOfType(messages, type) != null;
+    }
+
+    private static NetworkMessage firstMessageOfType(List<NetworkMessage> messages, MessageType type) {
+        for (NetworkMessage message : messages) {
+            if (message != null && message.messageType == type) return message;
+        }
+        return null;
+    }
+
     @Test
     public void invalidProofClosesOnlyThatPeerAndCancelsItsPendingChallenge() throws Exception {
         Fixture fixture = new Fixture();
@@ -232,6 +283,22 @@ public class LANLocalRoomAuthorityPeerListenerTest {
             Assert.assertEquals(MessageType.ROOM_AUTH_CHALLENGE, challenge.messageType);
         }
 
+        LocalRoomPeerClientSession authenticateGuest(String connectionId, String transportPlayerId,
+                                                      String invitationTicket) throws Exception {
+            LocalRoomPeerClientSession client = new LocalRoomPeerClientSession(
+                    "host-transport", transportPlayerId, invitationTicket);
+            NetworkMessage challenge = connections.lastSent(connectionId);
+            NetworkMessage proof = client.respondToChallenge(challenge);
+            Assert.assertNotNull("client should produce a proof for its configured host", proof);
+            fromWorker(() -> adapter.onPeerMessage(connectionId, transportPlayerId, proof));
+            dispatcher.drain();
+            NetworkMessage accepted = connections.lastSent(connectionId);
+            Assert.assertEquals(MessageType.ROOM_AUTH_ACCEPTED, accepted.messageType);
+            Assert.assertTrue("client must verify the host's acceptance MAC",
+                    client.acceptAcceptance(accepted));
+            return client;
+        }
+
         void fromWorker(Runnable runnable) throws Exception {
             Thread worker = new Thread(runnable, "lan-peer-callback-test");
             worker.start();
@@ -289,6 +356,11 @@ public class LANLocalRoomAuthorityPeerListenerTest {
             return messages == null || messages.isEmpty() ? null : messages.get(messages.size() - 1);
         }
 
+        synchronized List<NetworkMessage> messages(String connectionId) {
+            List<NetworkMessage> messages = sent.get(connectionId);
+            return messages == null ? new ArrayList<NetworkMessage>() : new ArrayList<>(messages);
+        }
+
         synchronized int countSent(String connectionId, MessageType type) {
             List<NetworkMessage> messages = sent.get(connectionId);
             if (messages == null) return 0;
@@ -319,6 +391,7 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         LocalRoomAuthority.Session authenticatedSession;
         final List<LocalRoomAuthority.Result> authorityResults = new ArrayList<>();
         final List<LocalRoomAuthority.Result> disconnections = new ArrayList<>();
+        final List<NetworkMessage> hostAuthorityDeliveries = new ArrayList<>();
         String lastRejectedReason;
 
         RecordingEvents(Thread owner) { this.owner = owner; }
@@ -348,6 +421,12 @@ public class LANLocalRoomAuthorityPeerListenerTest {
                                        LocalRoomAuthority.Result result) {
             checkThread();
             if (result != null) disconnections.add(result);
+        }
+
+        @Override
+        public void onHostAuthorityDelivery(NetworkMessage message) {
+            checkThread();
+            hostAuthorityDeliveries.add(message);
         }
 
         @Override

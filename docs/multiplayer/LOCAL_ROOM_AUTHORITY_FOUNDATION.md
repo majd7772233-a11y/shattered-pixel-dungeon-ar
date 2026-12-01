@@ -304,3 +304,7 @@ The guest side still needs a production state holder for the invitation ticket/s
 - Build-only evidence: no install, emulator/ADB, physical-device, live LAN/Bluetooth match, Worker deployment or hosted smoke test.
 
 Batch 4 and Phases 15/20 remain OPEN.
+
+### LAN delivery boundary
+
+Guest-side `LocalRoomPeerClientSession` verifies the host acceptance before retaining its assigned ID and session key, erases its invitation-ticket buffer after acceptance, signs room commands, and accepts only allowlisted authority deliveries bound to that exact guest ID. The host adapter routes every `Delivery` to its authenticated recipient session and socket; the host-local recipient is reported separately for local Manager integration. This is a protocol/adapter slice, not yet proof that MultiplayerSetupScene or the full gameplay message stream is wired end to end.

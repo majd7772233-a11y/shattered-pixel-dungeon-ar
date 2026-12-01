@@ -264,3 +264,7 @@ Phase 20 lobby/world-sync/readiness remains open. Phase 21-A does not claim a vi
 - Added exact per-socket close support to LANTransport and duplicate pending-challenge protection/cancellation to LocalRoomAuthority.
 - Full forced Core rerun: 352 tests / 38 JUnit reports / 0 failures / 0 errors / 0 skipped. Adapter tests 6/6; LANTransportTest 13/13. Android Debug build passed. APK 37,148,535 bytes; SHA-256 CAF923B6CDEB3BE3F16F14A31882AD040826F1DE6FB8241EC57C9B24F1C14F86.
 - Not wired into SetupScene or Manager. No invitation distribution UI, guest auth lifecycle, host-to-guest signed Delivery/event channel, Delivery routing, RemoteHero creation, transactional leave/handoff or playable LAN session. Batch 4 and Phases 15/20 remain OPEN. Build only; no device test or deployment.
+
+### Latest LAN peer boundary slice
+
+Recipient-bound authenticated output is now implemented in the host adapter. The client-side session codec verifies challenge/acceptance, wraps commands with the authority-assigned player ID, and verifies HMAC-protected deliveries addressed to that ID. Host deliveries use a separate local callback. The integration into `MultiplayerManager` and `MultiplayerSetupScene` remains a separate milestone; do not describe LAN co-op as playable until those lifecycle and gameplay paths are wired and tested.
