@@ -733,3 +733,23 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 
 - Parent: a91a7203afb7677588bcfcfeefc0954c42e4016e.
 - The Manager ingress regression now uses a signed SESSION_REPLACED response to verify delivery dispatch and orderly teardown without relying on a Gdx.app instance in headless JUnit. Normal room notification routing remains on the render-thread MessageRouter path.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (LOCAL LAN HOST BOOTSTRAP SEAM)
+
+- Current task token remains 214b5ac4-d6a7-46b4-b46c-40bdc45328fe and must stay RUNNING/open.
+- Parent repository checkpoint: c3b0215841b9995baac9bc98a0e1da7dd1f0816b on multiplayer-framework-core-14118577486727081892.
+- MultiplayerManager.configureLocalLanHost creates the LocalRoomAuthority and installs LANLocalRoomAuthorityPeerListener before the TCP server can start. This avoids a race where an accepted socket could bypass authentication.
+- activateLocalLanHost is a separate render-thread step after the local LAN_HOST callback: prepare/pin the Native seed, install the LocalRoomAuthorityCommandPort, then request CREATE_ROOM. The host-local authority connection uses a synthetic ID, not a peer socket ID.
+- Added Manager APIs for active-host identification and generating a fresh one-use invitation ticket for the future lobby copy action. Prepared bootstrap state is cleared on session teardown, failed initial session, or explicit pre-start abort.
+- Added MultiplayerManagerLocalLanHostBootstrapTest for listener-before-server ordering, duplicate preparation rejection, and fail-closed startup when a LAN host has no prepared adapter.
+- IMPORTANT: SetupScene has not invoked this bootstrap yet. Its LAN start action still starts the transport probe, MultiplayerConnectionFlow.supportsAuthoritativeRoom remains Internet-only, and there is no user-facing LAN invitation copy/paste UI or authenticated in-match gameplay handling. Do not claim playable LAN.
+- No emulator/ADB/physical-device tests; no Worker deployment. Protected files and user-preserved untracked paths remain untouched.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (LOCAL LAN HOST BOOTSTRAP VERIFICATION)
+
+- Parent commit: c3b0215841b9995baac9bc98a0e1da7dd1f0816b on multiplayer-framework-core-14118577486727081892.
+- Current local work adds MultiplayerManager host bootstrap APIs and the focused MultiplayerManagerLocalLanHostBootstrapTest. The full verification results are recorded in LOCAL_ROOM_AUTHORITY_FOUNDATION.md.
+- Full forced Core suite: 362 tests / 41 JUnit reports / 0 failures / 0 errors / 0 skipped. New host bootstrap test: 3/3.
+- Android assembleDebug passed (46 actionable tasks, 7 executed). APK: 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
+- SetupScene has not invoked the bootstrap; LAN remains transport-test-only in the UI. Invitation copy/paste controls and authenticated in-match gameplay processing are still pending. Do not claim playable LAN.
+- WebGPT token 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING/open. No emulator/ADB/device testing or Worker deployment. Protected sources and user-preserved untracked paths remain untouched.

@@ -69,6 +69,12 @@ public class MultiplayerManager implements TransportCallback {
    private volatile LocalRoomPeerClientSession localLanPeerSession;
    /** Prevents a verified inner delivery from being mistaken for a raw transport message. */
    private boolean localLanProcessingVerifiedDelivery;
+   /** Prepared before the TCP listener starts so no accepted socket can bypass the room adapter. */
+   private volatile LANTransport localLanHostTransport;
+   private volatile SPDNativeRoomAuthorityPort localLanHostNativePort;
+   private volatile LocalRoomAuthority localLanHostAuthority;
+   private volatile LANLocalRoomAuthorityPeerListener localLanHostPeerListener;
+   private volatile LocalRoomAuthorityCommandPort localLanHostCommandPort;
    private Supplier<InternetTransport> internetTransportFactory = InternetTransport::new;
    private GameMode currentGameMode = new CoopMode();
    private boolean authoritativeGameModeResolved;
@@ -649,6 +655,117 @@ public class MultiplayerManager implements TransportCallback {
       localLanGuestInvitationTicket = invitationTicket;
    }
 
+   /**
+    * Prepares the host authority and installs its socket listener before LANTransport.startServer().
+    * The native seed and CREATE_ROOM are deliberately deferred until the local LAN_HOST transport
+    * callback has moved this Manager into TRANSPORT_CONNECTED.
+    */
+   public synchronized void configureLocalLanHost(LANTransport transport, String hostPlayerId) {
+      if (transport == null) throw new IllegalArgumentException("LAN_TRANSPORT_REQUIRED");
+      if (hostPlayerId == null || !hostPlayerId.matches("[A-Za-z0-9._~-]{1,80}")) {
+         throw new IllegalArgumentException("LOCAL_ROOM_HOST_ID_INVALID");
+      }
+      if (sessionState != SessionState.DISCONNECTED && sessionState != SessionState.FAILED) {
+         throw new IllegalStateException("SESSION_ALREADY_ACTIVE");
+      }
+      if (localLanHostTransport != null) {
+         throw new IllegalStateException("LOCAL_ROOM_HOST_ALREADY_PREPARED");
+      }
+
+      SPDNativeRoomAuthorityPort nativePort = new SPDNativeRoomAuthorityPort();
+      String hostConnectionId = "local-host-" + UUID.randomUUID().toString();
+      LocalRoomAuthority authority = new LocalRoomAuthority(hostPlayerId, hostConnectionId, nativePort);
+      LANLocalRoomAuthorityPeerListener.EventHandler events =
+              new LANLocalRoomAuthorityPeerListener.EventHandler() {
+         @Override public void onPeerAuthenticated(String connectionId, String transportPlayerId,
+                                                   LocalRoomAuthority.Session session) {
+            // The adapter owns the connection -> authenticated Session binding.
+         }
+
+         @Override public void onAuthorityResult(String connectionId, String transportPlayerId,
+                                                 LocalRoomAuthority.Session session,
+                                                 LocalRoomAuthority.Result result) {
+            // Recipient-bound deliveries are routed by LANLocalRoomAuthorityPeerListener.
+         }
+
+         @Override public void onPeerDisconnected(String connectionId, String transportPlayerId,
+                                                  LocalRoomAuthority.Session session,
+                                                  LocalRoomAuthority.Result result) {
+            // Disconnect deliveries are routed by the adapter before this observer callback.
+         }
+
+         @Override public void onPeerRejected(String connectionId, String transportPlayerId, String reason) {
+            // An invalid peer is isolated; the host room remains available to other guests.
+         }
+
+         @Override public void onHostAuthorityDelivery(NetworkMessage message) {
+            synchronized (MultiplayerManager.this) {
+               if (activeTransport == transport && localLanHostAuthority == authority) {
+                  MultiplayerManager.this.onMessageReceived(message);
+               }
+            }
+         }
+      };
+
+      LANLocalRoomAuthorityPeerListener listener =
+              LANLocalRoomAuthorityPeerListener.install(authority, transport, hostPlayerId, events);
+      localLanHostTransport = transport;
+      localLanHostNativePort = nativePort;
+      localLanHostAuthority = authority;
+      localLanHostPeerListener = listener;
+   }
+
+   /**
+    * Activates the prepared host once LAN_HOST has connected locally. Seed pinning, local command
+    * bridge installation and CREATE_ROOM are performed on the caller's game/render thread.
+    */
+   public synchronized boolean activateLocalLanHost() {
+      LANTransport transport = localLanHostTransport;
+      SPDNativeRoomAuthorityPort nativePort = localLanHostNativePort;
+      LocalRoomAuthority authority = localLanHostAuthority;
+      LANLocalRoomAuthorityPeerListener listener = localLanHostPeerListener;
+      if (transport == null || nativePort == null || authority == null || listener == null
+              || activeTransport != transport || !isMultiplayerActive || !transport.isConnected()
+              || sessionState != SessionState.TRANSPORT_CONNECTED || !createRoomOnConnect
+              || localPlayerId == null
+              || !localPlayerId.equals(authority.getHostSession().getPlayerId())) return false;
+
+      if (!nativePort.prepareHostSeed()) return false;
+      LocalRoomAuthorityCommandPort commandPort = new LocalRoomAuthorityCommandPort(
+              authority, authority.getHostSession(), listener::routeAuthorityDelivery);
+      if (!installLocalRoomAuthorityCommandPort(commandPort)) return false;
+      localLanHostCommandPort = commandPort;
+      if (!createRoom()) {
+         localLanHostCommandPort = null;
+         roomLifecycleError = "LOCAL_ROOM_HOST_CREATE_FAILED";
+         notifyRoomLobbyStateChanged();
+         return false;
+      }
+      return true;
+   }
+
+   /** Returns true only for the active local authority host, never for an Internet room owner. */
+   public synchronized boolean isLocalLanHost() {
+      return localLanHostAuthority != null && localLanHostTransport != null
+              && activeTransport == localLanHostTransport && isMultiplayerActive
+              && localLanHostAuthority.isCurrentSession(localLanHostAuthority.getHostSession())
+              && localPlayerId != null
+              && localPlayerId.equals(localLanHostAuthority.getHostSession().getPlayerId());
+   }
+
+   /** Creates a fresh one-use invitation for explicit out-of-band sharing from the room lobby. */
+   public synchronized String createLocalLanHostInvitationTicket() {
+      if (!isLocalLanHost() || !roomMembership || !localPlayerId.equals(roomOwnerId)) {
+         throw new IllegalStateException("ROOM_INVITATION_FORBIDDEN");
+      }
+      return localLanHostAuthority.createInvitation(localLanHostAuthority.getHostSession());
+   }
+
+   /** Cancels only a prepared host that has not become the active Manager transport. */
+   public synchronized void abortLocalLanHostSetup(LANTransport transport) {
+      if (transport == null || localLanHostTransport != transport || activeTransport == transport) return;
+      clearLocalLanHostBootstrap();
+   }
    public synchronized void startSession(String roomCode, String initialPlayerId, NetworkTransport transport, boolean createRoom) {
       if (transport == null) throw new IllegalArgumentException("TRANSPORT_REQUIRED");
       if (transport instanceof InternetTransport && !networkAvailable) {
@@ -658,6 +775,9 @@ public class MultiplayerManager implements TransportCallback {
       if (initialPlayerId == null || initialPlayerId.trim().isEmpty()) throw new IllegalArgumentException("PLAYER_ID_REQUIRED");
       if (sessionState != SessionState.DISCONNECTED && sessionState != SessionState.FAILED) {
          throw new IllegalStateException("SESSION_ALREADY_ACTIVE");
+      }
+      if (transport instanceof LANTransport && createRoom && localLanHostTransport != transport) {
+         throw new IllegalStateException("LOCAL_ROOM_HOST_ADAPTER_REQUIRED");
       }
       if ("BLUETOOTH".equalsIgnoreCase(transport.getTransportType())
               && remotePlayers.size() >= BluetoothTransport.MAX_BLUETOOTH_PLAYERS) {
@@ -814,6 +934,7 @@ public class MultiplayerManager implements TransportCallback {
       activeTransport = null;
       roomAuthorityCommandPort = null;
       clearLocalLanGuestAuthentication();
+      clearLocalLanHostBootstrap();
       if (previous != null) {
          try { previous.disconnect(); } catch (RuntimeException ignored) {}
       }
@@ -2335,6 +2456,17 @@ public class MultiplayerManager implements TransportCallback {
       return true;
    }
 
+   private void clearLocalLanHostBootstrap() {
+      LANLocalRoomAuthorityPeerListener listener = localLanHostPeerListener;
+      localLanHostPeerListener = null;
+      localLanHostCommandPort = null;
+      localLanHostAuthority = null;
+      localLanHostNativePort = null;
+      localLanHostTransport = null;
+      if (listener != null) {
+         try { listener.close(); } catch (RuntimeException ignored) { }
+      }
+   }
    private void clearLocalLanGuestAuthentication() {
       if (localLanPeerSession != null) localLanPeerSession.close();
       localLanPeerSession = null;
@@ -2366,6 +2498,7 @@ public class MultiplayerManager implements TransportCallback {
       activeTransport = null;
       roomAuthorityCommandPort = null;
       clearLocalLanGuestAuthentication();
+      clearLocalLanHostBootstrap();
       if (failed != null) {
          try { failed.disconnect(); } catch (RuntimeException ignored) {}
       }

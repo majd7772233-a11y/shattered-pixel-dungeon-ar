@@ -301,3 +301,20 @@ A signed delivery is now unwrapped and dispatched through the existing Manager/M
 under a narrowly scoped internal verification guard. The guard bypasses only the raw-LAN ingress
 filter for that already-verified inner message; it is reset in a finally block. The regression
 uses a real authority-generated JOIN ACK rather than a hand-written partial ROOM_STATE payload.
+
+## LAN host bootstrap preparation
+
+MultiplayerManager can now prepare a local LAN authority and attach its peer listener before the
+TCP server starts, then activate the native seed/room after LAN_HOST connects locally. It exposes
+a one-use invitation ticket factory for the future room-lobby copy action. SetupScene wiring,
+invitation entry/copy controls, and authenticated in-match gameplay messages are still pending;
+LAN remains transport-test-only in the user interface.
+
+## Local LAN host bootstrap verification
+
+The Manager-level host preparation seam passed the complete Core suite (362/362 across 41 JUnit
+reports) and Android Debug build. APK: 37,153,880 bytes; SHA-256
+7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
+
+SetupScene still uses the LAN transport probe; invitation UI and authenticated in-match gameplay
+processing are incomplete. LAN is not ready to be exposed as a playable mode.

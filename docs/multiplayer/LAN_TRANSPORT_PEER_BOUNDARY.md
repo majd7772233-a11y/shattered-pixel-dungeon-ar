@@ -110,3 +110,37 @@ authority commands route guest deliveries through the same recipient/session/soc
 peer-originated commands; host-targeted messages are sent to the required host-local callback.
 The EventHandler must implement onHostAuthorityDelivery so local host output cannot be silently
 discarded by a default no-op.
+
+## Manager-side LAN host bootstrap preparation
+
+MultiplayerManager.configureLocalLanHost now constructs the local authority and installs
+LANLocalRoomAuthorityPeerListener before LANTransport.startServer is allowed to begin.
+The synthetic host-local authority connection is kept distinct from guest socket connection IDs.
+After the LAN_HOST loopback reports TRANSPORT_CONNECTED, activateLocalLanHost pins the native
+seed, installs LocalRoomAuthorityCommandPort, and issues CREATE_ROOM through the authority.
+Host-addressed deliveries return to the Manager on the render thread; guest deliveries continue
+through the recipient-bound authenticated adapter. The Manager also exposes a one-use host
+invitation-ticket factory for an explicit UI copy action.
+
+The setup scene has not called these APIs yet: its LAN start button still starts the transport
+probe, and MultiplayerConnectionFlow remains Internet-only. This preparation API is therefore
+not an end-user LAN path yet. Invitation input/copy UI and authenticated gameplay frame handling
+remain open; do not claim LAN matches are playable.
+
+## Manager host bootstrap verification
+
+The Manager host-bootstrap seam compiles and passes its focused tests. It is not yet connected to
+the SetupScene LAN start button; this remains a preparation API, not a user-facing LAN session.
+### Verification - Manager local LAN host bootstrap seam (2026-12-01)
+
+- Full forced Core rerun: BUILD SUCCESSFUL; 41 JUnit XML reports, 362 tests, 0 failures, 0 errors, 0 skipped.
+- MultiplayerManagerLocalLanHostBootstrapTest: 3/3; validates listener installation before server startup, duplicate-preparation rejection, and fail-closed LAN host startup without a prepared adapter.
+- MultiplayerManagerLocalLanAuthenticationTest: 4/4; LAN guest proof/acceptance, authority-assigned identity, signed JOIN, delivery verification, unexpected-host and raw-message rejection.
+- LANLocalRoomAuthorityPeerListenerTest: 7/7; host peer authentication and exact-recipient delivery routing.
+- LocalRoomPeerAuthenticationProtocolTest: 4/4; challenge/proof/acceptance, signed commands and recipient-bound signed deliveries.
+- LANTransportTest: 13/13; socket-level peer lifecycle and exact-connection control.
+- LocalRoomAuthorityTest: 15/15.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (7 executed, 39 up-to-date).
+- APK: android/build/outputs/apk/debug/android-debug.apk, 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
+- Build/test-only evidence. No emulator, ADB, physical-device, live LAN match, Worker deployment or hosted smoke test.
+- SetupScene still uses the LAN transport probe path. No playable LAN claim: invitation input/copy UI and authenticated in-match gameplay command/event processing remain OPEN.
