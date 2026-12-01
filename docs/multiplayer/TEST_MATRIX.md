@@ -1,9 +1,9 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
-## Batch 3 ` Shared local room authority foundation (2026-12-01; local automated acceptance)
+## Batch 3 ? Shared local room authority foundation (2026-12-01; local automated acceptance)
 
-Implementation source and tests are currently uncommitted on `multiplayer-framework-core-14118577486727081892`, based on parent HEAD `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.
+Implementation source and tests are committed locally as `76a4fdf8e40d43c7061e38eed41797a74b9c3e85` on `multiplayer-framework-core-14118577486727081892`, based on parent HEAD `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.
 
 - `LocalRoomAuthorityTest.java`: **12 tests** cover invitation/HMAC identity, room lifecycle, stale readiness, wrong-thread rejection, native-committed leave, duplicate requestId replay, offline roster retention, publisher handoff with snapshot ordering, no-replacement suspension and unsupported native-mode rejection.
 - `RoomAuthorityCommandPortTest.java`: validates the in-process bridge, transport-adapter contract, protocol classifications and parity of lifecycle outcomes across local/transport command ports.

@@ -4,7 +4,7 @@
 **Repository:** `majd7772233-a11y/shattered-pixel-dungeon-ar`
 **Permitted branch:** `multiplayer-framework-core-14118577486727081892`
 **Parent HEAD at implementation start:** `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`
-**State:** local implementation and automated acceptance pass; local-only checkpoint, not pushed or deployed.
+**State:** automated acceptance pass; committed locally as `76a4fdf8e40d43c7061e38eed41797a74b9c3e85`, not pushed or deployed.
 **Scope:** architecture and code foundation only. It does **not** close Phase 15/16 or make LAN/Bluetooth playable.
 
 ## 1. Purpose and architectural decision

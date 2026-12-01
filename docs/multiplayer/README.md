@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-12-01 - Batch 3 local room authority foundation (partial)
 
-- Parent HEAD at implementation start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a` on `multiplayer-framework-core-14118577486727081892`. Batch 3 implementation/tests are local and uncommitted at this checkpoint; no push, PR, merge or deployment.
+- Parent HEAD at implementation start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a` on `multiplayer-framework-core-14118577486727081892`. Batch 3 is committed locally as `76a4fdf8e40d43c7061e38eed41797a74b9c3e85`; branch remains unpushed, with no PR, merge or deployment.
 - Introduces the common command-port seam and local in-process room authority, connection-bound invite/HMAC proofs, bounded requestId replay receipts, native-commit contracts for leave/publisher handoff, a shared Java/Worker policy fixture and unified typed authority routing.
 - Verification: Core 329/329 (35 JUnit XML; 0 failures/errors/skips); Worker 508/508 across 11 Vitest files plus six validators; TypeScript build PASS; Android Debug APK build PASS. APK 37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`.
 - Critical boundary: only the Native port API and deterministic test fakes exist. No production SPD Native adapter, app setup callsite, TCP/UDP LAN peer integration, or Bluetooth RFCOMM integration is connected. Local JOIN does not fabricate a remote Hero/spawn event. This is an architecture foundation, not a playable local multiplayer release.
