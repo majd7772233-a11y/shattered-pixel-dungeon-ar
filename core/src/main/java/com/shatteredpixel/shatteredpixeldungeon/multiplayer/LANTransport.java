@@ -688,9 +688,42 @@ public class LANTransport implements NetworkTransport {
     }
 
     /**
-     * Delivers one message to one currently connected TCP peer. This is only a transport primitive:
-     * the caller must authorize the peer against the room authority before sending private state.
-     * A transport HELLO identity alone is not a room-membership credential.
+     * Delivers one message using the host-generated socket connection identity. Room adapters
+     * should prefer this over the guest-claimed HELLO player id after binding an authenticated
+     * LocalRoomAuthority.Session to the same connection id. This is still only a transport
+     * primitive: callers must authorize the recipient before sending private room state.
+     */
+    public boolean sendToConnectionId(String connectionId, NetworkMessage message) {
+        if (!isServer || connectionId == null || connectionId.trim().isEmpty() || message == null) {
+            return false;
+        }
+        final String frame;
+        try {
+            frame = message.toJson();
+        } catch (RuntimeException invalidMessage) {
+            return false;
+        }
+        ClientHandler peer = null;
+        for (ClientHandler candidate : connectedClients.values()) {
+            if (connectionId.equals(candidate.connectionId)) {
+                peer = candidate;
+                break;
+            }
+        }
+        if (peer == null) return false;
+        try {
+            peer.send(frame);
+            return true;
+        } catch (IOException failedPeer) {
+            peer.close();
+            return false;
+        }
+    }
+
+    /**
+     * Delivers one message to one currently connected TCP peer by its HELLO claim. This is only
+     * a compatibility transport primitive: the caller must authorize the peer against the room
+     * authority before sending private state. Prefer sendToConnectionId for authority-bound sends.
      */
     public boolean sendToConnectedPlayer(String playerId, NetworkMessage message) {
         if (!isServer || !isValidPlayerId(playerId) || message == null) return false;

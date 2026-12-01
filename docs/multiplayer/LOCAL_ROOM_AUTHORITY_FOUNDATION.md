@@ -177,7 +177,7 @@ Until that adapter exists:
 
 | Area | Current boundary | Follow-on |
 |---|---|---|
-| Real LAN host/peer sockets | TCP host now exposes a host-generated peer-listener seam and targeted delivery primitive; no authenticated socket adapter is connected to the local authority | Batch 4 / Phase 15 |
+| Real LAN host/peer sockets | TCP host exposes a host-generated peer-listener seam plus direct send by host-generated connection ID; `sendToConnectionId` is not authentication and no socket adapter is connected to the local authority | Batch 4 / Phase 15 |
 | UDP LAN discovery and host selection | Existing discovery is not wired into this authority command flow | Batch 4 / Phase 15 |
 | Bluetooth RFCOMM / pairing / permissions | No RFCOMM server/client integration is connected | Batch 5 / Phase 16 |
 | Concrete Native SPD adapter | Only the interface and test fakes exist | Before local gameplay activation |

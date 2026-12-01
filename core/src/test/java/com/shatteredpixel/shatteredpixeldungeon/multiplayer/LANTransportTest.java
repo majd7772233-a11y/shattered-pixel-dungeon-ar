@@ -110,6 +110,63 @@ public class LANTransportTest {
     }
 
     @Test
+    public void targetedHostDeliveryCanUseHostGeneratedConnectionIdentity() throws Exception {
+        LANTransport host = new LANTransport();
+        LANTransport first = new LANTransport();
+        LANTransport second = new LANTransport();
+        RecordingCallback firstCallback = new RecordingCallback();
+        RecordingCallback secondCallback = new RecordingCallback();
+        CountDownLatch bothPeersConnected = new CountDownLatch(2);
+        java.util.concurrent.ConcurrentMap<String, String> connectionIdsByClaim =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        host.setPeerListener(new LANTransport.PeerListener() {
+            @Override public void onPeerConnected(String connectionId, String transportPlayerId) {
+                connectionIdsByClaim.put(transportPlayerId, connectionId);
+                bothPeersConnected.countDown();
+            }
+            @Override public void onPeerMessage(String connectionId, String transportPlayerId,
+                                                NetworkMessage message) { }
+            @Override public void onPeerDisconnected(String connectionId, String transportPlayerId) { }
+        });
+        try {
+            host.startServer(0, "connection-target-host", "connection-host", null);
+            first.setLocalPlayerId("connection-first");
+            first.connect("127.0.0.1:" + host.getLocalPort(), firstCallback);
+            Assert.assertTrue(firstCallback.connected.await(5, TimeUnit.SECONDS));
+            Assert.assertNotNull(firstCallback.messages.poll(5, TimeUnit.SECONDS));
+
+            second.setLocalPlayerId("connection-second");
+            second.connect("127.0.0.1:" + host.getLocalPort(), secondCallback);
+            Assert.assertTrue(secondCallback.connected.await(5, TimeUnit.SECONDS));
+            Assert.assertNotNull(secondCallback.messages.poll(5, TimeUnit.SECONDS));
+            Assert.assertTrue("host must expose both accepted socket identities",
+                    bothPeersConnected.await(5, TimeUnit.SECONDS));
+
+            String secondConnectionId = connectionIdsByClaim.get("connection-second");
+            Assert.assertNotNull(secondConnectionId);
+            Assert.assertNotEquals("connection routing must not reuse a guest HELLO claim",
+                    "connection-second", secondConnectionId);
+            NetworkMessage privateState = new NetworkMessage(MessageType.ROOM_STATE,
+                    "{\"recipient\":\"authenticated-session\"}");
+            privateState.senderId = "connection-host";
+            Assert.assertTrue(host.sendToConnectionId(secondConnectionId, privateState));
+
+            NetworkMessage received = secondCallback.messages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("selected socket did not receive the direct frame", received);
+            Assert.assertEquals(MessageType.ROOM_STATE, received.messageType);
+            Assert.assertTrue(received.payloadJson.contains("authenticated-session"));
+            Assert.assertNull("direct connection frame leaked to another guest",
+                    firstCallback.messages.poll(250, TimeUnit.MILLISECONDS));
+            Assert.assertFalse("unknown host connection id must fail closed",
+                    host.sendToConnectionId(java.util.UUID.randomUUID().toString(), privateState));
+        } finally {
+            first.disconnect();
+            second.disconnect();
+            host.disconnect();
+        }
+    }
+
+    @Test
     public void hostPeerListenerReceivesHostGeneratedConnectionIdentityAndOwnsLifecycleDispatch() throws Exception {
         LANTransport host = new LANTransport();
         LANTransport guest = new LANTransport();
