@@ -117,6 +117,36 @@ public class LANLocalRoomAuthorityPeerListenerTest {
                 0, fixture.connections.countSent("socket-b", MessageType.ROOM_AUTHENTICATED_DELIVERY));
         Assert.assertNull("guest A's signed frame cannot be replayed with guest B's session key",
                 guestB.unwrapDelivery(firstGuestDelivery));
+
+        int socketAStart = fixture.connections.messages("socket-a").size();
+        int socketBStart = fixture.connections.messages("socket-b").size();
+        NetworkMessage joinB = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        joinB.requestId = "join-b";
+        NetworkMessage authenticatedJoinB = guestB.wrapCommand(joinB);
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-b", "guest-transport-b", authenticatedJoinB));
+        fixture.dispatcher.drain();
+
+        boolean guestAAckForGuestB = false;
+        boolean guestBAckForGuestB = false;
+        List<NetworkMessage> messagesA = fixture.connections.messages("socket-a");
+        List<NetworkMessage> messagesB = fixture.connections.messages("socket-b");
+        for (int i = socketAStart; i < messagesA.size(); i++) {
+            NetworkMessage frame = messagesA.get(i);
+            Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_DELIVERY, frame.messageType);
+            NetworkMessage inner = guestA.unwrapDelivery(frame);
+            Assert.assertNotNull(inner);
+            guestAAckForGuestB |= inner.messageType == MessageType.ACK && "join-b".equals(inner.requestId);
+        }
+        for (int i = socketBStart; i < messagesB.size(); i++) {
+            NetworkMessage frame = messagesB.get(i);
+            Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_DELIVERY, frame.messageType);
+            NetworkMessage inner = guestB.unwrapDelivery(frame);
+            Assert.assertNotNull(inner);
+            guestBAckForGuestB |= inner.messageType == MessageType.ACK && "join-b".equals(inner.requestId);
+        }
+        Assert.assertFalse("Guest B's correlated ACK must not leak to guest A", guestAAckForGuestB);
+        Assert.assertTrue("Guest B must receive its own correlated ACK", guestBAckForGuestB);
         Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
     }
 
@@ -271,6 +301,9 @@ public class LANLocalRoomAuthorityPeerListenerTest {
             create.requestId = "host-create-room";
             LocalRoomAuthority.Result result = authority.handle(authority.getHostSession(), create);
             Assert.assertTrue(result.getErrorCode(), result.isAccepted());
+            for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+                adapter.routeAuthorityDelivery(delivery);
+            }
             ticket = authority.createInvitation(authority.getHostSession());
         }
 

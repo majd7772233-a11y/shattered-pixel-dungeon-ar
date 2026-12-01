@@ -308,3 +308,12 @@ Batch 4 and Phases 15/20 remain OPEN.
 ### LAN delivery boundary
 
 Guest-side `LocalRoomPeerClientSession` verifies the host acceptance before retaining its assigned ID and session key, erases its invitation-ticket buffer after acceptance, signs room commands, and accepts only allowlisted authority deliveries bound to that exact guest ID. The host adapter routes every `Delivery` to its authenticated recipient session and socket; the host-local recipient is reported separately for local Manager integration. This is a protocol/adapter slice, not yet proof that MultiplayerSetupScene or the full gameplay message stream is wired end to end.
+
+## Host command-port delivery hook
+
+The adapter now exposes routeAuthorityDelivery(Delivery) for a LocalRoomAuthorityCommandPort
+DeliveryHandler. It must be invoked on the game/render thread. This lets host-originated
+authority commands route guest deliveries through the same recipient/session/socket checks as
+peer-originated commands; host-targeted messages are sent to the required host-local callback.
+The EventHandler must implement onHostAuthorityDelivery so local host output cannot be silently
+discarded by a default no-op.

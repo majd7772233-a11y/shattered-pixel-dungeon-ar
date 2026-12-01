@@ -101,3 +101,12 @@ This adapter is not installed by MultiplayerSetupScene or MultiplayerManager yet
 ## Authenticated authority delivery
 
 The host peer adapter now consumes the explicit `LocalRoomAuthority.Delivery` list on the game thread. Each non-host recipient is resolved back to the live `Session` by its authority-assigned player ID, wrapped as `ROOM_AUTHENTICATED_DELIVERY` with that session's HMAC key and recipient ID, and sent only through the matching host-generated socket connection ID. A connected socket without room membership receives no room state. Delivery failures revoke only the affected peer. Host-targeted output is surfaced through `EventHandler.onHostAuthorityDelivery`; no null-recipient or fallback transport broadcast is permitted.
+
+## Host command-port delivery hook
+
+The adapter now exposes routeAuthorityDelivery(Delivery) for a LocalRoomAuthorityCommandPort
+DeliveryHandler. It must be invoked on the game/render thread. This lets host-originated
+authority commands route guest deliveries through the same recipient/session/socket checks as
+peer-originated commands; host-targeted messages are sent to the required host-local callback.
+The EventHandler must implement onHostAuthorityDelivery so local host output cannot be silently
+discarded by a default no-op.

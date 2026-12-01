@@ -1381,3 +1381,14 @@ Verification: forced Core suite 352/352, 38 reports, no failures/errors/skips; a
 - [ ] Wire host authority creation/invitation lifecycle and guest ticket entry into `MultiplayerSetupScene`.
 - [ ] Integrate the guest session and local-host delivery callback into `MultiplayerManager` and route all authoritative gameplay frames through the authenticated channel.
 - [ ] Run full Core tests and Android build after the integration batch; no emulator/device tests before Phase22.
+
+## 2026-12-01 - Batch 4 host command delivery bridge and ACK isolation
+
+Host-originated LocalRoomAuthorityCommandPort callbacks can now pass each Delivery through the
+public game-thread-only routeAuthorityDelivery method. The event handler is required to consume
+host-addressed messages; a default no-op is no longer allowed. The same internal recipient/session
+lookup, HMAC envelope and exact socket ID are used for both local-host and peer-originated commands.
+
+The routing regression now places both guests in the room, then checks that guest B receives its
+correlated JOIN ACK while guest A receives only its own direct responses plus shared room updates.
+

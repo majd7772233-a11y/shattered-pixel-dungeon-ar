@@ -42,7 +42,7 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
         void onPeerRejected(String connectionId, String transportPlayerId, String reason);
 
         /** Receives authority output addressed to the host's local authority Session. */
-        default void onHostAuthorityDelivery(NetworkMessage message) {}
+        void onHostAuthorityDelivery(NetworkMessage message);
     }
 
     private static final class PeerState {
@@ -282,52 +282,87 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
      * a transport broadcast. Guest output is signed with that recipient Session key and sent via
      * the host-generated socket connection ID, not the guest HELLO claim.
      */
+    /**
+     * Entry point for LocalRoomAuthorityCommandPort.DeliveryHandler. Host-local commands and
+     * peer-originated commands therefore use the same exact-recipient delivery path.
+     */
+    public void routeAuthorityDelivery(LocalRoomAuthority.Delivery delivery) {
+        if (!dispatcher.isOnGameThread()) {
+            throw new IllegalStateException("LOCAL_ROOM_DELIVERY_WRONG_THREAD");
+        }
+        List<String> failedConnections = new ArrayList<>();
+        dispatchAuthorityDelivery(delivery, failedConnections);
+        rejectFailedDeliveryPeers(failedConnections);
+    }
+
     private void dispatchAuthorityDeliveries(LocalRoomAuthority.Result result) {
+        if (!dispatcher.isOnGameThread()) {
+            throw new IllegalStateException("LOCAL_ROOM_DELIVERY_WRONG_THREAD");
+        }
         if (result == null || result.getDeliveries().isEmpty()) return;
-        String hostPlayerId = authority.getHostSession().getPlayerId();
         List<String> failedConnections = new ArrayList<>();
         for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
-            if (delivery == null || delivery.getMessage() == null) continue;
-            String recipientPlayerId = delivery.getRecipientPlayerId();
-            if (recipientPlayerId == null) continue;
+            dispatchAuthorityDelivery(delivery, failedConnections);
+        }
+        rejectFailedDeliveryPeers(failedConnections);
+    }
 
-            if (hostPlayerId.equals(recipientPlayerId)) {
-                try {
-                    eventHandler.onHostAuthorityDelivery(delivery.getMessage());
-                } catch (RuntimeException localDeliveryFailure) {
-                    // A local UI/router callback failure must not misattribute failure to the guest.
-                }
-                continue;
-            }
+    private void dispatchAuthorityDelivery(LocalRoomAuthority.Delivery delivery,
+                                           List<String> failedConnections) {
+        if (delivery == null || delivery.getMessage() == null) return;
+        String recipientPlayerId = delivery.getRecipientPlayerId();
+        // A null recipient is never widened into a transport broadcast.
+        if (recipientPlayerId == null) return;
 
-            String connectionId = null;
-            PeerState recipient = null;
-            for (Map.Entry<String, PeerState> entry : peersByConnection.entrySet()) {
-                PeerState candidate = entry.getValue();
-                if (candidate.session != null
-                        && recipientPlayerId.equals(candidate.session.getPlayerId())
-                        && authority.isCurrentSession(candidate.session)) {
-                    connectionId = entry.getKey();
-                    recipient = candidate;
-                    break;
-                }
-            }
-            // A disconnected or not-yet-member player is not a routable recipient.
-            if (recipient == null || connectionId == null) continue;
-
-            NetworkMessage authenticatedDelivery;
+        String hostPlayerId = authority.getHostSession().getPlayerId();
+        if (hostPlayerId.equals(recipientPlayerId)) {
             try {
-                authenticatedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
-                        delivery.getMessage(), recipient.session.getIntegrityKey(),
-                        hostTransportPlayerId, recipientPlayerId);
-            } catch (RuntimeException invalidDelivery) {
-                failedConnections.add(connectionId);
-                continue;
+                eventHandler.onHostAuthorityDelivery(delivery.getMessage());
+            } catch (RuntimeException localDeliveryFailure) {
+                // A local UI/router callback failure must not misattribute failure to a guest.
             }
-            if (!connections.sendToConnectionId(connectionId, authenticatedDelivery)) {
-                failedConnections.add(connectionId);
+            return;
+        }
+
+        String connectionId = null;
+        PeerState recipient = null;
+        for (Map.Entry<String, PeerState> entry : peersByConnection.entrySet()) {
+            PeerState candidate = entry.getValue();
+            if (candidate.session != null
+                    && recipientPlayerId.equals(candidate.session.getPlayerId())
+                    && authority.isCurrentSession(candidate.session)) {
+                connectionId = entry.getKey();
+                recipient = candidate;
+                break;
             }
         }
+        // A disconnected or not-yet-member player is not a routable recipient.
+        if (recipient == null || connectionId == null) return;
+
+        NetworkMessage authenticatedDelivery;
+        try {
+            authenticatedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                    delivery.getMessage(), recipient.session.getIntegrityKey(),
+                    hostTransportPlayerId, recipientPlayerId);
+        } catch (RuntimeException invalidDelivery) {
+            addFailedConnection(failedConnections, connectionId);
+            return;
+        }
+
+        boolean sent = false;
+        try {
+            sent = connections.sendToConnectionId(connectionId, authenticatedDelivery);
+        } catch (RuntimeException transportFailure) {
+            sent = false;
+        }
+        if (!sent) addFailedConnection(failedConnections, connectionId);
+    }
+
+    private static void addFailedConnection(List<String> failedConnections, String connectionId) {
+        if (!failedConnections.contains(connectionId)) failedConnections.add(connectionId);
+    }
+
+    private void rejectFailedDeliveryPeers(List<String> failedConnections) {
         for (String failedConnection : failedConnections) {
             rejectPeer(failedConnection, "LOCAL_ROOM_AUTHORITY_DELIVERY_FAILED");
         }

@@ -702,3 +702,11 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Guest deliveries are wrapped with `ROOM_AUTHENTICATED_DELIVERY`, HMAC-protected using the exact recipient Session key, and sent by the host-generated socket connection ID. Local-host deliveries use a dedicated EventHandler callback.
 - Added a two-guest regression test proving an authenticated non-member receives no room-state delivery and cannot unwrap the other guest's signed frame.
 - Verification is recorded separately after the focused and full Core test runs. This is not yet end-to-end LAN gameplay integration; `MultiplayerManager` and `MultiplayerSetupScene` still need wiring.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (HOST COMMAND DELIVERY PORT)
+
+- Parent: 66e8b6d42ceef34d6c930741d6a78b94b31e05e3.
+- Exposed routeAuthorityDelivery(Delivery) as the explicit game-thread bridge for host-local LocalRoomAuthorityCommandPort.DeliveryHandler callbacks. Host and guest recipients now share the same recipient lookup, HMAC wrapping and exact socket send path.
+- EventHandler.onHostAuthorityDelivery is now mandatory rather than an optional no-op.
+- Strengthened LAN routing regression test so both guests become room members; guest B's correlated JOIN ACK must reach B and must not appear on A's socket. Shared room updates remain deliverable to A.
+- Tests and Android Debug build still must be rerun on the resulting commit. SetupScene invite distribution and MultiplayerManager send/receive interception remain pending.

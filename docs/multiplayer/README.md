@@ -268,3 +268,12 @@ Phase 20 lobby/world-sync/readiness remains open. Phase 21-A does not claim a vi
 ### Latest LAN peer boundary slice
 
 Recipient-bound authenticated output is now implemented in the host adapter. The client-side session codec verifies challenge/acceptance, wraps commands with the authority-assigned player ID, and verifies HMAC-protected deliveries addressed to that ID. Host deliveries use a separate local callback. The integration into `MultiplayerManager` and `MultiplayerSetupScene` remains a separate milestone; do not describe LAN co-op as playable until those lifecycle and gameplay paths are wired and tested.
+
+## Host command-port delivery hook
+
+The adapter now exposes routeAuthorityDelivery(Delivery) for a LocalRoomAuthorityCommandPort
+DeliveryHandler. It must be invoked on the game/render thread. This lets host-originated
+authority commands route guest deliveries through the same recipient/session/socket checks as
+peer-originated commands; host-targeted messages are sent to the required host-local callback.
+The EventHandler must implement onHostAuthorityDelivery so local host output cannot be silently
+discarded by a default no-op.
