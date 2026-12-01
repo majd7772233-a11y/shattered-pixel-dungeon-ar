@@ -1411,3 +1411,10 @@ delivery re-entered the raw-frame rejection guard. A narrowly scoped verified-de
 flag now bypasses only that guard during the recursive Manager processing path and is restored
 in a finally block. The regression uses a real authority-generated JOIN ACK and correct pre-world
 publisher fixtures.
+
+## 2026-12-01 - Headless Manager delivery regression
+
+The authenticated Manager ingress test verifies the signed SESSION_REPLACED teardown path so
+the test does not depend on Gdx.app / MessageRouter's render-thread scheduler in a headless JVM.
+The production behavior for ordinary verified room notifications still routes through
+MessageRouter on the live render thread.

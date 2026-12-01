@@ -341,3 +341,11 @@ A signed delivery is now unwrapped and dispatched through the existing Manager/M
 under a narrowly scoped internal verification guard. The guard bypasses only the raw-LAN ingress
 filter for that already-verified inner message; it is reset in a finally block. The regression
 uses a real authority-generated JOIN ACK rather than a hand-written partial ROOM_STATE payload.
+
+## JUnit environment note for verified Manager delivery
+
+The Manager ingress regression uses a signed SESSION_REPLACED control error after proving the
+guest and JOIN command. This reaches the Manager's authenticated-message handler and exercises
+its teardown path without requiring Gdx.app; MessageRouter's render-thread scheduler is not
+available in a headless JUnit process. Ordinary verified room notifications remain routed
+through MessageRouter on the live game render thread.

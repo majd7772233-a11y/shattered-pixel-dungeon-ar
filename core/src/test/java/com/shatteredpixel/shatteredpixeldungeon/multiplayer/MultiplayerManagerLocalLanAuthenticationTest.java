@@ -75,9 +75,6 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         Assert.assertEquals(guest.getPlayerId(), joinCommand.senderId);
         Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
 
-        NetworkMessage roomState = new NetworkMessage(MessageType.ROOM_STATE,
-                "{\"lifecycleVersion\":1,\"roomStatus\":\"LOBBY\"}");
-        roomState.senderId = "SERVER";
         LocalRoomAuthority.Result joinResult = authority.handle(guest, joinCommand);
         Assert.assertTrue(joinResult.isAccepted());
         LocalRoomAuthority.Delivery joinAck = null;
@@ -89,12 +86,15 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
             }
         }
         Assert.assertNotNull("The authority must produce a correlated JOIN ACK", joinAck);
+        NetworkMessage replaced = new NetworkMessage(MessageType.ERROR, "{\"code\":\"SESSION_REPLACED\"}");
+        replaced.requestId = joinCommand.requestId;
         NetworkMessage signedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
-                joinAck.getMessage(), guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+                replaced, guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
         manager.onMessageReceived(signedDelivery);
-        Assert.assertTrue("A verified delivery must not fail the transport session",
-                manager.isMultiplayerActive());
-        Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
+        Assert.assertEquals("A verified SESSION_REPLACED delivery must reach the manager",
+                MultiplayerManager.SessionState.DISCONNECTED, manager.getSessionState());
+        Assert.assertFalse(manager.isMultiplayerActive());
+        Assert.assertFalse("Manager teardown must disconnect the guest transport", transport.isConnected());
 
         authority.disconnect(guest);
     }

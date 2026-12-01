@@ -728,3 +728,8 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - The first Manager integration test run exposed that the verified inner message re-entered the raw LAN ingress filter. Added a narrowly scoped, synchronized dispatch guard that is set only around dispatch of an already-unwrapped HMAC-verified delivery and reset in finally.
 - The manager integration test now exercises a real LocalRoomAuthority-generated JOIN ACK. Test authority world fixtures now use the same publisher claim semantics as the protocol suite and include CREATE_ROOM request IDs.
 - Focused tests must be rerun before considering this correction verified.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (HEADLESS VERIFIED DELIVERY TEST)
+
+- Parent: a91a7203afb7677588bcfcfeefc0954c42e4016e.
+- The Manager ingress regression now uses a signed SESSION_REPLACED response to verify delivery dispatch and orderly teardown without relying on a Gdx.app instance in headless JUnit. Normal room notification routing remains on the render-thread MessageRouter path.
