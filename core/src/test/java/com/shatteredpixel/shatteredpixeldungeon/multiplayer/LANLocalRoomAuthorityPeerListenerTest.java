@@ -1,0 +1,412 @@
+package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
+
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+
+public class LANLocalRoomAuthorityPeerListenerTest {
+
+    @Test
+    public void authenticatesOnGameThreadAcceptsOnlySignedAuthorityCommandsAndRejectsRawGameplay() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+
+        NetworkMessage challengeWire = fixture.connections.lastSent("socket-a");
+        Assert.assertEquals(MessageType.ROOM_AUTH_CHALLENGE, challengeWire.messageType);
+        LocalRoomAuthority.InviteChallenge challenge =
+                LocalRoomPeerAuthenticationProtocol.parseChallengeMessage(
+                        challengeWire, "host-transport");
+        Assert.assertNotNull(challenge);
+
+        NetworkMessage proof = LocalRoomPeerAuthenticationProtocol.createProofMessage(
+                challenge, fixture.ticket, "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", proof));
+        fixture.dispatcher.drain();
+
+        LocalRoomAuthority.Session session = fixture.events.authenticatedSession;
+        Assert.assertNotNull("valid one-use proof must bind one authority Session", session);
+        Assert.assertEquals("socket-a", session.getConnectionId());
+        Assert.assertNotEquals("guest transport HELLO is never the room player identity",
+                "guest-transport-a", session.getPlayerId());
+        NetworkMessage accepted = fixture.connections.lastSent("socket-a");
+        Assert.assertEquals(MessageType.ROOM_AUTH_ACCEPTED, accepted.messageType);
+        Assert.assertEquals(session.getPlayerId(),
+                LocalRoomPeerAuthenticationProtocol.parseAcceptedMessage(
+                        accepted, challenge, "host-transport", fixture.ticket));
+        Assert.assertTrue(fixture.authority.isCurrentSession(session));
+
+        NetworkMessage join = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        join.senderId = session.getPlayerId();
+        join.requestId = "guest-join";
+        NetworkMessage authenticatedJoin =
+                LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedCommand(
+                        join, session.getIntegrityKey(), "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", authenticatedJoin));
+        fixture.dispatcher.drain();
+
+        Assert.assertEquals(1, fixture.events.authorityResults.size());
+        Assert.assertTrue("JOIN must be handled by LocalRoomAuthority on the game thread",
+                fixture.events.authorityResults.get(0).isAccepted());
+        Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
+        Assert.assertEquals(1, fixture.adapter.getPeerCount());
+        Assert.assertTrue(fixture.connections.isOpen("socket-a"));
+
+        NetworkMessage rawReady = new NetworkMessage(MessageType.READY, "{\"ready\":true}");
+        rawReady.senderId = "guest-transport-a";
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", rawReady));
+        fixture.dispatcher.drain();
+
+        Assert.assertFalse("raw gameplay must never reach authority", fixture.authority.isCurrentSession(session));
+        Assert.assertTrue("only the offending socket must be closed",
+                fixture.connections.isClosed("socket-a"));
+        Assert.assertEquals("LOCAL_ROOM_UNSIGNED_GAMEPLAY_FRAME_REJECTED",
+                fixture.events.lastRejectedReason);
+        Assert.assertEquals(1, fixture.events.disconnections.size());
+        Assert.assertTrue("an explicit authenticated-session disconnect is accepted by the authority",
+                fixture.events.disconnections.get(0).isAccepted());
+        Assert.assertEquals(0, fixture.adapter.getPeerCount());
+        Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
+    }
+
+    @Test
+    public void invalidProofClosesOnlyThatPeerAndCancelsItsPendingChallenge() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+        fixture.connect("socket-b", "guest-transport-b");
+
+        LocalRoomAuthority.InviteChallenge challenge =
+                LocalRoomPeerAuthenticationProtocol.parseChallengeMessage(
+                        fixture.connections.lastSent("socket-a"), "host-transport");
+        Assert.assertNotNull(challenge);
+        NetworkMessage invalidProof = LocalRoomPeerAuthenticationProtocol.createProofMessage(
+                challenge, fixture.ticket + "wrong", "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", invalidProof));
+        fixture.dispatcher.drain();
+
+        Assert.assertTrue(fixture.connections.isClosed("socket-a"));
+        Assert.assertTrue(fixture.connections.isOpen("socket-b"));
+        Assert.assertEquals(1, fixture.adapter.getPeerCount());
+        Assert.assertEquals("LOCAL_ROOM_PEER_AUTHENTICATION_FAILED",
+                fixture.events.lastRejectedReason);
+
+        fixture.connections.reopen("socket-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerConnected(
+                "socket-a", "guest-transport-a"));
+        fixture.dispatcher.drain();
+        Assert.assertTrue("failed authentication must release its socket challenge",
+                fixture.connections.countSent("socket-a", MessageType.ROOM_AUTH_CHALLENGE) == 2);
+        Assert.assertTrue(fixture.connections.isOpen("socket-b"));
+        Assert.assertEquals(2, fixture.adapter.getPeerCount());
+    }
+
+    @Test
+    public void closeRevokesAllBoundSessionsAndClosesTheirSockets() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+        LocalRoomAuthority.InviteChallenge challenge =
+                LocalRoomPeerAuthenticationProtocol.parseChallengeMessage(
+                        fixture.connections.lastSent("socket-a"), "host-transport");
+        NetworkMessage proof = LocalRoomPeerAuthenticationProtocol.createProofMessage(
+                challenge, fixture.ticket, "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", proof));
+        fixture.dispatcher.drain();
+
+        LocalRoomAuthority.Session session = fixture.events.authenticatedSession;
+        Assert.assertNotNull(session);
+        fixture.adapter.close();
+
+        Assert.assertTrue(fixture.connections.isClosed("socket-a"));
+        Assert.assertFalse(fixture.authority.isCurrentSession(session));
+        Assert.assertEquals(0, fixture.adapter.getPeerCount());
+        Assert.assertEquals("LOCAL_ROOM_PEER_ADAPTER_CLOSED",
+                fixture.events.lastRejectedReason);
+    }
+
+    @Test
+    public void mismatchedDisconnectClaimStillRevokesTheBoundAuthoritySession() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+        LocalRoomAuthority.InviteChallenge challenge =
+                LocalRoomPeerAuthenticationProtocol.parseChallengeMessage(
+                        fixture.connections.lastSent("socket-a"), "host-transport");
+        NetworkMessage proof = LocalRoomPeerAuthenticationProtocol.createProofMessage(
+                challenge, fixture.ticket, "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", proof));
+        fixture.dispatcher.drain();
+
+        LocalRoomAuthority.Session session = fixture.events.authenticatedSession;
+        Assert.assertNotNull(session);
+        fixture.fromWorker(() -> fixture.adapter.onPeerDisconnected(
+                "socket-a", "different-transport-claim"));
+        fixture.dispatcher.drain();
+
+        Assert.assertFalse("disconnect identity mismatch must not leak authority sessions",
+                fixture.authority.isCurrentSession(session));
+        Assert.assertTrue(fixture.connections.isClosed("socket-a"));
+        Assert.assertEquals("LOCAL_ROOM_PEER_DISCONNECT_ID_MISMATCH",
+                fixture.events.lastRejectedReason);
+        Assert.assertEquals(0, fixture.adapter.getPeerCount());
+    }
+
+    @Test
+    public void dispatcherFailureClosesPeerWithoutRunningAuthorityWorkOnWorker() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.dispatcher.accepting = false;
+        fixture.connections.open("socket-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerConnected(
+                "socket-a", "guest-transport-a"));
+
+        Assert.assertTrue(fixture.connections.isClosed("socket-a"));
+        Assert.assertEquals(0, fixture.adapter.getPeerCount());
+        Assert.assertNull(fixture.events.authenticatedSession);
+    }
+
+    @Test
+    public void pendingChallengeCannotBeDuplicatedButCanBeCancelledForSameSocket() {
+        Fixture fixture = new Fixture();
+        LocalRoomAuthority.InviteChallenge first =
+                fixture.authority.beginPeerAuthentication("duplicate-socket");
+
+        try {
+            fixture.authority.beginPeerAuthentication("duplicate-socket");
+            Assert.fail("a socket must never own two pending challenges");
+        } catch (IllegalStateException expected) {
+            Assert.assertEquals("ROOM_CONNECTION_CHALLENGE_PENDING", expected.getMessage());
+        }
+
+        Assert.assertTrue(fixture.authority.cancelPeerAuthentication(first));
+        Assert.assertFalse("a cancelled challenge cannot be cancelled twice",
+                fixture.authority.cancelPeerAuthentication(first));
+        Assert.assertNotNull("the same socket can retry after cancellation",
+                fixture.authority.beginPeerAuthentication("duplicate-socket"));
+    }
+
+    private static final class Fixture {
+        final Thread owner = Thread.currentThread();
+        final TestDispatcher dispatcher = new TestDispatcher(owner);
+        final FakeConnectionControl connections = new FakeConnectionControl();
+        final RecordingEvents events = new RecordingEvents(owner);
+        final FakeNativePort nativePort = new FakeNativePort(dispatcher);
+        final LocalRoomAuthority authority = new LocalRoomAuthority(
+                "host-player", "host-connection", nativePort);
+        final LANLocalRoomAuthorityPeerListener adapter =
+                new LANLocalRoomAuthorityPeerListener(authority, connections,
+                        "host-transport", dispatcher, events);
+        String ticket;
+
+        void createRoom() {
+            NetworkMessage create = new NetworkMessage(
+                    MessageType.CREATE_ROOM, "{\"gameMode\":\"COOP_DUNGEON\"}");
+            create.senderId = "untrusted-transport-label";
+            create.requestId = "host-create-room";
+            LocalRoomAuthority.Result result = authority.handle(authority.getHostSession(), create);
+            Assert.assertTrue(result.getErrorCode(), result.isAccepted());
+            ticket = authority.createInvitation(authority.getHostSession());
+        }
+
+        void connect(String connectionId, String transportPlayerId) throws Exception {
+            connections.open(connectionId);
+            fromWorker(() -> adapter.onPeerConnected(connectionId, transportPlayerId));
+            dispatcher.drain();
+            NetworkMessage challenge = connections.lastSent(connectionId);
+            Assert.assertNotNull(challenge);
+            Assert.assertEquals(MessageType.ROOM_AUTH_CHALLENGE, challenge.messageType);
+        }
+
+        void fromWorker(Runnable runnable) throws Exception {
+            Thread worker = new Thread(runnable, "lan-peer-callback-test");
+            worker.start();
+            worker.join(5000L);
+            Assert.assertFalse("peer callback worker did not finish", worker.isAlive());
+        }
+    }
+
+    private static final class TestDispatcher
+            implements LANLocalRoomAuthorityPeerListener.GameThreadDispatcher {
+        private final Thread owner;
+        private final Queue<Runnable> queue = new ArrayDeque<>();
+        volatile boolean accepting = true;
+
+        TestDispatcher(Thread owner) { this.owner = owner; }
+
+        @Override public boolean isOnGameThread() { return Thread.currentThread() == owner; }
+
+        @Override
+        public synchronized boolean post(Runnable task) {
+            if (!accepting || task == null) return false;
+            queue.offer(task);
+            return true;
+        }
+
+        void drain() {
+            Assert.assertTrue(isOnGameThread());
+            while (true) {
+                Runnable task;
+                synchronized (this) { task = queue.poll(); }
+                if (task == null) return;
+                task.run();
+            }
+        }
+    }
+
+    private static final class FakeConnectionControl
+            implements LANLocalRoomAuthorityPeerListener.ConnectionControl {
+        private final Map<String, List<NetworkMessage>> sent = new HashMap<>();
+        private final Set<String> open = new HashSet<>();
+        private final Set<String> closed = new HashSet<>();
+
+        synchronized void open(String connectionId) {
+            open.add(connectionId);
+            closed.remove(connectionId);
+            sent.computeIfAbsent(connectionId, key -> new ArrayList<>());
+        }
+
+        synchronized void reopen(String connectionId) { open(connectionId); }
+        synchronized boolean isOpen(String connectionId) { return open.contains(connectionId); }
+        synchronized boolean isClosed(String connectionId) { return closed.contains(connectionId); }
+
+        synchronized NetworkMessage lastSent(String connectionId) {
+            List<NetworkMessage> messages = sent.get(connectionId);
+            return messages == null || messages.isEmpty() ? null : messages.get(messages.size() - 1);
+        }
+
+        synchronized int countSent(String connectionId, MessageType type) {
+            List<NetworkMessage> messages = sent.get(connectionId);
+            if (messages == null) return 0;
+            int count = 0;
+            for (NetworkMessage message : messages) if (message.messageType == type) count++;
+            return count;
+        }
+
+        @Override
+        public synchronized boolean sendToConnectionId(String connectionId, NetworkMessage message) {
+            if (!open.contains(connectionId) || closed.contains(connectionId) || message == null) return false;
+            sent.computeIfAbsent(connectionId, key -> new ArrayList<>()).add(message);
+            return true;
+        }
+
+        @Override
+        public synchronized boolean disconnectPeerConnectionId(String connectionId) {
+            if (!open.remove(connectionId)) return false;
+            closed.add(connectionId);
+            return true;
+        }
+    }
+
+    private static final class RecordingEvents
+            implements LANLocalRoomAuthorityPeerListener.EventHandler {
+        private final Thread owner;
+        boolean allCallbacksOnGameThread = true;
+        LocalRoomAuthority.Session authenticatedSession;
+        final List<LocalRoomAuthority.Result> authorityResults = new ArrayList<>();
+        final List<LocalRoomAuthority.Result> disconnections = new ArrayList<>();
+        String lastRejectedReason;
+
+        RecordingEvents(Thread owner) { this.owner = owner; }
+
+        private void checkThread() {
+            allCallbacksOnGameThread &= Thread.currentThread() == owner;
+        }
+
+        @Override
+        public void onPeerAuthenticated(String connectionId, String transportPlayerId,
+                                        LocalRoomAuthority.Session session) {
+            checkThread();
+            authenticatedSession = session;
+        }
+
+        @Override
+        public void onAuthorityResult(String connectionId, String transportPlayerId,
+                                      LocalRoomAuthority.Session session,
+                                      LocalRoomAuthority.Result result) {
+            checkThread();
+            authorityResults.add(result);
+        }
+
+        @Override
+        public void onPeerDisconnected(String connectionId, String transportPlayerId,
+                                       LocalRoomAuthority.Session session,
+                                       LocalRoomAuthority.Result result) {
+            checkThread();
+            if (result != null) disconnections.add(result);
+        }
+
+        @Override
+        public void onPeerRejected(String connectionId, String transportPlayerId, String reason) {
+            checkThread();
+            lastRejectedReason = reason;
+        }
+    }
+
+    private static final class FakeNativePort
+            implements LocalRoomAuthority.NativeRoomAuthorityPort {
+        private final TestDispatcher dispatcher;
+        private LocalRoomAuthority.WorldState world = new LocalRoomAuthority.WorldState(
+                1234L, 7L, 1, 0, true, null, -1L, false, false);
+
+        FakeNativePort(TestDispatcher dispatcher) { this.dispatcher = dispatcher; }
+
+        @Override public boolean isOnGameThread() { return dispatcher.isOnGameThread(); }
+        @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
+        @Override public boolean supportsGameMode(String gameMode) {
+            return "COOP_DUNGEON".equals(gameMode);
+        }
+
+        @Override
+        public boolean claimInitialPublisher(String playerId, long seed, long sequence) {
+            if (world.publisherPlayerId != null || world.seed != seed || world.sequence != sequence) return false;
+            world = new LocalRoomAuthority.WorldState(seed, sequence, world.depth, world.branch,
+                    world.completeSnapshot, playerId, 1L, true, world.transitionPending);
+            return true;
+        }
+
+        @Override
+        public LocalRoomAuthority.ValidatedHeroState validateReadyProof(
+                String playerId, String className, String heroStateJson,
+                long expectedSeed, long expectedSequence) {
+            return null;
+        }
+
+        @Override
+        public boolean canStartMatch(String gameMode, long seed, long sequence,
+                                     List<LocalRoomAuthority.MemberView> roster) {
+            return false;
+        }
+
+        @Override public NetworkMessage buildCurrentSnapshotMessage() { return null; }
+
+        @Override
+        public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
+                String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
+            if (expectedSeed != world.seed || expectedSequence != world.sequence) return null;
+            return new LocalRoomAuthority.PlayerLeaveCommit(world, null, null, null, true);
+        }
+
+        @Override
+        public LocalRoomAuthority.PublisherDisconnectCommit commitPublisherDisconnect(
+                String disconnectedPlayerId, long expectedSeed, long expectedSequence,
+                long expectedPublisherTerm, boolean roomOwnerDisconnected,
+                boolean lobby, boolean inMatch) {
+            return null;
+        }
+    }
+}

@@ -692,6 +692,25 @@ public class LANTransport implements NetworkTransport {
     }
 
     /**
+     * Closes exactly one accepted peer socket by the host-generated connection identity.
+     * The guest HELLO player id is deliberately not accepted as a close selector.
+     */
+    public boolean disconnectPeerConnectionId(String connectionId) {
+        if (!isServer || connectionId == null || connectionId.trim().isEmpty()) return false;
+        ClientHandler target = null;
+        for (ClientHandler candidate : connectedClients.values()) {
+            if (connectionId.equals(candidate.connectionId)) {
+                target = candidate;
+                break;
+            }
+        }
+        if (target == null) return false;
+        connectedClients.remove(target.playerId, target);
+        target.close();
+        return true;
+    }
+
+    /**
      * Delivers one message using the host-generated socket connection identity. Room adapters
      * should prefer this over the guest-claimed HELLO player id after binding an authenticated
      * LocalRoomAuthority.Session to the same connection id. This is still only a transport

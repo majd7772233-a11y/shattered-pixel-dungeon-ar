@@ -392,9 +392,23 @@ public final class LocalRoomAuthority {
         String challengeId = UUID.randomUUID().toString();
         String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32));
         InviteChallenge challenge = new InviteChallenge(authorityId, connectionId, challengeId, nonce);
+        for (PendingChallenge pending : challengesById.values()) {
+            if (connectionId.equals(pending.challenge.getConnectionId())) {
+                throw new IllegalStateException("ROOM_CONNECTION_CHALLENGE_PENDING");
+            }
+        }
         challengesById.put(challengeId, new PendingChallenge(challenge,
                 System.currentTimeMillis() + CHALLENGE_TTL_MS));
         return challenge;
+    }
+
+    /** Cancels only the exact still-pending challenge for a peer that closed before authentication. */
+    synchronized boolean cancelPeerAuthentication(InviteChallenge challenge) {
+        if (challenge == null) return false;
+        PendingChallenge pending = challengesById.get(challenge.challengeId);
+        if (pending == null || !sameChallenge(pending.challenge, challenge)) return false;
+        challengesById.remove(challenge.challengeId);
+        return true;
     }
 
     /** Guest-side helper. Only an HMAC proof is sent; the invitation ticket is not. */

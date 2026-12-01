@@ -159,6 +159,15 @@ public class LANTransportTest {
                     firstCallback.messages.poll(250, TimeUnit.MILLISECONDS));
             Assert.assertFalse("unknown host connection id must fail closed",
                     host.sendToConnectionId(java.util.UUID.randomUUID().toString(), privateState));
+            Assert.assertTrue("targeted close must find the intended socket",
+                    host.disconnectPeerConnectionId(secondConnectionId));
+            Assert.assertTrue("selected peer did not observe socket closure",
+                    secondCallback.disconnected.await(5, TimeUnit.SECONDS));
+            Assert.assertTrue("other host peers must remain connected", host.isConnected());
+            Assert.assertTrue(host.getConnectedPlayerIds().contains("connection-first"));
+            Assert.assertFalse(host.getConnectedPlayerIds().contains("connection-second"));
+            Assert.assertFalse("unknown socket close must fail closed",
+                    host.disconnectPeerConnectionId(java.util.UUID.randomUUID().toString()));
         } finally {
             first.disconnect();
             second.disconnect();

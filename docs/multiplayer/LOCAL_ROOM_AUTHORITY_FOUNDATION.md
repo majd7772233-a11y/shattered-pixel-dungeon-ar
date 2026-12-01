@@ -274,3 +274,33 @@ This is still a codec and transport-allowlist slice only:
 - Build-only evidence: no install, emulator/ADB, physical-device, real LAN multiplayer, Worker deploy or live hosted-room test.
 
 Batch 4 and Phases 15/20 remain OPEN. This slice does not make LAN/Bluetooth playable.
+## 10. Addendum - 2026-12-01 - host LAN PeerListener authority adapter
+
+LANLocalRoomAuthorityPeerListener now provides a host-side adapter from LANTransport.PeerListener to LocalRoomAuthority. Install it before starting the server. It owns a game-thread-confined connectionId -> PeerState map and binds each authenticated Session to the exact host-generated socket connection ID.
+
+### Thread and peer lifecycle
+
+- LAN callbacks run on ClientHandler worker threads. The adapter posts every connect/message/disconnect event through a GameThreadDispatcher; the production dispatcher uses Game.runOnRenderThread, and each dispatched task verifies the render-thread predicate before touching authority state.
+- Native authority command handling (LocalRoomAuthority.handle) and Session disconnect (LocalRoomAuthority.disconnect) run only on that game/render thread. The peer map and event callbacks are also confined there.
+- A newly connected socket receives one host-generated connection-bound challenge. Before authentication, only ROOM_AUTH_RESPONSE is admitted. A valid one-use invitation proof creates a Session bound to that exact connection and sends the HMAC-authenticated ROOM_AUTH_ACCEPTED response.
+- After authentication, only ROOM_AUTHENTICATED_FRAME is admitted. The adapter verifies the signed inner command, transport HELLO label, connection ID and active Session before passing it to LocalRoomAuthority.handle. Raw ACTION/READY/CHAT/etc. are rejected before reaching authority handling.
+- A malformed proof, raw command, bad frame, identity mismatch, dispatch failure or delivery failure closes only the selected socket. Rejection removes its map entry and revokes any Session. A pending challenge is cancelled if the peer closes before authentication.
+- Closing the adapter on the game thread revokes all owned Sessions and closes all owned sockets. LANTransport.disconnectPeerConnectionId removes that peer from the routable connected-client map immediately, then closes the socket; the ClientHandler disconnect callback completes asynchronously.
+- LocalRoomAuthority now prevents more than one pending challenge for a single connection and can cancel only the exact challenge that is still pending.
+
+### Explicit integration boundary
+
+This is a production-capable host PeerListener adapter, but it is NOT wired into MultiplayerSetupScene or MultiplayerManager yet. A caller must still create the Native authority, create and distribute the invitation out-of-band, install the listener before starting LANTransport, connect the host's local commands through LocalRoomAuthorityCommandPort, and implement an EventHandler that routes accepted authority Results. The EventHandler receives Delivery objects, but this slice deliberately does not send them as raw or unsigned gameplay messages.
+
+The guest side still needs a production state holder for the invitation ticket/session key, challenge response and signed command creation, plus authenticated host-to-guest Delivery/event framing and verification. There is no invitation UI, host/guest SetupScene lifecycle, RemoteHero materialization, Native leave/publisher recovery, or two-client playable match. Do not treat this adapter as completing Batch 4 or Phases 15/20.
+
+### Verification - 2026-12-01
+
+- Forced full Core rerun: gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1 - BUILD SUCCESSFUL; 38 JUnit XML reports, 352 tests, 0 failures, 0 errors, 0 skipped.
+- LANLocalRoomAuthorityPeerListenerTest: 6/6 (background callback dispatch, complete challenge/proof/accepted handshake, connection-bound Session identity, signed JOIN_ROOM, raw READY rejection, selected-socket closure, challenge cancellation/retry, mismatched disconnect cleanup, dispatcher failure and adapter-wide close).
+- LANTransportTest: 13/13 including selected peer socket close while a second peer remains connected.
+- LocalRoomAuthorityTest: 15/15; LocalRoomPeerAuthenticationProtocolTest: 3/3.
+- Android :android:assembleDebug --no-daemon --console=plain --max-workers=1 - BUILD SUCCESSFUL; 46 actionable tasks (7 executed, 39 up-to-date). APK: android/build/outputs/apk/debug/android-debug.apk, 37,148,535 bytes, SHA-256 CAF923B6CDEB3BE3F16F14A31882AD040826F1DE6FB8241EC57C9B24F1C14F86.
+- Build-only evidence: no install, emulator/ADB, physical-device, live LAN/Bluetooth match, Worker deployment or hosted smoke test.
+
+Batch 4 and Phases 15/20 remain OPEN.

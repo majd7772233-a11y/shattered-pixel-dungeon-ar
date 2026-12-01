@@ -256,3 +256,11 @@ Phase 20 lobby/world-sync/readiness remains open. Phase 21-A does not claim a vi
 - Full forced Core run: 346 tests / 37 JUnit reports / 0 failures / 0 errors / 0 skipped. Android Debug build passed. APK 37,145,027 bytes, SHA-256 193FCFDDC5711ECEFEE1B0A183234DBA637041E876CD5B1D2FE57309D4470ACE.
 - This is not production LAN integration: no PeerListener-to-Session map, SetupScene bootstrap, render-thread handoff, raw-message rejection, outbound authenticated Delivery envelope, invitation UI or actual multiplayer match. Batch 4 and Phases 15/20 remain OPEN. No device test or deployment.
 - Code/docs commit: 96a8e354c669439d5b041dba957f523ffccf67f7 (Add local room peer authentication wire codec). Branch was ahead 38 immediately after this commit; the following checkpoint-doc commit is separate.
+## 2026-12-01 - Host LAN PeerListener adapter checkpoint
+
+- Added LANLocalRoomAuthorityPeerListener, a host-side LANTransport.PeerListener adapter with a connectionId-bound Session map.
+- ClientHandler callbacks are marshalled to the SPD render thread. Authority handle/disconnect, the peer map and callbacks are game-thread confined.
+- Unauthenticated peers may only send invitation proofs; authenticated peers may only send HMAC-wrapped authority commands. Raw legacy gameplay frames are rejected before authority handling. Disconnect/invalid proof/unsigned command closes only the affected socket and revokes or cancels its authority state.
+- Added exact per-socket close support to LANTransport and duplicate pending-challenge protection/cancellation to LocalRoomAuthority.
+- Full forced Core rerun: 352 tests / 38 JUnit reports / 0 failures / 0 errors / 0 skipped. Adapter tests 6/6; LANTransportTest 13/13. Android Debug build passed. APK 37,148,535 bytes; SHA-256 CAF923B6CDEB3BE3F16F14A31882AD040826F1DE6FB8241EC57C9B24F1C14F86.
+- Not wired into SetupScene or Manager. No invitation distribution UI, guest auth lifecycle, host-to-guest signed Delivery/event channel, Delivery routing, RemoteHero creation, transactional leave/handoff or playable LAN session. Batch 4 and Phases 15/20 remain OPEN. Build only; no device test or deployment.
