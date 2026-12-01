@@ -226,6 +226,46 @@ public class LANTransportTest {
             Assert.assertNotNull("peer listener must receive guest commands", receivedReady);
             Assert.assertEquals(MessageType.READY, receivedReady.messageType);
             Assert.assertEquals(connectionId, messageConnectionId.get());
+            NetworkMessage authResponse = new NetworkMessage(
+                    MessageType.ROOM_AUTH_RESPONSE, "{\"proof\":\"transport-test-proof\"}");
+            authResponse.senderId = "claimed-guest-id";
+            guest.send(authResponse);
+            NetworkMessage receivedAuthResponse = peerMessages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("LAN host must pass invitation proof frames to the peer listener",
+                    receivedAuthResponse);
+            Assert.assertEquals(MessageType.ROOM_AUTH_RESPONSE, receivedAuthResponse.messageType);
+            Assert.assertEquals(connectionId, messageConnectionId.get());
+
+            NetworkMessage authenticatedFrame = new NetworkMessage(
+                    MessageType.ROOM_AUTHENTICATED_FRAME,
+                    "{\"messageJson\":\"{}\",\"authenticationTag\":\"test-tag\"}");
+            authenticatedFrame.senderId = "claimed-guest-id";
+            guest.send(authenticatedFrame);
+            NetworkMessage receivedAuthenticatedFrame = peerMessages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("LAN host must pass signed command envelopes to the peer listener",
+                    receivedAuthenticatedFrame);
+            Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_FRAME,
+                    receivedAuthenticatedFrame.messageType);
+            Assert.assertEquals(connectionId, messageConnectionId.get());
+
+            NetworkMessage challenge = new NetworkMessage(MessageType.ROOM_AUTH_CHALLENGE,
+                    "{\"authorityId\":\"authority\"}");
+            challenge.senderId = "peer-host";
+            Assert.assertTrue(host.sendToConnectionId(connectionId, challenge));
+            NetworkMessage receivedChallenge = guestCallback.messages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("LAN guest must accept the host challenge message",
+                    receivedChallenge);
+            Assert.assertEquals(MessageType.ROOM_AUTH_CHALLENGE, receivedChallenge.messageType);
+
+            NetworkMessage accepted = new NetworkMessage(MessageType.ROOM_AUTH_ACCEPTED,
+                    "{\"playerId\":\"authority-player\"}");
+            accepted.senderId = "peer-host";
+            Assert.assertTrue(host.sendToConnectionId(connectionId, accepted));
+            NetworkMessage receivedAccepted = guestCallback.messages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("LAN guest must accept the authenticated-session receipt",
+                    receivedAccepted);
+            Assert.assertEquals(MessageType.ROOM_AUTH_ACCEPTED, receivedAccepted.messageType);
+
 
             NetworkMessage leave = new NetworkMessage(MessageType.LEAVE, "{}");
             leave.senderId = "claimed-guest-id";

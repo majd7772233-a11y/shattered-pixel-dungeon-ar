@@ -1353,3 +1353,12 @@ A stage is complete only when all moved source is accounted for, no original beh
 - Added synchronized CREATE/JOIN idempotency guard and host/guest regressions, resource-bundle/source-reference contract tests, and a wider 10-point geometry matrix.
 - Latest full local evidence: Gradle BUILD SUCCESSFUL, 58 actionable tasks (2 executed, 56 up-to-date); 31 XML reports / 302 Core tests / 0 failures/errors/skips; EN/AR 181-key parity; APK 37,086,479 bytes, SHA-256 334F01F021957A18B40DB56E8E17F77E50D51A5AEAEA9043898763345507518B.
 - No current-revision device/emulator rendering, live Worker room, LAN/Bluetooth pairing or physical two-device match was performed. Phase 21-B and parent Phase 21 remain OPEN; Phase 20 remains OPEN and LAN/Bluetooth remain transport-only.
+## 2026-12-01 - Batch 4 continuation: local peer-authentication wire codec
+
+A strict LocalRoomPeerAuthenticationProtocol codec now exists above the current LAN transport seam. It carries the host-generated connection-bound challenge, a one-use invitation HMAC proof (never the ticket), a host-authenticated acceptance containing the authority-assigned guest ID, and signed guest-to-host authority command frames. LANTransport allows the corresponding client proof/command messages and host challenge/acceptance messages through the existing TCP framing; localhost TCP tests exercise all four message types.
+
+The codec verifies that the actual host socket ID matches the challenge/Session, keeps the transport HELLO label separate from the authority identity, validates exact bounded JSON payloads and verifies HMACs before yielding inner commands. It does not encrypt traffic.
+
+Still open: production PeerListener adapter and connection-to-Session map; SetupScene host/guest bootstrap and render-thread dispatch; raw unauthenticated gameplay command rejection; authenticated host-to-guest Delivery/event frames; invitation distribution; guest ID rebinding; RemoteHero materialization; native leave/publisher transactions; actual two-client match. LAN/Bluetooth are not playable from this slice. Batch 4 and Phases 15/20 remain OPEN.
+
+Verification: forced Core suite 346/346, 37 reports, zero failure/error/skip; Android assembleDebug successful (46 tasks, 5 executed). APK 37,145,027 bytes, SHA-256 193FCFDDC5711ECEFEE1B0A183234DBA637041E876CD5B1D2FE57309D4470ACE. No emulator, ADB, physical-device, deployment or live LAN test.

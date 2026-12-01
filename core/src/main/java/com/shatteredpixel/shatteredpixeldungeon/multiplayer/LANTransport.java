@@ -575,7 +575,9 @@ public class LANTransport implements NetworkTransport {
     }
 
     private static boolean isAllowedClientMessage(MessageType type) {
-        return type == MessageType.ACTION || type == MessageType.LEVEL_DATA
+        return type == MessageType.ROOM_AUTH_RESPONSE
+                || type == MessageType.ROOM_AUTHENTICATED_FRAME
+                || type == MessageType.ACTION || type == MessageType.LEVEL_DATA
                 || type == MessageType.LEVEL_READY || type == MessageType.RESYNC
                 || type == MessageType.RECONNECT || type == MessageType.READY
                 || type == MessageType.PING || type == MessageType.CHAT
@@ -583,6 +585,8 @@ public class LANTransport implements NetworkTransport {
     }
 
     private static boolean isValidServerMessage(MessageType type) {
+        if (type == MessageType.ROOM_AUTH_CHALLENGE
+                || type == MessageType.ROOM_AUTH_ACCEPTED) return true;
         switch (type) {
             case ROOM_STATE:
             case PLAYER_JOINED:

@@ -237,3 +237,40 @@ Fail-closed limits remain intentional: no remote-Hero is fabricated; a guest wit
 - Android Debug: `:android:assembleDebug` — **BUILD SUCCESSFUL**; 46 actionable tasks (5 executed, 41 up-to-date). APK `android/build/outputs/apk/debug/android-debug.apk`, **37,141,703 bytes**, SHA-256 `772AA5752B3B3942815D28A7A690DDEB7775FE47DDDFF83D4A8A90A9B5EBF737`. This is build evidence only; no APK installation, emulator/ADB or physical-device run was performed.
 
 Batch 4 and Phases 15/20 remain OPEN. No push, PR, merge, deployment or exact-head CI is claimed.
+
+## 9. Addendum - 2026-12-01 - local peer-authentication wire codec
+
+A transport-facing codec now exists in core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomPeerAuthenticationProtocol.java. It maps the existing LocalRoomAuthority invitation/challenge/session primitives onto strict local TCP messages; it does not install an authority or admit peers by itself.
+
+### Wire handshake and identity rules
+
+1. The host creates ROOM_AUTH_CHALLENGE from the pending challenge for the host-generated socket connection ID. The payload is limited to authorityId, connectionId, challengeId and nonce.
+2. The guest answers with ROOM_AUTH_RESPONSE. Its payload carries the same challenge context plus the HMAC proof. The invitation ticket is never serialized or sent over TCP.
+3. The host-side adapter must pass the callback's actual connectionId into parseProofMessage(...). The parser rejects a challenge whose embedded connection ID differs from that socket, and checks the legacy transport HELLO label separately. That HELLO label remains untrusted.
+4. After LocalRoomAuthority.authenticatePeer(...) consumes the one-use invitation, the authority-generated Session.playerId is sent in ROOM_AUTH_ACCEPTED. The acceptance contains an HMAC made with the invitation-derived session key; the guest verifies it with the ticket and challenge before trusting the assigned ID. A forged host label or wrong ticket does not establish identity.
+5. Guest-to-host room commands use ROOM_AUTHENTICATED_FRAME. The outer senderId remains the HELLO transport label so the existing TCP reader can dispatch the frame; the nested command keeps the authority-assigned player ID and is HMAC-protected. unwrapAuthenticatedCommand(...) requires the same actual socket connection ID, the current Session, an allowed authority command type and a valid frame MAC.
+
+The codec rejects non-exact JSON objects (missing, duplicate, unknown or non-string fields), malformed IDs, wrong message types, invalid control-envelope metadata and oversized payloads. Authentication tags are length-checked; acceptance MAC comparison is constant-time. HMAC provides integrity and proof of possession, not encryption or traffic confidentiality.
+
+### Transport boundary and remaining integration
+
+MessageType now defines ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED and ROOM_AUTHENTICATED_FRAME. LANTransport's inbound allowlist passes the guest proof and authenticated-command wrapper to its existing PeerListener; the guest-side allowlist accepts the host challenge and signed acceptance. A localhost TCP regression exercises those four message types through the actual transport reader/writer.
+
+This is still a codec and transport-allowlist slice only:
+- No production LANTransport.PeerListener adapter currently owns a LocalRoomAuthority instance or maps each host-generated socket ID to exactly one authenticated Session.
+- No SetupScene host/guest bootstrap, invitation display/share UX or guest player-ID rebinding is connected.
+- LANTransport still retains its pre-existing raw gameplay message allowlist. A future authority adapter must reject unauthenticated gameplay commands and admit only correctly unwrapped commands before calling LocalRoomAuthority; this slice does not silently make those legacy messages safe.
+- Only guest-to-host command-frame verification is implemented. An authenticated host-to-guest Delivery/event envelope and its guest-side verification are still required; the server-to-client allowlist deliberately does not pass ROOM_AUTHENTICATED_FRAME yet.
+- Listener callbacks remain worker-thread callbacks; a production adapter must marshal authority/native operations onto the SPD game/render thread.
+- Invitation distribution remains out-of-band and is not implemented. The TCP connection is not encrypted.
+
+### Verification - 2026-12-01
+
+- Forced full Core rerun: gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1 - BUILD SUCCESSFUL, 37 JUnit XML reports, 346 tests, 0 failures, 0 errors, 0 skipped.
+- LocalRoomPeerAuthenticationProtocolTest: 3/3 (ticket omitted from wire, wrong-socket rejection, one-use ticket, signed host acceptance, wrong-secret rejection, HMAC tamper rejection, stale Session rejection and strict-schema rejection).
+- LANTransportTest: 13/13, including actual localhost TCP passage of challenge/proof/acceptance/authenticated-frame message types.
+- NetworkProtocolParityTest: 20/20; RoomAuthorityContractParityTest: 3/3.
+- Android :android:assembleDebug --no-daemon --console=plain --max-workers=1 - BUILD SUCCESSFUL, 46 actionable tasks (5 executed, 41 up-to-date). APK: android/build/outputs/apk/debug/android-debug.apk, 37,145,027 bytes, SHA-256 193FCFDDC5711ECEFEE1B0A183234DBA637041E876CD5B1D2FE57309D4470ACE.
+- Build-only evidence: no install, emulator/ADB, physical-device, real LAN multiplayer, Worker deploy or live hosted-room test.
+
+Batch 4 and Phases 15/20 remain OPEN. This slice does not make LAN/Bluetooth playable.

@@ -3,6 +3,10 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 public enum MessageType {
     HELLO,
     SESSION,
+    ROOM_AUTH_CHALLENGE,
+    ROOM_AUTH_RESPONSE,
+    ROOM_AUTH_ACCEPTED,
+    ROOM_AUTHENTICATED_FRAME,
     CREATE_ROOM,
     JOIN_ROOM,
     ROOM_STATE,

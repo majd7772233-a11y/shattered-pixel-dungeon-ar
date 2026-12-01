@@ -248,3 +248,10 @@ The parent Phase 19 remains open; Survival is recognized for legacy recovery but
 - Phase 21-B: not started; owns emulator-visible Arabic/English layout, safe-inset/touch/modal acceptance, navigation/back/cancel/leave cleanup, accessibility/focus and stale-placeholder review.
 
 Phase 20 lobby/world-sync/readiness remains open. Phase 21-A does not claim a visually accepted lobby or complete the parent Phase 21.
+## 2026-12-01 - Batch 4 local peer-authentication codec checkpoint
+
+- Added LocalRoomPeerAuthenticationProtocol: strict challenge/proof/accepted wire messages and guest-to-host authenticated command envelopes, using the existing one-use invitation and HMAC Session primitives.
+- The ticket stays off the wire. The proof and accepted identity are connection/challenge-bound; host acceptance is authenticated with the invitation-derived key. Inner gameplay sender identity is the authority-generated Session ID; the outer LAN sender remains only the transport HELLO label.
+- Extended the LAN TCP message allowlists and socket regression coverage for challenge, proof, accepted identity and authenticated command envelopes.
+- Full forced Core run: 346 tests / 37 JUnit reports / 0 failures / 0 errors / 0 skipped. Android Debug build passed. APK 37,145,027 bytes, SHA-256 193FCFDDC5711ECEFEE1B0A183234DBA637041E876CD5B1D2FE57309D4470ACE.
+- This is not production LAN integration: no PeerListener-to-Session map, SetupScene bootstrap, render-thread handoff, raw-message rejection, outbound authenticated Delivery envelope, invitation UI or actual multiplayer match. Batch 4 and Phases 15/20 remain OPEN. No device test or deployment.
