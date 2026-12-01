@@ -40,7 +40,8 @@ gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multipla
 
 - `LANTransportTest`: 12/12, zero failures/errors/skips.
 - `MultiplayerConnectionFlowTest`: 7/7, zero failures/errors/skips.
-- Gradle: BUILD SUCCESSFUL; compilation and tests executed (not UP-TO-DATE).
+- Full forced Core suite: 332 tests across 35 JUnit XML reports; zero failures/errors/skips.
+- Gradle: BUILD SUCCESSFUL; compilation and all Core tests executed (not UP-TO-DATE).
 - `git diff --check`: PASS after whitespace normalization.
 
 ## Explicitly not complete
