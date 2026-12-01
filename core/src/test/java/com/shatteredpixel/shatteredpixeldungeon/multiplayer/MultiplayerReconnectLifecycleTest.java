@@ -841,6 +841,48 @@ public class MultiplayerReconnectLifecycleTest {
     }
 
     @Test
+    public void authoritativeRoomStateSeedIsAdoptedWhenSessionHandshakeHasNoSeed() {
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/seed-adoption/websocket",
+                "room-owner", transport, true);
+        long previousSeed = Dungeon.seed;
+        try {
+            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                    "{\"playerId\":\"room-owner\",\"sessionToken\":\"seed-session-token-0001\","
+                            + "\"sequence\":0,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
+            manager.applyRoomState(roomStateForCreatedRoom("COOP_DUNGEON", "room-owner"));
+            Assert.assertNull(manager.getRoomLifecycleError());
+            Dungeon.seed = -1L;
+            manager.applyAuthoritativeSeed();
+            Assert.assertEquals("ROOM_STATE supplies the shared seed when SESSION omitted it", 12345L, Dungeon.seed);
+        } finally {
+            Dungeon.seed = previousSeed;
+        }
+    }
+
+    @Test
+    public void authoritativeRoomStateRejectsSeedThatConflictsWithSessionSeed() {
+        RecordingInternetTransport transport = new RecordingInternetTransport();
+        manager.startSession("https://example.invalid/room/seed-mismatch/websocket",
+                "room-owner", transport, true);
+        long previousSeed = Dungeon.seed;
+        try {
+            manager.onMessageReceived(new NetworkMessage(MessageType.SESSION,
+                    "{\"playerId\":\"room-owner\",\"sessionToken\":\"seed-session-token-0002\","
+                            + "\"sequence\":0,\"seed\":54321,\"roomLifecycleVersion\":1,\"roomMembership\":false}"));
+            NetworkMessage conflictingState = roomStateForCreatedRoom("COOP_DUNGEON", "room-owner");
+            conflictingState.payloadJson = conflictingState.payloadJson.replace("\"seed\":12345", "\"seed\":98765");
+            manager.applyRoomState(conflictingState);
+            Assert.assertEquals("ROOM_SEED_MISMATCH", manager.getRoomLifecycleError());
+            Dungeon.seed = -1L;
+            manager.applyAuthoritativeSeed();
+            Assert.assertEquals("The prior SESSION seed remains authoritative", 54321L, Dungeon.seed);
+        } finally {
+            Dungeon.seed = previousSeed;
+        }
+    }
+
+    @Test
     public void unsupportedOrMissingServerModeFailsClosedWithoutChangingTheSelectedMode() {
         manager.setGameMode(new CoopMode());
         RecordingInternetTransport transport = new RecordingInternetTransport();

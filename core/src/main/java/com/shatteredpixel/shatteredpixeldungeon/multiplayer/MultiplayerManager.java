@@ -1253,6 +1253,14 @@ public class MultiplayerManager implements TransportCallback {
                return;
             }
          }
+         JsonValue incomingSeed = authoritativePayload.get("seed");
+         if (incomingSeed != null && incomingSeed.isNumber() && this.authoritativeSeed != null
+                 && this.authoritativeSeed.longValue() != incomingSeed.asLong()) {
+            this.roomLifecycleError = "ROOM_SEED_MISMATCH";
+            notifyRoomLobbyStateChanged();
+            return;
+         }
+
          RoomLobbyState.apply(message);
          if (RoomLobbyState.getError() != null) {
             this.roomLifecycleError = RoomLobbyState.getError();
@@ -1294,6 +1302,7 @@ public class MultiplayerManager implements TransportCallback {
             if (!serverSnapshotAvailable) this.roomSnapshotReady = false;
             if (seed != null && seed.isNumber()) {
                this.roomSeed = seed.asLong();
+               if (this.authoritativeSeed == null) this.authoritativeSeed = this.roomSeed;
             }
 
             if (sequence != null && sequence.isNumber()) {

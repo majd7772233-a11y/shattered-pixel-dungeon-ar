@@ -711,6 +711,9 @@ public final class LocalRoomAuthority {
         }
         WorldState world = currentWorld();
         if (world == null) return rejected(command, principal.playerId, "NATIVE_AUTHORITY_UNAVAILABLE");
+        if (world.depth == 0 && "SURVIVAL".equals(mode)) {
+            return rejected(command, principal.playerId, "ROOM_MODE_REQUIRES_INITIAL_WORLD");
+        }
         if (world.publisherPlayerId == null || world.publisherPlayerId.isEmpty()) {
             if (!nativePort.claimInitialPublisher(principal.playerId, world.seed, world.sequence)) {
                 return rejected(command, principal.playerId, "ROOM_CREATOR_AUTHORITY_MISMATCH");
@@ -1037,7 +1040,10 @@ public final class LocalRoomAuthority {
         try {
             WorldState state = nativePort.currentWorld();
             if (state == null || state.sequence < 0L || state.sequence > MAX_SAFE_INTEGER
-                    || state.depth < 1) return null;
+                    || state.depth < 0) return null;
+            // Depth zero is a seed-only pre-world lobby, not a Native level or snapshot.
+            if (state.depth == 0 && (state.branch != 0 || state.sequence != 0L
+                    || state.completeSnapshot || state.transitionPending)) return null;
             return state;
         } catch (RuntimeException unavailable) {
             return null;

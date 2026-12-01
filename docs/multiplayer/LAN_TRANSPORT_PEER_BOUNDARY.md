@@ -1,9 +1,9 @@
-﻿# LAN Transport Peer Boundary — Batch 4 Progress
+# LAN Transport Peer Boundary — Batch 4 Progress
 
 **Checkpoint date:** 2026-12-01
 **Repository:** `majd7772233-a11y/shattered-pixel-dungeon-ar`
 **Permitted branch:** `multiplayer-framework-core-14118577486727081892`
-**Status:** partial transport foundation only; Batch 4 and Phase 20 remain OPEN.
+**Status:** partial LAN transport and local authority contract only; production integration remains OPEN. Batch 4 and Phase 20 remain OPEN.
 
 ## Implemented in this partial slice
 
@@ -20,16 +20,17 @@
 - `transportPlayerId` comes from the guest's HELLO frame. It is not an authenticated player identity, owner, membership proof or session credential. Keep it only as a transport compatibility label; after authenticating a `LocalRoomAuthority.Session`, route the authorized delivery by that session's host-bound `connectionId` through `sendToConnectionId(...)`.
 - A successful TCP SESSION, UDP beacon or manual IPv4 connection is not a room join. Peer authentication must still consume a one-use invitation, verify the connection-bound challenge proof and authenticate every command frame with the derived session HMAC.
 
-## Pre-world lifecycle constraint discovered
+## Pre-world lobby boundary (implemented at the authority contract; production integration pending)
 
-`MultiplayerSetupScene` advances to `HeroSelectScene` only after the connection flow reports a confirmed room. The `HeroSelectScene` paths call `Dungeon.initSeed()` after that transition; `Dungeon.init()` later sets `depth = 1` and creates the Hero. Before that point, the existing `LocalRoomAuthority.currentWorld()` guard cannot accept a normal Native world (depth is not yet valid), and no complete Level snapshot exists.
+`MultiplayerSetupScene` advances to `HeroSelectScene` only after the connection flow reports confirmed room membership. `HeroSelectScene` calls `Dungeon.initSeed()` only after that transition; `Dungeon.init()` later sets `depth = 1` and creates the Hero. A complete Level snapshot does not exist during the preceding room-setup interval.
 
-The next integration must choose and test one explicit design:
+The `LocalRoomAuthority` contract now admits one narrowly defined pre-world state: `depth = 0`, `branch = 0`, `sequence = 0`, `completeSnapshot = false`, and no pending transition. `CREATE_ROOM` and `JOIN_ROOM` may establish membership and publish this seed-only lobby state. Malformed depth-zero combinations fail closed. This state is not a generated level, Hero, snapshot or gameplay event.
 
-1. a pre-world room state with an authority-owned match seed and sequence zero, later adopted by `Dungeon.initSeed()` on every member before level generation; or
-2. a deferred room-creation transition that does not claim room membership until the real Native run initialization is complete.
+Readiness and match start remain closed at this boundary. `isSnapshotReady(...)` still requires `depth >= 1` and a complete Native snapshot for the current seed/branch/sequence; READY and MATCH_START therefore cannot succeed in the pre-world lobby. Survival room creation explicitly returns `ROOM_MODE_REQUIRES_INITIAL_WORLD` before a real initial depth exists, because its maximum depth is derived from the Native world.
 
-Neither option may fabricate a Level, Hero, complete snapshot or gameplay sequence. `worldSnapshotReady` must stay false until a real current Native snapshot has been validated for the shared seed/depth/branch/sequence.
+`MultiplayerManager.applyRoomState(...)` now adopts the authoritative room seed when the transport SESSION did not include one. If SESSION and ROOM_STATE provide different seeds, the manager rejects the room projection with `ROOM_SEED_MISMATCH` rather than silently replacing the prior seed. This supplies the seed that `HeroSelectScene` applies after its normal `Dungeon.initSeed()` call.
+
+This is a tested authority/manager contract, not an end-to-end LAN implementation. The production `NativeRoomAuthorityPort` still must select the host seed using the game's custom/random seed rules and expose the strict pre-world state on the game thread. SetupScene still does not install the local authority, and no real Hero, Level or complete snapshot is fabricated. The deferred-room alternative remains available if the eventual Native adapter cannot safely provide this pre-world contract.
 
 ## Verification
 
@@ -39,9 +40,9 @@ Forced local rerun:
 gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransportTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlowTest --rerun-tasks --console=plain --max-workers=1
 ```
 
-- `LANTransportTest`: 13/13, zero failures/errors/skips, including two-peer isolation for host-generated connection-ID delivery.
-- `MultiplayerConnectionFlowTest`: 7/7, zero failures/errors/skips (included in the full rerun).
-- Full forced Core suite: 333 tests across 35 JUnit XML reports; zero failures/errors/skips.
+- `LANTransportTest`: 13/13; `MultiplayerConnectionFlowTest`: 7/7; `LocalRoomAuthorityTest`: 15/15; `MultiplayerReconnectLifecycleTest`: 37/37. All focused suites have zero failures/errors/skips.
+- Full forced Core suite: 338 tests across 35 JUnit XML reports; zero failures/errors/skips.
+- The new authority cases cover valid pre-world create/join, no fabricated snapshot or sequence advance, early READY rejection, malformed pre-world state rejection and Survival deferral. Manager cases cover room-seed adoption and conflicting-seed rejection.
 - Gradle: BUILD SUCCESSFUL; compilation and all Core tests executed (not UP-TO-DATE).
 - `git diff --check`: PASS after whitespace normalization.
 
@@ -53,10 +54,10 @@ The one-use invitation ticket has no user-facing distribution mechanism in this 
 
 ## Next bounded work
 
-1. Define the pre-world seed/room lifecycle and invitation-sharing UX.
-2. Implement the production SPD Native adapter with real game-thread checks, seed adoption, complete-snapshot gating, readiness validation and native-committed leave/publisher handoff.
-3. Add the LAN socket authentication envelope and bind each host-generated connection id to exactly one authenticated `LocalRoomAuthority.Session`.
-4. Route `Delivery` objects to the local Manager or an authorized peer only; test membership leaks, replay, peer loss, reconnect, room capacity and host closure.
-5. Only then wire setup/discovery UI and begin the two-client transport acceptance path.
+1. Implement the production SPD Native adapter with game-thread checks, game-consistent seed selection, a real depth-zero lobby view, complete-snapshot gating, readiness validation and native-committed leave/publisher handoff.
+2. Add the LAN socket authentication envelope and bind each host-generated connection id to exactly one authenticated `LocalRoomAuthority.Session`.
+3. Route `Delivery` objects to the local Manager or an authorized peer only; test membership leaks, replay, peer loss, reconnect, room capacity and host closure.
+4. Only then wire setup/discovery UI and begin the two-client transport acceptance path.
+5. Add end-to-end checks that the host-selected pre-world seed is adopted by every member before `Dungeon.init()` generates the first level.
 
 No push, PR, merge, deployment, emulator/ADB or physical-device test is included in this partial slice. Keep the WebGPT task RUNNING/open.

@@ -107,6 +107,75 @@ public class LocalRoomAuthorityTest {
     }
 
     @Test
+    public void preWorldLobbyCanCreateAndJoinWithoutInventingSnapshotOrSequence() {
+        FakeNativePort port = new FakeNativePort();
+        port.world = new LocalRoomAuthority.WorldState(2468L, 0L, 0, 0, false, null, -1L, false, false);
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        LocalRoomAuthority.Result create = authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "pre-world-create", "untrusted-host-claim"));
+        Assert.assertTrue(create.getErrorCode(), create.isAccepted());
+        JsonValue created = new JsonReader().parse(lastMessage(create, MessageType.ROOM_STATE).payloadJson);
+        Assert.assertEquals("LOBBY", created.getString("roomStatus"));
+        Assert.assertEquals(0, created.getInt("depth"));
+        Assert.assertEquals(0L, created.getLong("sequence"));
+        Assert.assertFalse(created.getBoolean("worldSnapshotReady"));
+        Assert.assertFalse(hasMessage(create, MessageType.SNAPSHOT));
+
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "pre-world-guest-connection");
+        LocalRoomAuthority.Result join = authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", "pre-world-join", "host-player"));
+        Assert.assertTrue(join.getErrorCode(), join.isAccepted());
+        JsonValue joined = new JsonReader().parse(lastMessage(join, MessageType.ROOM_STATE).payloadJson);
+        Assert.assertEquals(2, joined.getInt("memberCount"));
+        Assert.assertEquals(0, joined.getInt("depth"));
+        Assert.assertEquals(0L, joined.getLong("sequence"));
+        Assert.assertFalse(joined.getBoolean("worldSnapshotReady"));
+
+        String hero = "{\"hp\":20,\"ht\":20,\"pos\":3,\"shielding\":0}";
+        String readyPayload = new com.badlogic.gdx.utils.Json().toJson(hero);
+        String payload = "{\"ready\":true,\"seed\":2468,\"sequence\":0,\"className\":\"WARRIOR\",\"heroStateJson\":" + readyPayload + "}";
+        LocalRoomAuthority.Result ready = authority.handle(guest,
+                command(MessageType.READY, payload, "pre-world-ready", guest.getPlayerId()));
+        Assert.assertFalse(ready.isAccepted());
+        Assert.assertEquals("ROOM_START_SNAPSHOT_REQUIRED", ready.getErrorCode());
+        Assert.assertEquals(0L, port.world.sequence);
+    }
+
+    @Test
+    public void malformedPreWorldStateCannotCreateASeedOnlyLobby() {
+        LocalRoomAuthority.WorldState[] invalidWorlds = new LocalRoomAuthority.WorldState[] {
+                new LocalRoomAuthority.WorldState(2468L, 1L, 0, 0, false, null, -1L, false, false),
+                new LocalRoomAuthority.WorldState(2468L, 0L, 0, 0, true, null, -1L, false, false),
+                new LocalRoomAuthority.WorldState(2468L, 0L, 0, 1, false, null, -1L, false, false),
+                new LocalRoomAuthority.WorldState(2468L, 0L, 0, 0, false, null, -1L, false, true)
+        };
+        for (int i = 0; i < invalidWorlds.length; i++) {
+            FakeNativePort port = new FakeNativePort();
+            port.world = invalidWorlds[i];
+            LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "invalid-pre-world-" + i, port);
+            LocalRoomAuthority.Result create = authority.handle(authority.getHostSession(),
+                    command(MessageType.CREATE_ROOM, "{\"gameMode\":\"COOP_DUNGEON\"}",
+                            "invalid-pre-world-create-" + i, "host-player"));
+            Assert.assertFalse(create.isAccepted());
+            Assert.assertEquals("NATIVE_AUTHORITY_UNAVAILABLE", create.getErrorCode());
+            Assert.assertEquals(0, port.claimPublisherCalls);
+        }
+    }
+
+    @Test
+    public void preWorldSurvivalRoomFailsClosedUntilAnInitialWorldExists() {
+        FakeNativePort port = new FakeNativePort();
+        port.supportSurvival = true;
+        port.world = new LocalRoomAuthority.WorldState(2468L, 0L, 0, 0, false, null, -1L, false, false);
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Result create = authority.handle(authority.getHostSession(),
+                command(MessageType.CREATE_ROOM, "{\"gameMode\":\"SURVIVAL\"}", "pre-world-survival", "host-player"));
+        Assert.assertFalse(create.isAccepted());
+        Assert.assertEquals("ROOM_MODE_REQUIRES_INITIAL_WORLD", create.getErrorCode());
+    }
+
+    @Test
     public void staleReadyProofIsRejectedAndCancelResetsReadinessWithoutAdvancingSequence() throws Exception {
         FakeNativePort port = new FakeNativePort();
         LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
@@ -491,11 +560,13 @@ public class LocalRoomAuthorityTest {
         boolean allowStart = true;
         int claimPublisherCalls;
         boolean allowPublisherElection = true;
+        boolean supportSurvival;
 
         @Override public boolean isOnGameThread() { return onGameThread; }
         @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
         @Override public boolean supportsGameMode(String mode) {
-            return "COOP_DUNGEON".equals(mode) || "PVP_ARENA".equals(mode);
+            return "COOP_DUNGEON".equals(mode) || "PVP_ARENA".equals(mode)
+                    || (supportSurvival && "SURVIVAL".equals(mode));
         }
 
         @Override

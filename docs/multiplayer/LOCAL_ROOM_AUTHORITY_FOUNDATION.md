@@ -178,6 +178,7 @@ Until that adapter exists:
 | Area | Current boundary | Follow-on |
 |---|---|---|
 | Real LAN host/peer sockets | TCP host exposes a host-generated peer-listener seam plus direct send by host-generated connection ID; `sendToConnectionId` is not authentication and no socket adapter is connected to the local authority | Batch 4 / Phase 15 |
+| Pre-world room state and seed adoption | Authority accepts only `depth=0`, `branch=0`, `sequence=0`, no-snapshot/no-transition state for a seed-only LOBBY; READY/START still require a complete Native snapshot. Manager adopts ROOM_STATE seed when SESSION omits it and rejects conflicts. Production Native seed selection and SetupScene installation remain absent | Batch 4 / Phase 15 |
 | UDP LAN discovery and host selection | Existing discovery is not wired into this authority command flow | Batch 4 / Phase 15 |
 | Bluetooth RFCOMM / pairing / permissions | No RFCOMM server/client integration is connected | Batch 5 / Phase 16 |
 | Concrete Native SPD adapter | Only the interface and test fakes exist | Before local gameplay activation |
