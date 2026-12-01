@@ -1,11 +1,12 @@
 # Multiplayer Engineering Documentation
 
-## Current continuation checkpoint - 2026-12-01 - Batch 3 local room authority foundation (partial)
+## Current continuation checkpoint - 2026-12-01 - Batch 4 LAN peer transport seam (partial; Batch 3 foundation retained)
 
 - Parent HEAD at implementation start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a` on `multiplayer-framework-core-14118577486727081892`. Batch 3 is committed locally as `76a4fdf8e40d43c7061e38eed41797a74b9c3e85`; branch remains unpushed, with no PR, merge or deployment.
 - Introduces the common command-port seam and local in-process room authority, connection-bound invite/HMAC proofs, bounded requestId replay receipts, native-commit contracts for leave/publisher handoff, a shared Java/Worker policy fixture and unified typed authority routing.
 - Verification: Core 329/329 (35 JUnit XML; 0 failures/errors/skips); Worker 508/508 across 11 Vitest files plus six validators; TypeScript build PASS; Android Debug APK build PASS. APK 37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`.
-- Critical boundary: only the Native port API and deterministic test fakes exist. No production SPD Native adapter, app setup callsite, TCP/UDP LAN peer integration, or Bluetooth RFCOMM integration is connected. Local JOIN does not fabricate a remote Hero/spawn event. This is an architecture foundation, not a playable local multiplayer release.
+- Batch 4 partial: LAN TCP now exposes a host-generated peer connection ID, typed host-side peer lifecycle callbacks and targeted direct delivery. Manager no longer promotes a LAN SESSION handshake to room membership. Forced targeted tests pass: LANTransportTest 12/12 and MultiplayerConnectionFlowTest 7/7.
+- Critical boundary: only the Native port API and deterministic test fakes exist. No production SPD Native adapter, setup-scene authority installation, secure invitation exchange, socket HMAC envelope or authority-aware peer delivery sink is connected. UDP discovery remains a hint; Bluetooth RFCOMM is not integrated. See LAN_TRANSPORT_PEER_BOUNDARY.md. This is not playable local multiplayer.
 - No exact-head CI, emulator/ADB, physical-device, live Worker or deployment evidence is claimed. Phases 15/16/20/21/22 remain open; Phase 23 remains user-led. Full design and evidence: `LOCAL_ROOM_AUTHORITY_FOUNDATION.md`. Keep WebGPT task `214b5ac4-d6a7-46b4-b46c-40bdc45328fe` RUNNING/open.
 
 ## Current continuation checkpoint - 2026-11-30 - Phase 20-C room-code and lobby UX
@@ -61,6 +62,7 @@ All engineering pages in this set are written in English for consistency with so
 22. PHASE20_C_ROOM_LOBBY.md - validated room-code submission, authoritative lobby presentation, localized states and final local test/build evidence.
 23. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
 24. PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md - shared game-menu styling, portrait/landscape visual acceptance, Back/Leave lifecycle cleanup, tests and remaining acceptance gaps.
+25. LAN_TRANSPORT_PEER_BOUNDARY.md - partial Batch 4 TCP peer callbacks, host-generated connection identity, trust/thread boundaries, pre-world lifecycle constraint and remaining authentication/native integration.
 
 ## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 

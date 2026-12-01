@@ -1030,6 +1030,15 @@ The intended account host `spd-multiplayer-backend.magd.workers.dev` is deployed
 - Backend re-verification: 495/495 Vitest tests across 10 files plus six protocol/schema/routing/payload guards PASS; TypeScript build PASS. Worker/MatchRoom tests verify lifecycle=1 forwarding, lifecycle-v1 SESSION negotiation, correlated CREATE/JOIN ACK then ROOM_STATE, and correlated ROOM_NOT_FOUND rejection. Server production source was not changed.
 - No Worker deployment/live create-join smoke, exact-head CI, emulator/ADB, or physical-device acceptance is claimed. Phase 20 remains OPEN.
 
+### 2026-12-01 — Batch 4 LAN peer transport boundary (PARTIAL; Phase 15 and Phase 20 remain OPEN)
+
+- Preserved the prior TCP listener, UDP discovery and manual IPv4 behavior. `LANTransport` now exposes a host-only `PeerListener` seam with a host-generated UUID connection ID for each accepted socket, plus peer connect/message/disconnect callbacks. `transportPlayerId` remains an untrusted HELLO claim and is not a room identity or membership proof.
+- Added direct peer delivery through `sendToConnectedPlayer(...)`. When the peer listener is installed, LEAVE reaches the listener before socket closure and disconnect is delegated to the listener rather than synthesized as a transport `PLAYER_LEFT` notification. The no-listener compatibility path remains unchanged.
+- `MultiplayerManager` no longer promotes LAN SESSION handshakes to `ROOM_JOINED` or `isMultiplayerActive`. `MultiplayerConnectionFlow` requires the same authoritative lifecycle-v1 membership confirmation.
+- Forced focused rerun: `LANTransportTest` 12/12 and `MultiplayerConnectionFlowTest` 7/7; zero failures/errors/skips; Gradle BUILD SUCCESSFUL with compile/test tasks executed. See `docs/multiplayer/LAN_TRANSPORT_PEER_BOUNDARY.md`.
+- This is only a transport seam. There is still no production NativeRoomAuthorityPort, invitation-sharing UX, peer challenge/HMAC envelope, authenticated connection-to-Session mapping, Manager/SetupScene authority installation, Native remote-Hero integration, real LAN room lifecycle or two-device match. A pre-world lifecycle decision is also required because HeroSelect initializes the run seed after SetupScene's room-confirmation gate. No Level/snapshot/sequence may be fabricated.
+- No push, PR, merge, deployment, emulator/ADB or physical-device test. Keep Batch 4 and Phase 15/20 OPEN.
+
 ### Work items
 - [x] Audit TitleScene, MultiplayerTransportScene and MultiplayerSetupScene as one end-to-end flow (Phase 20-A).
 - [x] Request lifecycle-v1 on the actual Internet room WebSocket upgrade and preserve the query through the handshake.

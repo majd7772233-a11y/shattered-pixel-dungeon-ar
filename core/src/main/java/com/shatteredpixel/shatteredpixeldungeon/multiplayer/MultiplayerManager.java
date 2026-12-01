@@ -1960,19 +1960,13 @@ public class MultiplayerManager implements TransportCallback {
       if (this.sessionToken != null) {
          this.sessionState = MultiplayerManager.SessionState.RECONNECTING;
          this.sendReconnect();
-      } else if (this.activeTransport != null && "INTERNET".equalsIgnoreCase(this.activeTransport.getTransportType())) {
-         this.sessionState = MultiplayerManager.SessionState.TRANSPORT_CONNECTED;
-      } else if (this.activeTransport instanceof LANTransport
-              && !((LANTransport) this.activeTransport).isHosting()) {
-         this.sessionState = MultiplayerManager.SessionState.TRANSPORT_CONNECTED;
-      } else if (this.activeTransport instanceof BluetoothTransport) {
-         // RFCOMM connectivity is not proof of a joined room or an authoritative match.
-         this.sessionState = MultiplayerManager.SessionState.TRANSPORT_CONNECTED;
       } else {
-         this.sessionState = MultiplayerManager.SessionState.ROOM_JOINED;
+         // A transport connection or LAN listener is not proof of room membership. Every
+         // transport remains at this gate until lifecycle-v1 ROOM_STATE confirms membership.
+         this.sessionState = MultiplayerManager.SessionState.TRANSPORT_CONNECTED;
       }
-
    }
+
    public synchronized void onDisconnected(String reason) {
       if (sessionToken != null) {
          cancelSessionHandshakeTimeout();
@@ -2182,11 +2176,6 @@ public class MultiplayerManager implements TransportCallback {
                      if (resumingExistingSession) this.endSession();
                      else if (initialHandshakePending) this.failInitialSession("INVALID_SESSION_RESPONSE");
                   }
-               }
-               if (message.messageType == MessageType.SESSION && this.activeTransport instanceof LANTransport) {
-                  this.isMultiplayerActive = true;
-                  this.sessionError = null;
-                  this.sessionState = MultiplayerManager.SessionState.ROOM_JOINED;
                }
                MessageRouter.routeMessage(message);
             }

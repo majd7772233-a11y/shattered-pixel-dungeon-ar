@@ -73,6 +73,120 @@ public class LANTransportTest {
     }
 
     @Test
+    public void targetedHostDeliveryReachesOnlySelectedGuest() throws Exception {
+        LANTransport host = new LANTransport();
+        LANTransport first = new LANTransport();
+        LANTransport second = new LANTransport();
+        RecordingCallback firstCallback = new RecordingCallback();
+        RecordingCallback secondCallback = new RecordingCallback();
+        try {
+            host.startServer(0, "targeted-host", "target-host", null);
+            first.setLocalPlayerId("target-first");
+            first.connect("127.0.0.1:" + host.getLocalPort(), firstCallback);
+            Assert.assertTrue(firstCallback.connected.await(5, TimeUnit.SECONDS));
+            Assert.assertNotNull(firstCallback.messages.poll(5, TimeUnit.SECONDS));
+
+            second.setLocalPlayerId("target-second");
+            second.connect("127.0.0.1:" + host.getLocalPort(), secondCallback);
+            Assert.assertTrue(secondCallback.connected.await(5, TimeUnit.SECONDS));
+            Assert.assertNotNull(secondCallback.messages.poll(5, TimeUnit.SECONDS));
+
+            NetworkMessage privateState = new NetworkMessage(MessageType.ROOM_STATE, "{\"recipient\":\"target-first\"}");
+            privateState.senderId = "target-host";
+            Assert.assertTrue(host.sendToConnectedPlayer("target-first", privateState));
+
+            NetworkMessage received = firstCallback.messages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("selected guest did not receive the direct frame", received);
+            Assert.assertEquals(MessageType.ROOM_STATE, received.messageType);
+            Assert.assertTrue(received.payloadJson.contains("target-first"));
+            Assert.assertNull("direct frame leaked to another guest", secondCallback.messages.poll(250, TimeUnit.MILLISECONDS));
+            Assert.assertFalse("unknown recipient must fail closed",
+                    host.sendToConnectedPlayer("not-connected", privateState));
+        } finally {
+            first.disconnect();
+            second.disconnect();
+            host.disconnect();
+        }
+    }
+
+    @Test
+    public void hostPeerListenerReceivesHostGeneratedConnectionIdentityAndOwnsLifecycleDispatch() throws Exception {
+        LANTransport host = new LANTransport();
+        LANTransport guest = new LANTransport();
+        RecordingCallback hostCallback = new RecordingCallback();
+        RecordingCallback guestCallback = new RecordingCallback();
+        CountDownLatch peerConnected = new CountDownLatch(1);
+        CountDownLatch peerDisconnected = new CountDownLatch(1);
+        BlockingQueue<NetworkMessage> peerMessages = new LinkedBlockingQueue<>();
+        AtomicReference<String> peerConnectionId = new AtomicReference<>();
+        AtomicReference<String> disconnectedConnectionId = new AtomicReference<>();
+        AtomicReference<String> peerTransportId = new AtomicReference<>();
+        AtomicReference<String> messageConnectionId = new AtomicReference<>();
+
+        host.setPeerListener(new LANTransport.PeerListener() {
+            @Override public void onPeerConnected(String connectionId, String transportPlayerId) {
+                peerConnectionId.set(connectionId);
+                peerTransportId.set(transportPlayerId);
+                peerConnected.countDown();
+            }
+
+            @Override public void onPeerMessage(String connectionId, String transportPlayerId,
+                                                NetworkMessage message) {
+                messageConnectionId.set(connectionId);
+                peerMessages.offer(message);
+            }
+
+            @Override public void onPeerDisconnected(String connectionId, String transportPlayerId) {
+                disconnectedConnectionId.set(connectionId);
+                peerDisconnected.countDown();
+            }
+        });
+
+        try {
+            host.startServer(0, "peer-listener-host", "peer-host", null);
+            host.connect(LANTransport.LOCAL_HOST_ENDPOINT, hostCallback);
+            guest.setLocalPlayerId("claimed-guest-id");
+            guest.connect("127.0.0.1:" + host.getLocalPort(), guestCallback);
+
+            Assert.assertTrue(guestCallback.connected.await(5, TimeUnit.SECONDS));
+            NetworkMessage session = guestCallback.messages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("guest must still receive the TCP SESSION handshake", session);
+            Assert.assertEquals(MessageType.SESSION, session.messageType);
+            Assert.assertTrue("host must bind a server-generated peer connection",
+                    peerConnected.await(5, TimeUnit.SECONDS));
+
+            String connectionId = peerConnectionId.get();
+            Assert.assertNotNull(connectionId);
+            Assert.assertEquals(connectionId, java.util.UUID.fromString(connectionId).toString());
+            Assert.assertNotEquals("socket identity must not be the guest HELLO claim",
+                    "claimed-guest-id", connectionId);
+            Assert.assertEquals("claimed-guest-id", peerTransportId.get());
+
+            NetworkMessage ready = new NetworkMessage(MessageType.READY, "{\"ready\":true}");
+            ready.senderId = "claimed-guest-id";
+            guest.send(ready);
+            NetworkMessage receivedReady = peerMessages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("peer listener must receive guest commands", receivedReady);
+            Assert.assertEquals(MessageType.READY, receivedReady.messageType);
+            Assert.assertEquals(connectionId, messageConnectionId.get());
+
+            NetworkMessage leave = new NetworkMessage(MessageType.LEAVE, "{}");
+            leave.senderId = "claimed-guest-id";
+            guest.send(leave);
+            NetworkMessage receivedLeave = peerMessages.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull("LEAVE must reach the room listener before the socket closes", receivedLeave);
+            Assert.assertEquals(MessageType.LEAVE, receivedLeave.messageType);
+            Assert.assertTrue("peer disconnect must be reported", peerDisconnected.await(5, TimeUnit.SECONDS));
+            Assert.assertEquals(connectionId, disconnectedConnectionId.get());
+            Assert.assertNull("peer listener owns room disconnect; transport must not synthesize PLAYER_LEFT",
+                    hostCallback.messages.poll(250, TimeUnit.MILLISECONDS));
+        } finally {
+            guest.disconnect();
+            host.disconnect();
+        }
+    }
+
+    @Test
     public void rejectsDuplicatePlayerIdentityWithoutDisconnectingExistingGuest() throws Exception {
         LANTransport host = new LANTransport();
         LANTransport first = new LANTransport();

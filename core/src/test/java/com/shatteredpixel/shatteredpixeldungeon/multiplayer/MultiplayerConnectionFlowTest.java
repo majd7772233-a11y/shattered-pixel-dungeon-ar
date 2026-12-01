@@ -24,6 +24,15 @@ public class MultiplayerConnectionFlowTest {
     }
 
     @Test
+    public void lanTransportSessionCannotPromoteTheClientToRoomMembership() {
+        Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom("LAN"));
+        Assert.assertEquals(MultiplayerConnectionFlow.Stage.AUTHENTICATING,
+                evaluate(MultiplayerManager.SessionState.TRANSPORT_CONNECTED, 0, false, false, null, null));
+        Assert.assertEquals(MultiplayerConnectionFlow.Stage.UNSUPPORTED_ROOM_LIFECYCLE,
+                evaluate(MultiplayerManager.SessionState.ROOM_JOINED, 0, false, false, null, null));
+    }
+
+    @Test
     public void waitsForAuthoritativeRoomCreationOrJoin() {
         Assert.assertEquals(MultiplayerConnectionFlow.Stage.OPENING_ROOM,
                 evaluate(MultiplayerManager.SessionState.SESSION_BOUND, 1, false, true, null, null));
