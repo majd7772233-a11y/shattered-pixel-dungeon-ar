@@ -61,6 +61,7 @@ public class MultiplayerManager implements TransportCallback {
    private int pendingUnblessedAnkhBranch = -1;
    private boolean pendingUnblessedAnkhWasLevelLocked;
    private volatile NetworkTransport activeTransport;
+   private volatile RoomAuthorityCommandPort roomAuthorityCommandPort;
    private Supplier<InternetTransport> internetTransportFactory = InternetTransport::new;
    private GameMode currentGameMode = new CoopMode();
    private boolean authoritativeGameModeResolved;
@@ -673,6 +674,7 @@ public class MultiplayerManager implements TransportCallback {
       this.clearPendingUnblessedAnkhRevival();
       WorldSnapshot.clearAppliedSnapshot();
       this.activeTransport = transport;
+      this.roomAuthorityCommandPort = new TransportRoomAuthorityCommandPort(transport);
       if (transport instanceof LANTransport) ((LANTransport) transport).setLocalPlayerId(this.localPlayerId);
       this.createRoomOnConnect = createRoom;
       this.sessionError = null;
@@ -707,9 +709,11 @@ public class MultiplayerManager implements TransportCallback {
       if (endpoint == null) return false;
 
       NetworkTransport previous = activeTransport;
+      RoomAuthorityCommandPort previousCommandPort = roomAuthorityCommandPort;
       InternetTransport replacement = internetTransportFactory.get();
       if (replacement == null) return false;
       activeTransport = replacement;
+      roomAuthorityCommandPort = new TransportRoomAuthorityCommandPort(replacement);
       reconnectHandshakePending = true;
       sessionState = SessionState.RECONNECTING;
       try {
@@ -722,7 +726,10 @@ public class MultiplayerManager implements TransportCallback {
       } catch (Exception failure) {
          cancelSessionHandshakeTimeout();
          reconnectHandshakePending = false;
-         if (activeTransport == replacement) activeTransport = previous;
+         if (activeTransport == replacement) {
+            activeTransport = previous;
+            roomAuthorityCommandPort = previousCommandPort;
+         }
          return false;
       }
    }
@@ -779,6 +786,7 @@ public class MultiplayerManager implements TransportCallback {
 
       NetworkTransport previous = activeTransport;
       activeTransport = null;
+      roomAuthorityCommandPort = null;
       if (previous != null) {
          try { previous.disconnect(); } catch (RuntimeException ignored) {}
       }
@@ -1039,9 +1047,11 @@ public class MultiplayerManager implements TransportCallback {
       if (timeout.isDone()) pendingRoomOperationTimeouts.remove(requestId, timeout);
    }
    private boolean sendRoomLifecycleOperation(MessageType type, String payload) {
-      NetworkTransport transport = this.activeTransport;
-      if (!this.isMultiplayerActive || transport == null || this.roomLifecycleVersion < 1
-              || this.sessionToken == null || type == null || payload == null) return false;
+      RoomAuthorityCommandPort commandPort = this.roomAuthorityCommandPort;
+      if (!this.isMultiplayerActive || commandPort == null || !commandPort.isAvailable()
+              || this.roomLifecycleVersion < 1
+              || (commandPort.requiresSessionCredential() && this.sessionToken == null)
+              || !RoomAuthorityProtocol.isClientCommand(type) || payload == null) return false;
       NetworkMessage message = new NetworkMessage();
       message.messageType = type;
       message.senderId = this.localPlayerId;
@@ -1052,7 +1062,7 @@ public class MultiplayerManager implements TransportCallback {
       notifyRoomLobbyStateChanged();
       this.scheduleRoomOperationTimeout(message.requestId, this.sessionGeneration);
       try {
-         transport.send(message);
+         commandPort.send(message);
          return true;
       } catch (RuntimeException failure) {
          this.pendingRoomOperations.remove(message.requestId);
@@ -1134,9 +1144,38 @@ public class MultiplayerManager implements TransportCallback {
 
    public synchronized boolean leaveRoom() {
       if (!this.roomMembership && !hasPendingRoomEntryOperation()) return false;
-      NetworkTransport transport = this.activeTransport;
-      if (transport == null || !transport.isConnected()) return false;
+      RoomAuthorityCommandPort commandPort = this.roomAuthorityCommandPort;
+      if (commandPort == null || !commandPort.isAvailable()) return false;
       return this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
+   }
+
+   /**
+    * Installs the in-process room command bridge for a local host. Transport adapters and
+    * MultiplayerSetupScene must not call this until they have authenticated the host connection.
+    * Guest clients continue to use a TransportRoomAuthorityCommandPort and the same wire messages.
+    */
+   public synchronized boolean installLocalRoomAuthorityCommandPort(LocalRoomAuthorityCommandPort port) {
+      if (port == null || !port.isAvailable() || localPlayerId == null
+              || !localPlayerId.equals(port.getPrincipal().getPlayerId())
+              || activeTransport == null || "INTERNET".equalsIgnoreCase(activeTransport.getTransportType())
+              || !isMultiplayerActive) return false;
+      roomAuthorityCommandPort = port;
+      roomLifecycleSession = true;
+      roomLifecycleVersion = 1;
+      roomMembership = false;
+      roomOwnerId = null;
+      roomStatus = "LOBBY";
+      roomLifecycleError = null;
+      roomMemberCount = 0;
+      roomMaxPlayers = 0;
+      roomAllReady = false;
+      roomSnapshotReady = false;
+      localRoomReady = false;
+      roomSequence = lastSequence;
+      roomSeed = authoritativeSeed == null ? 0L : authoritativeSeed;
+      sessionState = SessionState.SESSION_BOUND;
+      notifyRoomLobbyStateChanged();
+      return true;
    }
 
    private void completePendingRoomEntryOperationsAfterRoomState() {
@@ -2177,6 +2216,7 @@ public class MultiplayerManager implements TransportCallback {
       pendingActions.clear();
       NetworkTransport failed = activeTransport;
       activeTransport = null;
+      roomAuthorityCommandPort = null;
       if (failed != null) {
          try { failed.disconnect(); } catch (RuntimeException ignored) {}
       }

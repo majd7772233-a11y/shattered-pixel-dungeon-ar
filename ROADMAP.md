@@ -87,6 +87,13 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### Batch 3 local room authority foundation ` 2026-12-01 (partial architecture milestone; all gameplay phases retain their existing status)
+
+- A transport-independent command-port boundary, in-process local authority state machine, authenticated invitation/session primitives, bounded requestId replay protection, native-commit contracts, shared Java/Worker policy fixture and unified typed authority routing are implemented locally on the sole permitted branch. Parent HEAD at start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.
+- Local automated evidence: Core 329/329 (35 reports, no failures/errors/skips); Worker 508/508 across 11 files plus all six validators; TypeScript build PASS; Android Debug APK PASS (37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`).
+- This checkpoint does **not** close Phase 15 or 16: no TCP/UDP LAN or Bluetooth RFCOMM adapter is connected. It does not close Phase 20/21/22. No production NativeRoomAuthorityPort, setup-scene installation callsite, remote-Hero materialization, deployed Worker smoke or device test exists for this batch. The 23-phase table below is unchanged. See `docs/multiplayer/LOCAL_ROOM_AUTHORITY_FOUNDATION.md`.
+- Source, tests and protocol fixture remain local/uncommitted at this checkpoint; no push, PR, merge or deployment.
+
 ### Phase 11-B closeout — 2026-11-15 (implementation and exact-head CI verified)
 
 - **Repository / only working branch:** `majd7772233-a11y/shattered-pixel-dungeon-ar` / `multiplayer-framework-core-14118577486727081892`.

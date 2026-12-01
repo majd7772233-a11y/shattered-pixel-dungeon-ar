@@ -3,6 +3,9 @@ apply plugin: 'java-library'
 [compileJava, compileTestJava]*.options*.encoding = 'UTF-8'
 java.sourceCompatibility = java.targetCompatibility = appJavaCompatibility
 sourceSets {
+    test {
+        resources.srcDir "$rootDir/protocol"
+    }
     // Real SPD headless bootstrap mutates process-global GDX/SPD singletons; isolate it from core tests.
     headlessTest {
         java.srcDir 'src/headlessTest/java'

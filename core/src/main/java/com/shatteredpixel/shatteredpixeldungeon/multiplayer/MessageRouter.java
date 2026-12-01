@@ -26,26 +26,44 @@ public final class MessageRouter {
         Game.runOnRenderThread(() -> Game.runWithRenderThreadGuard(
                 () -> manager.isSessionGenerationCurrent(generation), action::run));
     }
+    private static boolean routeRoomAuthorityNotification(MultiplayerManager manager, NetworkMessage message) {
+        if (!RoomAuthorityProtocol.isAuthorityNotification(message.messageType)) return false;
+        switch (message.messageType) {
+            case ROOM_STATE:
+                runOnCurrentSessionRenderThread(manager, () -> manager.applyRoomState(message));
+                return true;
+            case MATCH_START:
+                runOnCurrentSessionRenderThread(manager, () -> manager.applyMatchStart(message));
+                return true;
+            case PLAYER_JOINED:
+                runOnCurrentSessionRenderThread(manager, () -> handlePlayerJoinedMessage(message));
+                return true;
+            case PLAYER_LEFT:
+                runOnCurrentSessionRenderThread(manager, () -> handlePlayerLeftMessage(message));
+                return true;
+            case READY:
+                runOnCurrentSessionRenderThread(manager, () -> handleReadyMessage(message));
+                return true;
+            case LEVEL_PUBLISHER_CHANGED:
+                runOnCurrentSessionRenderThread(manager, () -> handleLevelPublisherChanged(message));
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public static void routeMessage(NetworkMessage message) {
         if (message == null || message.messageType == null) return;
         MultiplayerManager manager = MultiplayerManager.getInstance();
         if (!manager.isMultiplayerActive()) return;
+        if (routeRoomAuthorityNotification(manager, message)) return;
 
         switch (message.messageType) {
-            case ROOM_STATE:
-                runOnCurrentSessionRenderThread(manager, () -> manager.applyRoomState(message));
-                break;
-            case MATCH_START:
-                runOnCurrentSessionRenderThread(manager, () -> manager.applyMatchStart(message));
-                break;
             case SESSION:
                 // The session baseline is installed by MultiplayerManager before routing.
                 break;
             case SNAPSHOT:
                 handleSnapshotMessage(message);
-                break;
-            case LEVEL_PUBLISHER_CHANGED:
-                runOnCurrentSessionRenderThread(manager, () -> handleLevelPublisherChanged(message));
                 break;
             case EVENT_BATCH:
                 // Event batches update native actors, hero state, sprites and loot. Transport
@@ -66,18 +84,6 @@ public final class MessageRouter {
                 break;
             case ERROR:
                 handleErrorMessage(message);
-                break;
-            case PLAYER_JOINED:
-                // The server-authored join envelope has one typed owner; never infer a Hero
-                // update from arbitrary JSON keys or from the sender of an unrelated message.
-                runOnCurrentSessionRenderThread(manager, () -> handlePlayerJoinedMessage(message));
-                break;
-            case PLAYER_LEFT:
-                // Disconnect cleanup mutates native Actors, Buffs, Mob targets and sprites.
-                runOnCurrentSessionRenderThread(manager, () -> handlePlayerLeftMessage(message));
-                break;
-            case READY:
-                runOnCurrentSessionRenderThread(manager, () -> handleReadyMessage(message));
                 break;
             case PING:
                 // PING is transport liveness only. The Worker returns {pong:true}; it has no

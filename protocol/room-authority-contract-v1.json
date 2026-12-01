@@ -1,0 +1,217 @@
+{
+  "version": 1,
+  "modes": [
+    {
+      "name": "COOP_DUNGEON",
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "playerTargetPolicy": "DISABLED",
+      "teamPolicy": "COOPERATIVE",
+      "friendlyFireAllowed": false,
+      "reviveAllowed": true,
+      "autoRespawnAllowed": false,
+      "sharedMap": true,
+      "deathBehavior": "REVIVE_OR_GAMEOVER"
+    },
+    {
+      "name": "PVP_ARENA",
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "playerTargetPolicy": "FREE_FOR_ALL",
+      "teamPolicy": "FREE_FOR_ALL",
+      "friendlyFireAllowed": true,
+      "reviveAllowed": false,
+      "autoRespawnAllowed": false,
+      "sharedMap": false,
+      "deathBehavior": "SPECTATOR"
+    },
+    {
+      "name": "DEATHMATCH",
+      "minPlayers": 2,
+      "maxPlayers": 6,
+      "playerTargetPolicy": "FREE_FOR_ALL",
+      "teamPolicy": "FREE_FOR_ALL",
+      "friendlyFireAllowed": true,
+      "reviveAllowed": false,
+      "autoRespawnAllowed": true,
+      "sharedMap": false,
+      "deathBehavior": "AUTO_RESPAWN"
+    },
+    {
+      "name": "SURVIVAL",
+      "minPlayers": 2,
+      "maxPlayers": 4,
+      "playerTargetPolicy": "DISABLED",
+      "teamPolicy": "NONE",
+      "friendlyFireAllowed": false,
+      "reviveAllowed": false,
+      "autoRespawnAllowed": false,
+      "sharedMap": true,
+      "deathBehavior": "SPECTATOR"
+    }
+  ],
+  "roomStatusProjectionCases": [
+    {
+      "id": "coop-insufficient-members",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "LOBBY",
+      "storedRoomStatus": "LOBBY",
+      "roomClosed": false,
+      "enoughPlayers": false,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "LOBBY"
+    },
+    {
+      "id": "coop-members-not-ready",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "LOBBY",
+      "storedRoomStatus": "LOBBY",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": false,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "LOBBY"
+    },
+    {
+      "id": "coop-ready-proof-backed",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "LOBBY",
+      "storedRoomStatus": "LOBBY",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "READY"
+    },
+    {
+      "id": "coop-snapshot-missing",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "LOBBY",
+      "storedRoomStatus": "LOBBY",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": false,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "LOBBY"
+    },
+    {
+      "id": "coop-publisher-absent-playing",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "PLAYING",
+      "storedRoomStatus": "PLAYING",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": false,
+      "publisherReady": true,
+      "expected": "SUSPENDED"
+    },
+    {
+      "id": "coop-publisher-not-ready-playing",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "PLAYING",
+      "storedRoomStatus": "PLAYING",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": false,
+      "expected": "RECOVERING"
+    },
+    {
+      "id": "coop-explicit-recovering",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "PLAYING",
+      "storedRoomStatus": "RECOVERING",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "RECOVERING"
+    },
+    {
+      "id": "coop-playing",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "PLAYING",
+      "storedRoomStatus": "PLAYING",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "PLAYING"
+    },
+    {
+      "id": "room-closed",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "PLAYING",
+      "storedRoomStatus": "PLAYING",
+      "roomClosed": true,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "CLOSED"
+    },
+    {
+      "id": "room-ended",
+      "gameMode": "COOP_DUNGEON",
+      "gameStatus": "ENDED",
+      "storedRoomStatus": "ENDED",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": true,
+      "publisherReady": true,
+      "expected": "ENDED"
+    },
+    {
+      "id": "competitive-preserves-stored-status",
+      "gameMode": "PVP_ARENA",
+      "gameStatus": "LOBBY",
+      "storedRoomStatus": "LOBBY",
+      "roomClosed": false,
+      "enoughPlayers": true,
+      "allReady": true,
+      "snapshotReady": true,
+      "publisherPresent": false,
+      "publisherReady": false,
+      "expected": "LOBBY"
+    }
+  ],
+  "clientOperations": [
+    "CREATE_ROOM",
+    "JOIN_ROOM",
+    "READY",
+    "MATCH_START",
+    "LEAVE"
+  ],
+  "authorityNotifications": [
+    "ROOM_STATE",
+    "MATCH_START",
+    "PLAYER_JOINED",
+    "PLAYER_LEFT",
+    "READY",
+    "LEVEL_PUBLISHER_CHANGED"
+  ],
+  "correlationResponses": [
+    "ACK",
+    "ERROR"
+  ]
+}

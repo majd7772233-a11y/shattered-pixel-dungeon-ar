@@ -1,5 +1,13 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-01 - Batch 3 local room authority foundation (partial)
+
+- Parent HEAD at implementation start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a` on `multiplayer-framework-core-14118577486727081892`. Batch 3 implementation/tests are local and uncommitted at this checkpoint; no push, PR, merge or deployment.
+- Introduces the common command-port seam and local in-process room authority, connection-bound invite/HMAC proofs, bounded requestId replay receipts, native-commit contracts for leave/publisher handoff, a shared Java/Worker policy fixture and unified typed authority routing.
+- Verification: Core 329/329 (35 JUnit XML; 0 failures/errors/skips); Worker 508/508 across 11 Vitest files plus six validators; TypeScript build PASS; Android Debug APK build PASS. APK 37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`.
+- Critical boundary: only the Native port API and deterministic test fakes exist. No production SPD Native adapter, app setup callsite, TCP/UDP LAN peer integration, or Bluetooth RFCOMM integration is connected. Local JOIN does not fabricate a remote Hero/spawn event. This is an architecture foundation, not a playable local multiplayer release.
+- No exact-head CI, emulator/ADB, physical-device, live Worker or deployment evidence is claimed. Phases 15/16/20/21/22 remain open; Phase 23 remains user-led. Full design and evidence: `LOCAL_ROOM_AUTHORITY_FOUNDATION.md`. Keep WebGPT task `214b5ac4-d6a7-46b4-b46c-40bdc45328fe` RUNNING/open.
+
 ## Current continuation checkpoint - 2026-11-30 - Phase 20-C room-code and lobby UX
 
 - Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; Batch 2 parent: 8cd4b829e; implementation commit: 44568df3419329776e3c7c636c4d71ace898074b (local/unpushed); no push or deployment.

@@ -56,6 +56,36 @@ export function getMatchModeRules(mode: unknown): MatchModeRules | null {
   return isMatchGameMode(mode) ? MATCH_MODE_RULES[mode] : null;
 }
 
+export interface RoomStatusProjectionInput {
+  gameMode: unknown;
+  gameStatus: string;
+  storedRoomStatus: string;
+  roomClosed: boolean;
+  enoughPlayers: boolean;
+  allReady: boolean;
+  snapshotReady: boolean;
+  publisherPresent: boolean;
+  publisherReady: boolean;
+}
+
+/** Keep the public room-state projection pure so local authority can prove parity against Worker. */
+export function projectRoomStatus(input: RoomStatusProjectionInput): string {
+  if (input.roomClosed || input.storedRoomStatus === "CLOSED") return "CLOSED";
+  if (input.gameStatus === "ENDED" || input.storedRoomStatus === "ENDED") return "ENDED";
+  if ((input.gameMode === "COOP_DUNGEON" || input.gameMode === "SURVIVAL")
+      && input.gameStatus === "PLAYING") {
+    if (input.storedRoomStatus === "SUSPENDED" || !input.publisherPresent) return "SUSPENDED";
+    if (input.storedRoomStatus === "RECOVERING" || !input.publisherReady) return "RECOVERING";
+    return "PLAYING";
+  }
+  if ((input.gameMode === "COOP_DUNGEON" || input.gameMode === "SURVIVAL")
+      && input.gameStatus === "LOBBY") {
+    return input.enoughPlayers && input.allReady && input.snapshotReady
+      && input.publisherPresent && input.publisherReady ? "READY" : "LOBBY";
+  }
+  return input.storedRoomStatus;
+}
+
 /** Require an enabled FFA mode, distinct living identities, and verified room membership for both players. */
 export function canPlayerTargetPlayer(input: {
   gameMode: unknown;

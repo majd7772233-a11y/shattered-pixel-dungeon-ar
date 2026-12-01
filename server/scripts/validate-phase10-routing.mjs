@@ -82,22 +82,33 @@ const androidRouteEnd = androidRouterSource.indexOf("private static void handleP
 assert.ok(androidRouteStart >= 0 && androidRouteEnd > androidRouteStart,
   "Android MessageRouter must expose one inspectable top-level routeMessage switch");
 const androidRoute = androidRouterSource.slice(androidRouteStart, androidRouteEnd);
-const androidRoutes = [...androidRoute.matchAll(/case\s+([A-Z][A-Z0-9_]*)\s*:/g)].map(match => match[1]);
+const androidAuthorityRouteStart = androidRouterSource.indexOf(
+  "private static boolean routeRoomAuthorityNotification"
+);
+assert.ok(androidAuthorityRouteStart >= 0 && androidAuthorityRouteStart < androidRouteStart,
+  "Android typed authority-notification dispatcher must be declared before routeMessage");
+const androidAuthorityRoute = androidRouterSource.slice(androidAuthorityRouteStart, androidRouteStart);
+const androidRoutingSource = androidAuthorityRoute + "\n" + androidRoute;
+const androidRoutes = [...androidRoutingSource.matchAll(/case\s+([A-Z][A-Z0-9_]*)\s*:/g)]
+  .map(match => match[1]);
 assert.equal(new Set(androidRoutes).size, androidRoutes.length,
-  "Android top-level routing must not contain duplicate message cases");
+  "Android authority dispatcher and top-level routing must not duplicate message cases");
 assert.deepEqual([...androidRoutes].sort(), [...messageEnum].sort(),
   "Every canonical MessageType must have exactly one explicit Android route decision");
-assert.ok(!androidRoute.includes("RemotePlayerActionReceiver.handleNetworkMessage"),
+assert.ok(!androidRoutingSource.includes("RemotePlayerActionReceiver.handleNetworkMessage"),
   "The Android router must never forward unrelated message types into the legacy Hero receiver");
 for (const [type, handler] of [
   ["PLAYER_JOINED", "handlePlayerJoinedMessage"],
   ["PLAYER_LEFT", "handlePlayerLeftMessage"],
   ["READY", "handleReadyMessage"],
+  ["LEVEL_PUBLISHER_CHANGED", "handleLevelPublisherChanged"],
   ["PING", "handlePingMessage"]
 ]) {
-  const caseStart = androidRoute.indexOf("case " + type + ":");
-  const nextCase = androidRoute.indexOf("\n            case ", caseStart + 1);
-  const caseBlock = androidRoute.slice(caseStart, nextCase < 0 ? androidRoute.length : nextCase);
+  const caseStart = androidRoutingSource.indexOf("case " + type + ":");
+  const nextCase = androidRoutingSource.indexOf("\n            case ", caseStart + 1);
+  const caseBlock = androidRoutingSource.slice(
+    caseStart, nextCase < 0 ? androidRoutingSource.length : nextCase
+  );
   assert.ok(caseStart >= 0 && caseBlock.includes(handler),
     "Android " + type + " must have its own typed handler");
 }

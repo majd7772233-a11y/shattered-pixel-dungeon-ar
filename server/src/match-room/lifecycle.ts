@@ -2,7 +2,7 @@ import type { NetworkMessage, SessionData } from "../protocol/types";
 import { hasCompleteNativeLevelSnapshot } from "../validators/world-state";
 import { isValidNativeHeroStateJson } from "../validators/combat-state";
 import { MatchRoomActions } from "./actions";
-import { getMatchModeRules, isMatchGameMode, isPlayableMatchGameMode } from "./mode-rules";
+import { getMatchModeRules, isMatchGameMode, isPlayableMatchGameMode, projectRoomStatus } from "./mode-rules";
 
 const ROOM_MEMBER_PREFIX = "roomMember:";
 const ROOM_READY_PREFIX = "roomReady:";
@@ -107,23 +107,17 @@ export class MatchRoomLifecycle extends MatchRoomActions {
     const publisherPresent = !!publisherId && members.some(member => member.playerId === publisherId
       && member.connected && ((mode !== "COOP_DUNGEON" && mode !== "SURVIVAL") || member.state === "ALIVE"));
     const publisherReady = this.isLevelPublisherReady();
-    let roomStatus = storedRoomStatus;
-    if (roomClosed || storedRoomStatus === "CLOSED") {
-      roomStatus = "CLOSED";
-    } else if (this.gameStatus === "ENDED" || storedRoomStatus === "ENDED") {
-      roomStatus = "ENDED";
-    } else if ((mode === "COOP_DUNGEON" || mode === "SURVIVAL") && this.gameStatus === "PLAYING") {
-      if (storedRoomStatus === "SUSPENDED" || !publisherPresent) {
-        roomStatus = "SUSPENDED";
-      } else if (storedRoomStatus === "RECOVERING" || !publisherReady) {
-        roomStatus = "RECOVERING";
-      } else {
-        roomStatus = "PLAYING";
-      }
-    } else if ((mode === "COOP_DUNGEON" || mode === "SURVIVAL") && this.gameStatus === "LOBBY") {
-      roomStatus = enoughPlayers && allReady && snapshotReady && publisherPresent && publisherReady
-        ? "READY" : "LOBBY";
-    }
+    const roomStatus = projectRoomStatus({
+      gameMode: mode,
+      gameStatus: this.gameStatus,
+      storedRoomStatus,
+      roomClosed,
+      enoughPlayers,
+      allReady,
+      snapshotReady,
+      publisherPresent,
+      publisherReady
+    });
     return {
       lifecycleVersion: 1,
       roomCreated: this.roomMetaValue("roomCreated") === "1",

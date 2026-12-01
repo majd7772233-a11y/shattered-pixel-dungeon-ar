@@ -1,0 +1,573 @@
+package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
+
+import com.badlogic.gdx.utils.JsonReader;
+import com.badlogic.gdx.utils.JsonValue;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+public class LocalRoomAuthorityTest {
+
+    @Test
+    public void invitationProofBindsConnectionAndIsConsumedOnce() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "host-create", "spoofed-host")).isAccepted());
+
+        String ticket = authority.createInvitation(host);
+        LocalRoomAuthority.InviteChallenge first = authority.beginPeerAuthentication("guest-connection-a");
+        LocalRoomAuthority.InviteChallenge second = authority.beginPeerAuthentication("guest-connection-b");
+        LocalRoomAuthority.InviteChallenge guestView = LocalRoomAuthority.InviteChallenge.fromWire(
+                first.getAuthorityId(), first.getConnectionId(), first.getChallengeId(), first.getNonce());
+        String proof = LocalRoomAuthority.createInvitationProof(ticket, guestView);
+
+        Assert.assertNull("A proof must not authenticate a different socket challenge",
+                authority.authenticatePeer(second, proof));
+        LocalRoomAuthority.Session guest = authority.authenticatePeer(first, proof);
+        Assert.assertNotNull(guest);
+        Assert.assertEquals(LocalRoomAuthority.Role.GUEST, guest.getRole());
+        Assert.assertNotEquals("guest-supplied IDs are never accepted", "spoofed-host", guest.getPlayerId());
+        Assert.assertArrayEquals(LocalRoomAuthority.deriveInvitationSessionKey(ticket, guestView),
+                guest.getIntegrityKey());
+
+        NetworkMessage frame = command(MessageType.READY,
+                "{\"ready\":false}", "authenticated-frame", guest.getPlayerId());
+        String frameTag = LocalRoomAuthority.createFrameAuthenticationTag(guest.getIntegrityKey(), frame);
+        Assert.assertTrue("A valid per-frame MAC must bind the connection identity",
+                authority.verifyAuthenticatedFrame(guest, frame, frameTag));
+        NetworkMessage sequenceTamper = command(MessageType.READY,
+                "{\"ready\":false}", "authenticated-frame", guest.getPlayerId());
+        sequenceTamper.sequence++;
+        Assert.assertFalse("Sequence changes invalidate the frame MAC",
+                authority.verifyAuthenticatedFrame(guest, sequenceTamper, frameTag));
+        NetworkMessage identityTamper = command(MessageType.READY,
+                "{\"ready\":false}", "authenticated-frame", "another-player");
+        Assert.assertFalse("The envelope sender must match the authenticated connection",
+                authority.verifyAuthenticatedFrame(guest, identityTamper, frameTag));
+
+        LocalRoomAuthority.InviteChallenge replay = authority.beginPeerAuthentication("guest-connection-c");
+        Assert.assertNull("Invitation tickets are one-use", authority.authenticatePeer(replay, proof));
+        authority.disconnect(guest);
+        Assert.assertFalse("Stale sessions cannot authenticate later frames",
+                authority.verifyAuthenticatedFrame(guest, frame, frameTag));
+    }
+
+    @Test
+    public void hostAndGuestShareOneRoomLifecycleAndNativeSequence() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        LocalRoomAuthority.Result create = authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create-1", "untrusted-sender"));
+        Assert.assertTrue(create.getErrorCode(), create.isAccepted());
+        Assert.assertTrue(hasMessage(create, MessageType.ACK));
+        Assert.assertTrue("Create must announce the real initial level publisher",
+                hasMessage(create, MessageType.LEVEL_PUBLISHER_CHANGED));
+        Assert.assertTrue(hasMessage(create, MessageType.ROOM_STATE));
+        assertRoomState(lastMessage(create, MessageType.ROOM_STATE), "LOBBY", 1, false, "host-player");
+        Assert.assertEquals(7L, port.world.sequence);
+
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-connection");
+        LocalRoomAuthority.Result join = authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", "join-1", "host-player"));
+        Assert.assertTrue(join.getErrorCode(), join.isAccepted());
+        Assert.assertFalse("A lobby join must not fabricate a Native SPD PLAYER_JOINED event",
+                hasMessage(join, MessageType.PLAYER_JOINED));
+        assertRoomState(lastMessage(join, MessageType.ROOM_STATE), "LOBBY", 2, false, "host-player");
+        Assert.assertEquals("JOIN must not advance the native world sequence", 7L, port.world.sequence);
+
+        LocalRoomAuthority.Result hostReady = authority.handle(host, readyCommand("host-ready", "attacker-id", 7));
+        Assert.assertTrue(hostReady.getErrorCode(), hostReady.isAccepted());
+        LocalRoomAuthority.Result guestReady = authority.handle(guest, readyCommand("guest-ready", "host-player", 7));
+        Assert.assertTrue(guestReady.getErrorCode(), guestReady.isAccepted());
+        assertRoomState(lastMessage(guestReady, MessageType.ROOM_STATE), "READY", 2, true, "host-player");
+        Assert.assertEquals("READY proofs are bound to port seed/sequence, not envelope sequence",
+                7L, port.world.sequence);
+
+        LocalRoomAuthority.Result start = authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}",
+                "start-1", "forged-owner"));
+        Assert.assertTrue(start.getErrorCode(), start.isAccepted());
+        Assert.assertTrue(hasMessage(start, MessageType.MATCH_START));
+        Assert.assertTrue(hasMessage(start, MessageType.SNAPSHOT));
+        assertRoomState(lastMessage(start, MessageType.ROOM_STATE), "PLAYING", 2, true, "host-player");
+        Assert.assertEquals("Room-control commands must not fabricate world sequence ticks",
+                7L, port.world.sequence);
+
+        LocalRoomAuthority.Result guestStart = authority.handle(guest, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}",
+                "guest-start", "host-player"));
+        Assert.assertFalse(guestStart.isAccepted());
+        Assert.assertEquals("MATCH_START_AUTHORITY_REQUIRED", guestStart.getErrorCode());
+    }
+
+    @Test
+    public void staleReadyProofIsRejectedAndCancelResetsReadinessWithoutAdvancingSequence() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-connection");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+
+        LocalRoomAuthority.Result stale = authority.handle(guest, readyCommand("stale", null, 8));
+        Assert.assertFalse(stale.isAccepted());
+        Assert.assertEquals("ROOM_WORLD_NOT_SYNCHRONIZED", stale.getErrorCode());
+
+        Assert.assertTrue(authority.handle(host, readyCommand("host-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand("guest-ready", "host-player", 7)).isAccepted());
+        LocalRoomAuthority.Result cancel = authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"CANCEL\"}", "cancel", null));
+        Assert.assertTrue(cancel.getErrorCode(), cancel.isAccepted());
+        assertRoomState(lastMessage(cancel, MessageType.ROOM_STATE), "LOBBY", 2, false, "host-player");
+        Assert.assertEquals(7L, port.world.sequence);
+    }
+
+    @Test
+    public void failedNativePreflightAndWrongThreadNeverProduceSuccessfulStart() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-connection");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+        Assert.assertTrue(authority.handle(host, readyCommand("host-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand("guest-ready", null, 7)).isAccepted());
+
+        port.allowStart = false;
+        LocalRoomAuthority.Result rejected = authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}", "start", null));
+        Assert.assertFalse(rejected.isAccepted());
+        Assert.assertEquals("NATIVE_AUTHORITY_REJECTED_MATCH_START", rejected.getErrorCode());
+
+        port.onGameThread = false;
+        LocalRoomAuthority.Result wrongThread = authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}", "start-2", null));
+        Assert.assertFalse(wrongThread.isAccepted());
+        Assert.assertEquals("ROOM_AUTHORITY_WRONG_THREAD", wrongThread.getErrorCode());
+        LocalRoomAuthority.Result wrongThreadDisconnect = authority.disconnect(host);
+        Assert.assertFalse(wrongThreadDisconnect.isAccepted());
+        Assert.assertEquals("ROOM_AUTHORITY_WRONG_THREAD", wrongThreadDisconnect.getErrorCode());
+        Assert.assertTrue("A rejected off-thread callback must retain its authenticated session",
+                authority.isCurrentSession(host));
+    }
+
+    @Test
+    public void guestLeaveAdvancesSequenceOnlyThroughNativeCommitAndHostLossClosesRoom() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-connection");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+        LocalRoomAuthority.Session remainingGuest = connectGuest(authority, host, "remaining-guest-connection");
+        Assert.assertTrue(authority.handle(remainingGuest,
+                command(MessageType.JOIN_ROOM, "{}", "join-remaining", null)).isAccepted());
+        Assert.assertTrue(authority.handle(host, readyCommand("host-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand("guest-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(remainingGuest,
+                readyCommand("remaining-ready", null, 7)).isAccepted());
+        NetworkMessage startCommand = command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}", "start", null);
+        Assert.assertTrue(authority.handle(host, startCommand).isAccepted());
+
+        LocalRoomAuthority.Result leave = authority.handle(guest, command(MessageType.LEAVE, "{}", "leave", null));
+        Assert.assertTrue(leave.getErrorCode(), leave.isAccepted());
+        NetworkMessage left = lastMessage(leave, MessageType.EVENT_BATCH);
+        Assert.assertEquals(8L, left.sequence);
+        Assert.assertTrue(left.payloadJson.contains("\"eventType\":\"PLAYER_LEFT\""));
+        Assert.assertTrue(left.payloadJson.contains(guest.getPlayerId()));
+        Assert.assertFalse("The leaver must not receive the world event a second time",
+                hasDirectMessage(leave, MessageType.EVENT_BATCH, guest.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.EVENT_BATCH, host.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.EVENT_BATCH, remainingGuest.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ROOM_STATE, guest.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ROOM_STATE, host.getPlayerId()));
+        for (LocalRoomAuthority.Delivery delivery : leave.getDeliveries()) {
+            Assert.assertFalse(delivery.isBroadcast());
+            MessageType type = delivery.getMessage().messageType;
+            if (type == MessageType.EVENT_BATCH || type == MessageType.PLAYER_LEFT
+                    || type == MessageType.LEVEL_PUBLISHER_CHANGED) {
+                Assert.assertNotEquals(guest.getPlayerId(), delivery.getRecipientPlayerId());
+            }
+        }
+        Assert.assertEquals("Native port owns the only world-sequence increment", 8L, port.world.sequence);
+
+        LocalRoomAuthority.Result startRetry = authority.handle(host, startCommand);
+        Assert.assertTrue(startRetry.isAccepted());
+        Assert.assertTrue("A start retry retains its correlation receipt", hasMessage(startRetry, MessageType.ACK));
+        Assert.assertTrue("A start retry returns a fresh room projection", hasMessage(startRetry, MessageType.ROOM_STATE));
+        Assert.assertFalse("A start retry must not rebroadcast MATCH_START", hasMessage(startRetry, MessageType.MATCH_START));
+        Assert.assertFalse("A start retry must not rebroadcast a potentially large SNAPSHOT",
+                hasMessage(startRetry, MessageType.SNAPSHOT));
+        Assert.assertFalse("A start retry must not rebroadcast sequenced events", hasMessage(startRetry, MessageType.EVENT_BATCH));
+        NetworkMessage retriedState = lastMessage(startRetry, MessageType.ROOM_STATE);
+        Assert.assertEquals(8L, retriedState.sequence);
+        Assert.assertEquals(2, new JsonReader().parse(retriedState.payloadJson).getInt("memberCount"));
+
+        NetworkMessage repeatedLeave = command(MessageType.LEAVE, "{}", "leave", null);
+        LocalRoomAuthority.Result replay = authority.handle(guest, repeatedLeave);
+        Assert.assertTrue(replay.isAccepted());
+        Assert.assertFalse("An idempotent LEAVE retry must not replay EVENT_BATCH",
+                hasMessage(replay, MessageType.EVENT_BATCH));
+        LocalRoomAuthority.Result newCommand = authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", "new-after-leave", null));
+        Assert.assertFalse(newCommand.isAccepted());
+        Assert.assertEquals("ROOM_SESSION_ROOM_LEFT", newCommand.getErrorCode());
+
+        LocalRoomAuthority.Result hostDisconnected = authority.disconnect(host);
+        Assert.assertTrue(hostDisconnected.isAccepted());
+        Assert.assertTrue(hasDirectMessage(hostDisconnected, MessageType.ROOM_STATE, remainingGuest.getPlayerId()));
+        assertRoomState(lastMessage(hostDisconnected, MessageType.ROOM_STATE), "CLOSED", 0, false, null);
+        Assert.assertFalse(authority.isCurrentSession(host));
+    }
+
+    @Test
+    public void hostLeaveClosesRoomAndNotifiesConnectedGuestBeforeRevokingItsSession() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-host-leave");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+
+        LocalRoomAuthority.Result leave = authority.handle(host, command(MessageType.LEAVE, "{}", "host-leave", null));
+        Assert.assertTrue(leave.getErrorCode(), leave.isAccepted());
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ACK, host.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ROOM_STATE, host.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ROOM_STATE, guest.getPlayerId()));
+        for (LocalRoomAuthority.Delivery delivery : leave.getDeliveries()) {
+            Assert.assertFalse(delivery.isBroadcast());
+            Assert.assertTrue(host.getPlayerId().equals(delivery.getRecipientPlayerId())
+                    || guest.getPlayerId().equals(delivery.getRecipientPlayerId()));
+        }
+        assertRoomState(lastMessage(leave, MessageType.ROOM_STATE), "CLOSED", 0, false, null);
+        Assert.assertFalse(authority.isCurrentSession(guest));
+    }
+
+    @Test
+    public void nonPublisherDisconnectRetainsRosterEntryAndClearsReadinessWithoutWorldTick() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-disconnect");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+        Assert.assertTrue(authority.handle(host, readyCommand("host-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand("guest-ready", null, 7)).isAccepted());
+
+        LocalRoomAuthority.Result disconnected = authority.disconnect(guest);
+        Assert.assertTrue(disconnected.getErrorCode(), disconnected.isAccepted());
+        Assert.assertTrue(hasMessage(disconnected, MessageType.READY));
+        Assert.assertTrue(hasMessage(disconnected, MessageType.PLAYER_LEFT));
+        NetworkMessage state = lastMessage(disconnected, MessageType.ROOM_STATE);
+        assertRoomState(state, "LOBBY", 2, false, "host-player");
+        JsonValue payload = new JsonReader().parse(state.payloadJson);
+        boolean foundDisconnected = false;
+        for (JsonValue member = payload.get("members").child; member != null; member = member.next) {
+            if (!guest.getPlayerId().equals(member.getString("playerId"))) continue;
+            foundDisconnected = true;
+            Assert.assertFalse(member.getBoolean("connected"));
+            Assert.assertFalse(member.getBoolean("ready"));
+            Assert.assertEquals("ALIVE", member.getString("state"));
+        }
+        Assert.assertTrue("A disconnect keeps the peer in the authoritative room roster", foundDisconnected);
+        Assert.assertEquals("Disconnect is not a Native world event", 7L, port.world.sequence);
+        Assert.assertFalse(authority.isCurrentSession(guest));
+    }
+
+    @Test
+    public void publisherDisconnectElectsLiveNativeReplacementAndPublishesSnapshotBeforeTerm() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-publisher");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+
+        port.world = new LocalRoomAuthority.WorldState(1234L, 7L, 1, 0, true,
+                guest.getPlayerId(), 2L, true, false);
+        LocalRoomAuthority.Result disconnected = authority.disconnect(guest);
+        Assert.assertTrue(disconnected.getErrorCode(), disconnected.isAccepted());
+        Assert.assertTrue(hasMessage(disconnected, MessageType.SNAPSHOT));
+        JsonValue publisher = new JsonReader().parse(
+                lastMessage(disconnected, MessageType.LEVEL_PUBLISHER_CHANGED).payloadJson);
+        Assert.assertEquals("host-player", publisher.getString("publisherId"));
+        Assert.assertEquals(3L, publisher.getLong("term"));
+        Assert.assertTrue("The preserved snapshot must precede the new publisher term",
+                indexOfMessage(disconnected, MessageType.SNAPSHOT)
+                        < indexOfMessage(disconnected, MessageType.LEVEL_PUBLISHER_CHANGED));
+        assertRoomState(lastMessage(disconnected, MessageType.ROOM_STATE), "LOBBY", 2, false, "host-player");
+        Assert.assertEquals(7L, port.world.sequence);
+    }
+
+    @Test
+    public void publisherDisconnectWithoutReplacementKeepsSnapshotAndSuspendsActiveMatch() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-publisher");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+        Assert.assertTrue(authority.handle(host, readyCommand("host-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand("guest-ready", null, 7)).isAccepted());
+        Assert.assertTrue(authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}",
+                "start", null)).isAccepted());
+
+        port.world = new LocalRoomAuthority.WorldState(1234L, 7L, 1, 0, true,
+                guest.getPlayerId(), 2L, true, false);
+        port.allowPublisherElection = false;
+        LocalRoomAuthority.Result disconnected = authority.disconnect(guest);
+        Assert.assertTrue(disconnected.getErrorCode(), disconnected.isAccepted());
+        Assert.assertTrue("Worker preserves a complete snapshot even without a replacement publisher",
+                hasMessage(disconnected, MessageType.SNAPSHOT));
+        JsonValue publisher = new JsonReader().parse(
+                lastMessage(disconnected, MessageType.LEVEL_PUBLISHER_CHANGED).payloadJson);
+        Assert.assertTrue(publisher.get("publisherId").isNull());
+        Assert.assertEquals(3L, publisher.getLong("term"));
+        assertRoomState(lastMessage(disconnected, MessageType.ROOM_STATE), "SUSPENDED", 2, false, "host-player");
+        Assert.assertEquals(7L, port.world.sequence);
+    }
+
+    @Test
+    public void requestIdReplayIsIdempotentAndCannotBeReboundToDifferentPayload() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        NetworkMessage create = command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create-once", "untrusted-host-id");
+
+        LocalRoomAuthority.Result first = authority.handle(host, create);
+        Assert.assertTrue(first.getErrorCode(), first.isAccepted());
+        Assert.assertEquals(1, port.claimPublisherCalls);
+
+        LocalRoomAuthority.Result replay = authority.handle(host, create);
+        Assert.assertTrue(replay.getErrorCode(), replay.isAccepted());
+        Assert.assertEquals("A duplicate request must not re-claim the native publisher",
+                1, port.claimPublisherCalls);
+        Assert.assertTrue("A retry must receive a fresh direct ACK and state",
+                hasMessage(replay, MessageType.ACK) && hasMessage(replay, MessageType.ROOM_STATE));
+        for (LocalRoomAuthority.Delivery delivery : replay.getDeliveries()) {
+            Assert.assertEquals("Retries must not rebroadcast to the room",
+                    "host-player", delivery.getRecipientPlayerId());
+        }
+
+        NetworkMessage rebound = command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"PVP_ARENA\"}", "create-once", "untrusted-host-id");
+        LocalRoomAuthority.Result reused = authority.handle(host, rebound);
+        Assert.assertFalse(reused.isAccepted());
+        Assert.assertEquals("ROOM_REQUEST_ID_REUSED", reused.getErrorCode());
+        Assert.assertEquals(1, port.claimPublisherCalls);
+
+        NetworkMessage noRequestId = command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", null, "untrusted-host-id");
+        LocalRoomAuthority.Result missing = authority.handle(host, noRequestId);
+        Assert.assertFalse(missing.isAccepted());
+        Assert.assertEquals("INVALID_REQUEST_ID", missing.getErrorCode());
+    }
+
+    @Test
+    public void unsupportedNativeModeIsRejectedBeforeRoomCreation() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Result result = authority.handle(authority.getHostSession(),
+                command(MessageType.CREATE_ROOM, "{\"gameMode\":\"SURVIVAL\"}", "unsupported-mode", null));
+        Assert.assertFalse(result.isAccepted());
+        Assert.assertEquals("UNSUPPORTED_GAME_MODE", result.getErrorCode());
+        Assert.assertFalse(hasMessage(result, MessageType.ROOM_STATE));
+        Assert.assertEquals(0, port.claimPublisherCalls);
+    }
+
+    @Test
+    public void fullRoomUsesSharedModeCapacityAndNoConnectionClaimCreatesMembership() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"PVP_ARENA\"}", "create", "guest-pretends-host")).isAccepted());
+        for (int i = 0; i < 3; i++) {
+            LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-connection-" + i);
+            Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join-" + i, null)).isAccepted());
+        }
+        LocalRoomAuthority.Session extra = connectGuest(authority, host, "extra-connection");
+        LocalRoomAuthority.Result full = authority.handle(extra,
+                command(MessageType.JOIN_ROOM, "{}", "join-extra", "host-player"));
+        Assert.assertFalse(full.isAccepted());
+        Assert.assertEquals("ROOM_FULL", full.getErrorCode());
+        LocalRoomAuthority.Result roomUpdate = authority.handle(host, command(MessageType.READY,
+                "{\"ready\":false}", "unready", null));
+        assertRoomState(lastMessage(roomUpdate, MessageType.ROOM_STATE), "LOBBY", 4, false, "host-player");
+        for (LocalRoomAuthority.Delivery delivery : roomUpdate.getDeliveries()) {
+            Assert.assertFalse(delivery.isBroadcast());
+            Assert.assertNotEquals(extra.getPlayerId(), delivery.getRecipientPlayerId());
+        }
+    }
+
+    private static LocalRoomAuthority.Session connectGuest(LocalRoomAuthority authority,
+            LocalRoomAuthority.Session host, String connectionId) {
+        String invitation = authority.createInvitation(host);
+        LocalRoomAuthority.InviteChallenge challenge = authority.beginPeerAuthentication(connectionId);
+        String proof = LocalRoomAuthority.createInvitationProof(invitation, challenge);
+        return authority.authenticatePeer(challenge, proof);
+    }
+
+    private static NetworkMessage command(MessageType type, String payload, String requestId, String senderId) {
+        NetworkMessage message = new NetworkMessage(type, payload);
+        message.requestId = requestId;
+        message.senderId = senderId;
+        message.sequence = 999999L;
+        return message;
+    }
+
+    private static NetworkMessage readyCommand(String requestId, String senderId, long proofSequence) {
+        String payload = "{\"ready\":true,\"seed\":1234,\"sequence\":" + proofSequence
+                + ",\"className\":\"WARRIOR\",\"heroStateJson\":\"{\\\"hp\\\":20,\\\"ht\\\":20,\\\"pos\\\":3,\\\"shielding\\\":0}\"}";
+        return command(MessageType.READY, payload, requestId, senderId);
+    }
+
+    private static int indexOfMessage(LocalRoomAuthority.Result result, MessageType type) {
+        int index = 0;
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery.getMessage().messageType == type) return index;
+            index++;
+        }
+        return -1;
+    }
+
+    private static boolean hasMessage(LocalRoomAuthority.Result result, MessageType type) {
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery.getMessage().messageType == type) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasDirectMessage(LocalRoomAuthority.Result result, MessageType type,
+                                            String recipientPlayerId) {
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery.getMessage().messageType == type
+                    && recipientPlayerId.equals(delivery.getRecipientPlayerId())) return true;
+        }
+        return false;
+    }
+
+    private static NetworkMessage lastMessage(LocalRoomAuthority.Result result, MessageType type) {
+        NetworkMessage found = null;
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery.getMessage().messageType == type) found = delivery.getMessage();
+        }
+        Assert.assertNotNull("Expected outbound " + type + " in " + result.getErrorCode(), found);
+        return found;
+    }
+
+    private static void assertRoomState(NetworkMessage message, String status, int members,
+                                        boolean allReady, String owner) {
+        JsonValue payload = new JsonReader().parse(message.payloadJson);
+        Assert.assertEquals(status, payload.getString("roomStatus"));
+        Assert.assertEquals(members, payload.getInt("memberCount"));
+        Assert.assertEquals(allReady, payload.getBoolean("allReady"));
+        JsonValue ownerValue = payload.get("ownerId");
+        String actualOwner = ownerValue == null || ownerValue.isNull() ? null : ownerValue.asString();
+        Assert.assertEquals(owner, actualOwner);
+        Assert.assertEquals(1, payload.getInt("lifecycleVersion"));
+    }
+
+    private static final class FakeNativePort implements LocalRoomAuthority.NativeRoomAuthorityPort {
+        LocalRoomAuthority.WorldState world = new LocalRoomAuthority.WorldState(
+                1234L, 7L, 1, 0, true, null, -1L, false, false);
+        boolean onGameThread = true;
+        boolean allowStart = true;
+        int claimPublisherCalls;
+        boolean allowPublisherElection = true;
+
+        @Override public boolean isOnGameThread() { return onGameThread; }
+        @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
+        @Override public boolean supportsGameMode(String mode) {
+            return "COOP_DUNGEON".equals(mode) || "PVP_ARENA".equals(mode);
+        }
+
+        @Override
+        public boolean claimInitialPublisher(String playerId, long seed, long sequence) {
+            claimPublisherCalls++;
+            if (world.publisherPlayerId != null || world.seed != seed || world.sequence != sequence) return false;
+            world = new LocalRoomAuthority.WorldState(seed, sequence, world.depth, world.branch,
+                    world.completeSnapshot, playerId, 1L, true, world.transitionPending);
+            return true;
+        }
+
+        @Override
+        public LocalRoomAuthority.ValidatedHeroState validateReadyProof(
+                String playerId, String className, String heroStateJson, long seed, long sequence) {
+            if (seed != world.seed || sequence != world.sequence
+                    || !heroStateJson.contains("\"hp\":20")) return null;
+            return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE", 20, 20, 3, 0);
+        }
+
+        @Override
+        public boolean canStartMatch(String mode, long seed, long sequence,
+                                     List<LocalRoomAuthority.MemberView> roster) {
+            return allowStart && seed == world.seed && sequence == world.sequence
+                    && world.completeSnapshot && !world.transitionPending && world.publisherReady;
+        }
+
+        @Override
+        public NetworkMessage buildCurrentSnapshotMessage() {
+            NetworkMessage snapshot = new NetworkMessage(MessageType.SNAPSHOT, "{\"nativeSnapshot\":true}");
+            snapshot.sequence = world.sequence;
+            return snapshot;
+        }
+
+        @Override
+        public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
+                String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
+            if (expectedSeed != world.seed || expectedSequence != world.sequence) return null;
+            if (!inMatch) {
+                return new LocalRoomAuthority.PlayerLeaveCommit(world, null, null, null, true);
+            }
+            long nextSequence = world.sequence + 1L;
+            world = new LocalRoomAuthority.WorldState(world.seed, nextSequence,
+                    world.depth, world.branch, world.completeSnapshot, world.publisherPlayerId,
+                    world.publisherTerm, world.publisherReady, world.transitionPending);
+            NetworkMessage event = new NetworkMessage(MessageType.EVENT_BATCH,
+                    "[{\"sequence\":" + nextSequence + ",\"eventType\":\"PLAYER_LEFT\","
+                            + "\"depth\":" + world.depth + ",\"action\":{\"playerId\":"
+                            + new com.badlogic.gdx.utils.Json().toJson(playerId)
+                            + ",\"reason\":\"VOLUNTARY_LEAVE\"}}]");
+            event.senderId = "SERVER";
+            event.sequence = nextSequence;
+            return new LocalRoomAuthority.PlayerLeaveCommit(world, event, null, null, true);
+        }
+
+        @Override
+        public LocalRoomAuthority.PublisherDisconnectCommit commitPublisherDisconnect(
+                String disconnectedPlayerId, long expectedSeed, long expectedSequence,
+                long expectedPublisherTerm, boolean ownerDisconnected, boolean lobby, boolean inMatch) {
+            if (!disconnectedPlayerId.equals(world.publisherPlayerId)
+                    || expectedSeed != world.seed || expectedSequence != world.sequence
+                    || expectedPublisherTerm != world.publisherTerm) return null;
+            String next = allowPublisherElection
+                    ? ("host-player".equals(disconnectedPlayerId) ? null : "host-player") : null;
+            long nextTerm = world.publisherTerm + 1L;
+            world = new LocalRoomAuthority.WorldState(world.seed, world.sequence,
+                    world.depth, world.branch, world.completeSnapshot, next, nextTerm,
+                    next != null && !inMatch, world.transitionPending);
+            NetworkMessage snapshot = world.completeSnapshot ? buildCurrentSnapshotMessage() : null;
+            boolean transferOwner = ownerDisconnected && lobby && next != null;
+            return new LocalRoomAuthority.PublisherDisconnectCommit(world,
+                    transferOwner ? next : null,
+                    snapshot, transferOwner, true);
+        }
+    }
+}

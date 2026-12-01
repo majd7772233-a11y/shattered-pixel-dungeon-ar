@@ -1,6 +1,18 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## Batch 3 ` Shared local room authority foundation (2026-12-01; local automated acceptance)
+
+Implementation source and tests are currently uncommitted on `multiplayer-framework-core-14118577486727081892`, based on parent HEAD `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.
+
+- `LocalRoomAuthorityTest.java`: **12 tests** cover invitation/HMAC identity, room lifecycle, stale readiness, wrong-thread rejection, native-committed leave, duplicate requestId replay, offline roster retention, publisher handoff with snapshot ordering, no-replacement suspension and unsupported native-mode rejection.
+- `RoomAuthorityCommandPortTest.java`: validates the in-process bridge, transport-adapter contract, protocol classifications and parity of lifecycle outcomes across local/transport command ports.
+- `RoomAuthorityContractParityTest.java`: checks the shared four-mode matrix, pure room-status projection cases and message classifications against `protocol/room-authority-contract-v1.json`.
+- Full Core result after the request-replay cache hardening: **329 tests / 35 XML reports / 0 failures / 0 errors / 0 skipped**; `gradlew.bat :core:test` BUILD SUCCESSFUL.
+- Worker full suite: **508/508 Vitest executions across 11 files**; all six schema/routing validators pass; TypeScript build passes.
+- Android Debug APK: `:android:assembleDebug` BUILD SUCCESSFUL, 46 actionable tasks (5 executed, 41 up-to-date); APK 37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`.
+- These are local automated results, not exact-head CI. No production Worker deploy, live room smoke, emulator/ADB, physical-device, LAN/UDP peer or Bluetooth RFCOMM match is claimed. The production SPD Native port and local transport integrations remain follow-on work; see `LOCAL_ROOM_AUTHORITY_FOUNDATION.md`.
+
 ## Phase 21-B - Multiplayer visuals, navigation and lifecycle regressions
 
 Implementation commit: `7e1509691c0da232224fc8e2f2aec253637bb39a` (local/unpushed).

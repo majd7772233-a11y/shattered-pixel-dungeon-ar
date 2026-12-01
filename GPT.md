@@ -1,3 +1,17 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (BATCH 3 LOCAL ROOM AUTHORITY FOUNDATION; AUTOMATED ACCEPTANCE PASS; LOCAL NETWORK INTEGRATION OPEN)
+
+- Current WebGPT task: `214b5ac4-d6a7-46b4-b46c-40bdc45328fe`. Keep RUNNING/open; do not submit or terminate it.
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; only permitted branch: `multiplayer-framework-core-14118577486727081892`. Batch 3 parent HEAD at start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`; branch was ahead 28 of configured origin. Batch 3 source/tests/protocol/docs are local and uncommitted; no new commit, push, PR, merge or deploy has been performed. Do not touch main, create branches, fetch/reset/rebase or rewrite history.
+- Batch 3 adds a common `RoomAuthorityCommandPort`, transport adapter, in-process `LocalRoomAuthorityCommandPort`, local room state machine, connection-bound invitation/HMAC frame proof, bounded requestId idempotency receipts, shared Java/Worker mode/status rules, a versioned protocol parity fixture, and unified typed authority-notification routing. Worker `projectRoomStatus` is extracted as a pure helper and checked against the same projection cases.
+- Native SPD gameplay is **not** simulated by the local authority. The `NativeRoomAuthorityPort` contract requires current-world access, supported-mode admission, native ready proof, start preflight, snapshot generation, native-committed player leave and publisher-disconnect handoff. Only deterministic test fakes exist; no production SPD Native adapter or setup-scene installation callsite exists yet.
+- Local authority safety includes one-use invitation tickets and connection-bound challenges, session HMAC per-frame verification, requestId fingerprint/collision detection, 256-request per-session cap, compact ACK/ERROR-only replay cache and fresh ROOM_STATE on successful retries. Leave and publisher-loss sequence/term changes are accepted only when returned as validated native commits.
+- Join deliberately does not fabricate PLAYER_JOINED/spawn state before a real Native Hero is materialized. LAN TCP/UDP discovery and peer sockets are not wired to the local authority; Bluetooth RFCOMM is not wired; the in-process delivery sink is not a transport. Batch 4 LAN and Batch 5 Bluetooth remain follow-on work. Do not claim local-network playability.
+- Verification on 2026-12-01: Core 329 tests / 35 XML reports / 0 failures/errors/skips; LocalRoomAuthorityTest 12/12; backend npm test 508/508 across 11 Vitest files plus all six validation guards; TypeScript build PASS; Android Debug APK build PASS (46 tasks, 5 executed, 41 up-to-date). APK 37,132,969 bytes; SHA-256 `08D9C9A250472C128D23817755A95E2D2700F2A165A8D685D5BA5139EB4549CE`.
+- No exact-head CI, emulator/ADB, physical-device test, LAN/Bluetooth pairing/game, live hosted-room smoke or Worker deployment was run. Phase 15/16 remain OPEN; Phase 20/21/22 remain OPEN. Phase 23 remains user-led. Detailed status: `docs/multiplayer/LOCAL_ROOM_AUTHORITY_FOUNDATION.md`.
+- Preserve `server/.wrangler/` and `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md` as untracked. Protected native files `Hero.java`, `Mob.java` and `WorldSnapshot.java` remain untouched.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-11-30 (PHASE 20-C ROOM-CODE/LOBBY UX; LOCAL ACCEPTANCE PASS; SERVICE/RENDERED GATES OPEN)
 
 - Current WebGPT task: `36c31e97-dd6b-46c2-a6c1-34f2371a586f`. Keep RUNNING/open; do not submit or terminate it.
