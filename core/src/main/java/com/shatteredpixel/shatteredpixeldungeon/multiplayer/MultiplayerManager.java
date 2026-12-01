@@ -62,6 +62,11 @@ public class MultiplayerManager implements TransportCallback {
    private boolean pendingUnblessedAnkhWasLevelLocked;
    private volatile NetworkTransport activeTransport;
    private volatile RoomAuthorityCommandPort roomAuthorityCommandPort;
+   /** Ticket is accepted out-of-band and is never copied into a NetworkMessage. */
+   private volatile String localLanGuestInvitationTicket;
+   /** The LAN HELLO identity remains stable even after the authority assigns a room player ID. */
+   private volatile String localLanTransportPlayerId;
+   private volatile LocalRoomPeerClientSession localLanPeerSession;
    private Supplier<InternetTransport> internetTransportFactory = InternetTransport::new;
    private GameMode currentGameMode = new CoopMode();
    private boolean authoritativeGameModeResolved;
@@ -628,6 +633,20 @@ public class MultiplayerManager implements TransportCallback {
       this.startSession(roomCode, initialPlayerId, transport, true);
    }
 
+   /**
+    * Supplies the one-use invitation ticket for the next LAN guest connection. Call before
+    * startSession(); the manager transfers it into LocalRoomPeerClientSession on first challenge.
+    */
+   public synchronized void configureLocalLanGuestInvitationTicket(String invitationTicket) {
+      if (sessionState != SessionState.DISCONNECTED && sessionState != SessionState.FAILED) {
+         throw new IllegalStateException("SESSION_ALREADY_ACTIVE");
+      }
+      if (invitationTicket == null || !invitationTicket.matches("[A-Za-z0-9_-]{40,128}")) {
+         throw new IllegalArgumentException("ROOM_INVITATION_TICKET_INVALID");
+      }
+      localLanGuestInvitationTicket = invitationTicket;
+   }
+
    public synchronized void startSession(String roomCode, String initialPlayerId, NetworkTransport transport, boolean createRoom) {
       if (transport == null) throw new IllegalArgumentException("TRANSPORT_REQUIRED");
       if (transport instanceof InternetTransport && !networkAvailable) {
@@ -653,6 +672,11 @@ public class MultiplayerManager implements TransportCallback {
       this.roomLifecycleSession = internet;
       this.roomCode = internet ? buildRoomLifecycleEndpoint(roomCode.trim()) : roomCode.trim();
       this.localPlayerId = initialPlayerId.trim();
+      if (this.localLanPeerSession != null) this.localLanPeerSession.close();
+      this.localLanPeerSession = null;
+      boolean localLanGuest = transport instanceof LANTransport && !createRoom;
+      this.localLanTransportPlayerId = localLanGuest ? this.localPlayerId : null;
+      if (!localLanGuest) this.localLanGuestInvitationTicket = null;
       this.sessionToken = null;
       this.initialSessionHandshakePending = false;
       this.reconnectHandshakePending = false;
@@ -772,7 +796,7 @@ public class MultiplayerManager implements TransportCallback {
       sessionError = null;
       roomMembership = false;
       roomLifecycleVersion = 0;
-       roomLifecycleSession = false;
+      roomLifecycleSession = false;
       roomOwnerId = null;
       roomStatus = "LOBBY";
       roomLifecycleError = null;
@@ -787,6 +811,7 @@ public class MultiplayerManager implements TransportCallback {
       NetworkTransport previous = activeTransport;
       activeTransport = null;
       roomAuthorityCommandPort = null;
+      clearLocalLanGuestAuthentication();
       if (previous != null) {
          try { previous.disconnect(); } catch (RuntimeException ignored) {}
       }
@@ -2011,6 +2036,7 @@ public class MultiplayerManager implements TransportCallback {
       failInitialSession(reason == null ? "CONNECTION_CLOSED_BEFORE_SESSION" : reason);
    }
    public synchronized void onMessageReceived(NetworkMessage message) {
+      if (message != null && handleLocalLanGuestAuthenticationMessage(message)) return;
       if (message != null) {
          if (this.isMultiplayerActive || message.messageType == MessageType.SESSION && this.sessionState == MultiplayerManager.SessionState.TRANSPORT_CONNECTED) {
             if (message.messageType == MessageType.ERROR && message.payloadJson != null && message.payloadJson.contains("\"SESSION_REPLACED\"")) {
@@ -2217,6 +2243,97 @@ public class MultiplayerManager implements TransportCallback {
       }
    }
 
+   private boolean handleLocalLanGuestAuthenticationMessage(NetworkMessage message) {
+      if (localLanTransportPlayerId == null || !(activeTransport instanceof LANTransport)) return false;
+
+      LANTransport lan = (LANTransport) activeTransport;
+      if (message.messageType == MessageType.SESSION) {
+         if (localLanPeerSession != null) {
+            failInitialSession("LOCAL_ROOM_DUPLICATE_TRANSPORT_SESSION");
+            return true;
+         }
+         return false;
+      }
+
+      if (message.messageType == MessageType.ROOM_AUTH_CHALLENGE) {
+         if (localLanPeerSession != null || localLanGuestInvitationTicket == null) {
+            failInitialSession(localLanGuestInvitationTicket == null
+                    ? "LOCAL_ROOM_INVITATION_REQUIRED" : "LOCAL_ROOM_UNEXPECTED_CHALLENGE");
+            return true;
+         }
+         String expectedHostTransportId = lan.getRemoteHostId();
+         if (expectedHostTransportId == null || !expectedHostTransportId.equals(message.senderId)) {
+            failInitialSession("LOCAL_ROOM_HOST_ID_MISMATCH");
+            return true;
+         }
+         try {
+            LocalRoomPeerClientSession peerSession = new LocalRoomPeerClientSession(
+                    expectedHostTransportId, localLanTransportPlayerId, localLanGuestInvitationTicket);
+            localLanGuestInvitationTicket = null;
+            NetworkMessage proof = peerSession.respondToChallenge(message);
+            if (proof == null) {
+               peerSession.close();
+               failInitialSession("LOCAL_ROOM_CHALLENGE_INVALID");
+               return true;
+            }
+            localLanPeerSession = peerSession;
+            activeTransport.send(proof);
+         } catch (RuntimeException invalidChallenge) {
+            failInitialSession("LOCAL_ROOM_CHALLENGE_INVALID");
+         }
+         return true;
+      }
+
+      if (message.messageType == MessageType.ROOM_AUTH_ACCEPTED) {
+         LocalRoomPeerClientSession peerSession = localLanPeerSession;
+         if (peerSession == null || !peerSession.acceptAcceptance(message)) {
+            failInitialSession("LOCAL_ROOM_ACCEPTANCE_INVALID");
+            return true;
+         }
+         String assignedPlayerId = peerSession.getAssignedPlayerId();
+         if (assignedPlayerId == null || assignedPlayerId.trim().isEmpty()) {
+            failInitialSession("LOCAL_ROOM_ASSIGNED_ID_INVALID");
+            return true;
+         }
+         localPlayerId = assignedPlayerId;
+         roomAuthorityCommandPort = new AuthenticatedTransportRoomAuthorityCommandPort(
+                 activeTransport, peerSession);
+         roomLifecycleSession = true;
+         roomLifecycleVersion = 1;
+         roomMembership = false;
+         roomOwnerId = null;
+         roomStatus = "LOBBY";
+         roomLifecycleError = null;
+         sessionError = null;
+         sessionState = SessionState.SESSION_BOUND;
+         if (!joinRoom()) failInitialSession("LOCAL_ROOM_JOIN_REQUEST_FAILED");
+         return true;
+      }
+
+      if (message.messageType == MessageType.ROOM_AUTHENTICATED_DELIVERY) {
+         LocalRoomPeerClientSession peerSession = localLanPeerSession;
+         NetworkMessage verifiedDelivery = peerSession == null ? null : peerSession.unwrapDelivery(message);
+         if (verifiedDelivery == null) {
+            failInitialSession("LOCAL_ROOM_DELIVERY_AUTHENTICATION_FAILED");
+            return true;
+         }
+         onMessageReceived(verifiedDelivery);
+         return true;
+      }
+
+      // SESSION is the sole unauthenticated transport bootstrap message. Every room/game message
+      // after that point must be inside an authenticated authority delivery envelope.
+      failInitialSession("LOCAL_ROOM_AUTHENTICATED_MESSAGE_REQUIRED");
+      return true;
+   }
+
+   private void clearLocalLanGuestAuthentication() {
+      if (localLanPeerSession != null) localLanPeerSession.close();
+      localLanPeerSession = null;
+      localLanGuestInvitationTicket = null;
+      localLanTransportPlayerId = null;
+   }
+
    private synchronized void failInitialSession(String errorCode) {
       initialSessionHandshakePending = false;
       cancelSessionHandshakeTimeout();
@@ -2240,6 +2357,7 @@ public class MultiplayerManager implements TransportCallback {
       NetworkTransport failed = activeTransport;
       activeTransport = null;
       roomAuthorityCommandPort = null;
+      clearLocalLanGuestAuthentication();
       if (failed != null) {
          try { failed.disconnect(); } catch (RuntimeException ignored) {}
       }

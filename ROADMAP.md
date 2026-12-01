@@ -1392,3 +1392,14 @@ lookup, HMAC envelope and exact socket ID are used for both local-host and peer-
 The routing regression now places both guests in the room, then checks that guest B receives its
 correlated JOIN ACK while guest A receives only its own direct responses plus shared room updates.
 
+## 2026-12-01 - MultiplayerManager LAN guest authentication bridge
+
+MultiplayerManager now handles LAN guest authentication control frames directly on its
+render-thread message path. The expected host identity is taken from the completed LAN client
+handshake, invitation proof is sent without exposing the ticket, and verified acceptance adopts
+the authority-assigned player ID while preserving the original transport HELLO identity.
+
+The guest command port wraps CREATE/JOIN/READY/MATCH_START/LEAVE only. Manager delivery ingress
+verifies the host, recipient and HMAC before passing the inner message to MessageRouter; raw
+unauthenticated room/game frames are rejected. Host bootstrap, invite-code UI, and gameplay
+message handling remain open.

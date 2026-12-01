@@ -1,0 +1,225 @@
+package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
+
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class MultiplayerManagerLocalLanAuthenticationTest {
+
+    private MultiplayerManager manager;
+
+    @Before
+    public void setUp() {
+        manager = MultiplayerManager.getInstance();
+        manager.endSession();
+    }
+
+    @After
+    public void tearDown() {
+        manager.endSession();
+    }
+
+    @Test
+    public void guestHandshakeInstallsAssignedIdentityAndSendsSignedJoinCommand() {
+        LocalRoomAuthority authority = createRoomAuthority();
+        String ticket = authority.createInvitation(authority.getHostSession());
+        LocalRoomAuthority.InviteChallenge challenge =
+                authority.beginPeerAuthentication("socket-guest-one");
+
+        RecordingLanTransport transport = new RecordingLanTransport("host-transport");
+        manager.configureLocalLanGuestInvitationTicket(ticket);
+        manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
+
+        NetworkMessage challengeWire = LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
+                challenge, "host-transport");
+        manager.onMessageReceived(challengeWire);
+        Assert.assertEquals(1, transport.sent.size());
+        NetworkMessage proofWire = transport.sent.get(0);
+        Assert.assertEquals(MessageType.ROOM_AUTH_RESPONSE, proofWire.messageType);
+        Assert.assertFalse("The ticket must never be placed on the LAN wire",
+                proofWire.payloadJson.contains(ticket));
+
+        LocalRoomPeerAuthenticationProtocol.Proof proof =
+                LocalRoomPeerAuthenticationProtocol.parseProofMessage(
+                        proofWire, "socket-guest-one", "guest-transport");
+        Assert.assertNotNull(proof);
+        LocalRoomAuthority.Session guest = authority.authenticatePeer(
+                proof.getChallenge(), proof.getProof());
+        Assert.assertNotNull(guest);
+
+        NetworkMessage acceptance = LocalRoomPeerAuthenticationProtocol.createAcceptedMessage(
+                guest, challenge, "host-transport");
+        manager.onMessageReceived(acceptance);
+
+        Assert.assertEquals("The room identity must come from LocalRoomAuthority",
+                guest.getPlayerId(), manager.getLocalPlayerId());
+        Assert.assertNotEquals("The transport HELLO identity must remain separate",
+                "guest-transport", manager.getLocalPlayerId());
+        Assert.assertEquals(2, transport.sent.size());
+        NetworkMessage joinFrame = transport.sent.get(1);
+        Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_FRAME, joinFrame.messageType);
+        Assert.assertEquals("The outer TCP identity remains the original HELLO identity",
+                "guest-transport", joinFrame.senderId);
+        Assert.assertFalse(joinFrame.payloadJson.contains(ticket));
+
+        NetworkMessage joinCommand =
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                        joinFrame, "socket-guest-one", "guest-transport", authority, guest);
+        Assert.assertNotNull(joinCommand);
+        Assert.assertEquals(MessageType.JOIN_ROOM, joinCommand.messageType);
+        Assert.assertEquals(guest.getPlayerId(), joinCommand.senderId);
+        Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
+
+        NetworkMessage roomState = new NetworkMessage(MessageType.ROOM_STATE,
+                "{\"lifecycleVersion\":1,\"roomStatus\":\"LOBBY\"}");
+        roomState.senderId = "SERVER";
+        NetworkMessage signedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                roomState, guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+        manager.onMessageReceived(signedDelivery);
+        Assert.assertTrue("A verified delivery must not fail the transport session",
+                manager.isMultiplayerActive());
+        Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
+
+        authority.disconnect(guest);
+    }
+
+    @Test
+    public void guestRejectsRawRoomMessagesBeforeAuthentication() {
+        RecordingLanTransport transport = new RecordingLanTransport("host-transport");
+        manager.configureLocalLanGuestInvitationTicket(
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
+
+        NetworkMessage rawRoomState = new NetworkMessage(MessageType.ROOM_STATE,
+                "{\"roomStatus\":\"LOBBY\"}");
+        transport.callback.onMessageReceived(rawRoomState);
+
+        Assert.assertEquals(MultiplayerManager.SessionState.FAILED, manager.getSessionState());
+        Assert.assertFalse(manager.isMultiplayerActive());
+        Assert.assertFalse(transport.isConnected());
+        Assert.assertEquals("LOCAL_ROOM_AUTHENTICATED_MESSAGE_REQUIRED", manager.getSessionError());
+    }
+
+    @Test
+    public void guestRejectsChallengeFromUnexpectedHostTransportIdentity() {
+        LocalRoomAuthority authority = createRoomAuthority();
+        LocalRoomAuthority.InviteChallenge challenge =
+                authority.beginPeerAuthentication("socket-guest-wrong-host");
+
+        RecordingLanTransport transport = new RecordingLanTransport("selected-host-transport");
+        manager.configureLocalLanGuestInvitationTicket(
+                "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB");
+        manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
+
+        NetworkMessage forgedHostChallenge = LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
+                challenge, "attacker-transport");
+        manager.onMessageReceived(forgedHostChallenge);
+
+        Assert.assertEquals(MultiplayerManager.SessionState.FAILED, manager.getSessionState());
+        Assert.assertFalse(transport.isConnected());
+        Assert.assertEquals("LOCAL_ROOM_HOST_ID_MISMATCH", manager.getSessionError());
+    }
+
+    @Test
+    public void guestRequiresInvitationTicketWhenHostRequestsAuthentication() {
+        LocalRoomAuthority authority = createRoomAuthority();
+        LocalRoomAuthority.InviteChallenge challenge =
+                authority.beginPeerAuthentication("socket-guest-no-ticket");
+        RecordingLanTransport transport = new RecordingLanTransport("host-transport");
+        manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
+
+        manager.onMessageReceived(LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
+                challenge, "host-transport"));
+
+        Assert.assertEquals(MultiplayerManager.SessionState.FAILED, manager.getSessionState());
+        Assert.assertEquals("LOCAL_ROOM_INVITATION_REQUIRED", manager.getSessionError());
+        Assert.assertFalse(transport.isConnected());
+    }
+
+    private static LocalRoomAuthority createRoomAuthority() {
+        LocalRoomAuthority authority = new LocalRoomAuthority(
+                "host-player", "host-local-session", new PreWorldNativePort());
+        NetworkMessage create = new NetworkMessage(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}");
+        create.senderId = authority.getHostSession().getPlayerId();
+        create.requestId = "create-host-room";
+        Assert.assertTrue(authority.handle(authority.getHostSession(), create).isAccepted());
+        return authority;
+    }
+
+    private static final class RecordingLanTransport extends LANTransport {
+        final List<NetworkMessage> sent = new ArrayList<>();
+        final String remoteHostId;
+        TransportCallback callback;
+        boolean connected;
+
+        RecordingLanTransport(String remoteHostId) {
+            this.remoteHostId = remoteHostId;
+        }
+
+        @Override
+        public void connect(String endpoint, TransportCallback callback) {
+            this.callback = callback;
+            connected = true;
+            callback.onConnected();
+        }
+
+        @Override
+        public void send(NetworkMessage message) {
+            sent.add(NetworkMessage.parseJson(message.toJson()));
+        }
+
+        @Override
+        public void disconnect() {
+            boolean wasConnected = connected;
+            connected = false;
+            if (wasConnected && callback != null) callback.onDisconnected("test LAN transport disconnected");
+        }
+
+        @Override
+        public boolean isConnected() {
+            return connected;
+        }
+
+        @Override
+        public String getRemoteHostId() {
+            return remoteHostId;
+        }
+    }
+
+    private static final class PreWorldNativePort implements LocalRoomAuthority.NativeRoomAuthorityPort {
+        private LocalRoomAuthority.WorldState world = new LocalRoomAuthority.WorldState(
+                9876L, 0L, 0, 0, false, null, -1L, false, false);
+
+        @Override public boolean isOnGameThread() { return true; }
+        @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
+        @Override public boolean supportsGameMode(String gameMode) {
+            return "COOP_DUNGEON".equals(gameMode);
+        }
+        @Override public boolean claimInitialPublisher(String playerId, long seed, long sequence) {
+            if (world.publisherPlayerId != null || seed != world.seed || sequence != world.sequence) return false;
+            world = new LocalRoomAuthority.WorldState(seed, sequence, world.depth, world.branch,
+                    world.completeSnapshot, playerId, 0L, false, world.transitionPending);
+            return true;
+        }
+        @Override public LocalRoomAuthority.ValidatedHeroState validateReadyProof(
+                String playerId, String className, String heroStateJson, long expectedSeed, long expectedSequence) {
+            return null;
+        }
+        @Override public boolean canStartMatch(String gameMode, long seed, long sequence,
+                                               List<LocalRoomAuthority.MemberView> roster) { return false; }
+        @Override public NetworkMessage buildCurrentSnapshotMessage() { return null; }
+        @Override public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
+                String playerId, long expectedSeed, long expectedSequence, boolean inMatch) { return null; }
+        @Override public LocalRoomAuthority.PublisherDisconnectCommit commitPublisherDisconnect(
+                String disconnectedPlayerId, long expectedSeed, long expectedSequence,
+                long expectedPublisherTerm, boolean roomOwnerDisconnected, boolean lobby, boolean inMatch) {
+            return null;
+        }
+    }
+}

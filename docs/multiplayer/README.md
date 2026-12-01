@@ -277,3 +277,20 @@ authority commands route guest deliveries through the same recipient/session/soc
 peer-originated commands; host-targeted messages are sent to the required host-local callback.
 The EventHandler must implement onHostAuthorityDelivery so local host output cannot be silently
 discarded by a default no-op.
+
+## MultiplayerManager LAN guest authentication integration
+
+MultiplayerManager now accepts a one-use LAN invitation ticket before a guest session starts.
+On the first challenge it pins the expected host identity to LANTransport.getRemoteHostId(),
+creates LocalRoomPeerClientSession, and sends only ROOM_AUTH_RESPONSE. It never serializes the
+ticket. The authenticated acceptance changes the manager's room identity to the authority-
+assigned player ID but keeps the original HELLO ID for the TCP envelope.
+
+After acceptance the manager installs AuthenticatedTransportRoomAuthorityCommandPort and sends
+JOIN_ROOM as ROOM_AUTHENTICATED_FRAME. Inbound authority messages must arrive inside
+ROOM_AUTHENTICATED_DELIVERY; the manager verifies them and only then passes the inner message
+to its existing Manager/MessageRouter path. Unauthenticated raw room/game messages are rejected.
+
+This is the guest lifecycle integration seam, not a full playable LAN game: host-side
+MultiplayerSetupScene authority bootstrap, invitation ticket UI/distribution, and authenticated
+gameplay command/event processing remain separate follow-up work.

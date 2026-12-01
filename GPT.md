@@ -710,3 +710,14 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - EventHandler.onHostAuthorityDelivery is now mandatory rather than an optional no-op.
 - Strengthened LAN routing regression test so both guests become room members; guest B's correlated JOIN ACK must reach B and must not appear on A's socket. Shared room updates remain deliverable to A.
 - Tests and Android Debug build still must be rerun on the resulting commit. SetupScene invite distribution and MultiplayerManager send/receive interception remain pending.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (MULTIPLAYER MANAGER LAN GUEST AUTHENTICATION)
+
+- Parent checkpoint: d12720b67586b4be65639c300dc604ba166e0d8a.
+- Added AuthenticatedTransportRoomAuthorityCommandPort. It wraps only the allowlisted lifecycle commands with the guest session key and retains the original transport HELLO identity in the outer envelope.
+- MultiplayerManager now accepts a one-use invitation ticket before LAN guest start, pins the expected host to LANTransport.getRemoteHostId(), sends proof on challenge, verifies acceptance, adopts only the authority-assigned room player ID, and automatically sends JOIN_ROOM through the authenticated command port.
+- ROOM_AUTHENTICATED_DELIVERY is verified before recursive dispatch to the existing message path. Raw room/game messages from the LAN host fail closed. The transport identity remains separate for LAN socket compatibility.
+- Added manager integration tests for valid handshake/JOIN, recipient-bound verified delivery, unexpected host rejection, missing invitation and unauthenticated raw message rejection.
+- Host SetupScene bootstrap, ticket copy/paste UI, and authenticated gameplay command/event support remain pending. Do not claim playable LAN.
+- 354 prior Core tests and Android Debug build passed on d12720b; this new slice must be verified on its own commit.
+- Keep task RUNNING/open; protected sources and user-preserved untracked paths remain untouched.
