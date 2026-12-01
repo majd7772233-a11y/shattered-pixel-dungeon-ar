@@ -78,8 +78,19 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         NetworkMessage roomState = new NetworkMessage(MessageType.ROOM_STATE,
                 "{\"lifecycleVersion\":1,\"roomStatus\":\"LOBBY\"}");
         roomState.senderId = "SERVER";
+        LocalRoomAuthority.Result joinResult = authority.handle(guest, joinCommand);
+        Assert.assertTrue(joinResult.isAccepted());
+        LocalRoomAuthority.Delivery joinAck = null;
+        for (LocalRoomAuthority.Delivery delivery : joinResult.getDeliveries()) {
+            if (guest.getPlayerId().equals(delivery.getRecipientPlayerId())
+                    && delivery.getMessage().messageType == MessageType.ACK) {
+                joinAck = delivery;
+                break;
+            }
+        }
+        Assert.assertNotNull("The authority must produce a correlated JOIN ACK", joinAck);
         NetworkMessage signedDelivery = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
-                roomState, guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+                joinAck.getMessage(), guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
         manager.onMessageReceived(signedDelivery);
         Assert.assertTrue("A verified delivery must not fail the transport session",
                 manager.isMultiplayerActive());
@@ -204,7 +215,7 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         @Override public boolean claimInitialPublisher(String playerId, long seed, long sequence) {
             if (world.publisherPlayerId != null || seed != world.seed || sequence != world.sequence) return false;
             world = new LocalRoomAuthority.WorldState(seed, sequence, world.depth, world.branch,
-                    world.completeSnapshot, playerId, 0L, false, world.transitionPending);
+                    world.completeSnapshot, playerId, 1L, true, world.transitionPending);
             return true;
         }
         @Override public LocalRoomAuthority.ValidatedHeroState validateReadyProof(

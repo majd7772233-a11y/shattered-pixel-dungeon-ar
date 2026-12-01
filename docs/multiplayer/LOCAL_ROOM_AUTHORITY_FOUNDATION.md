@@ -334,3 +334,10 @@ to its existing Manager/MessageRouter path. Unauthenticated raw room/game messag
 This is the guest lifecycle integration seam, not a full playable LAN game: host-side
 MultiplayerSetupScene authority bootstrap, invitation ticket UI/distribution, and authenticated
 gameplay command/event processing remain separate follow-up work.
+
+## Verified Manager guest-delivery dispatch correction
+
+A signed delivery is now unwrapped and dispatched through the existing Manager/MessageRouter path
+under a narrowly scoped internal verification guard. The guard bypasses only the raw-LAN ingress
+filter for that already-verified inner message; it is reset in a finally block. The regression
+uses a real authority-generated JOIN ACK rather than a hand-written partial ROOM_STATE payload.

@@ -1403,3 +1403,11 @@ The guest command port wraps CREATE/JOIN/READY/MATCH_START/LEAVE only. Manager d
 verifies the host, recipient and HMAC before passing the inner message to MessageRouter; raw
 unauthenticated room/game frames are rejected. Host bootstrap, invite-code UI, and gameplay
 message handling remain open.
+
+## 2026-12-01 - Verified LAN delivery dispatch correction
+
+The first guest Manager integration test caught a routing bug where an authenticated inner
+delivery re-entered the raw-frame rejection guard. A narrowly scoped verified-delivery dispatch
+flag now bypasses only that guard during the recursive Manager processing path and is restored
+in a finally block. The regression uses a real authority-generated JOIN ACK and correct pre-world
+publisher fixtures.

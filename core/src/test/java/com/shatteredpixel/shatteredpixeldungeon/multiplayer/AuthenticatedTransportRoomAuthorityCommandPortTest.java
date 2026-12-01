@@ -14,6 +14,7 @@ public class AuthenticatedTransportRoomAuthorityCommandPortTest {
         NetworkMessage create = new NetworkMessage(MessageType.CREATE_ROOM,
                 "{\"gameMode\":\"COOP_DUNGEON\"}");
         create.senderId = "host-player";
+        create.requestId = "create-command-port-test";
         Assert.assertTrue(authority.handle(authority.getHostSession(), create).isAccepted());
         String ticket = authority.createInvitation(authority.getHostSession());
         LocalRoomAuthority.InviteChallenge challenge = authority.beginPeerAuthentication("guest-socket");
@@ -76,7 +77,7 @@ public class AuthenticatedTransportRoomAuthorityCommandPortTest {
         @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
         @Override public boolean supportsGameMode(String mode) { return "COOP_DUNGEON".equals(mode); }
         @Override public boolean claimInitialPublisher(String id, long seed, long sequence) {
-            world = new LocalRoomAuthority.WorldState(seed, sequence, 0, 0, false, id, 0L, false, false);
+            world = new LocalRoomAuthority.WorldState(seed, sequence, 0, 0, false, id, 1L, true, false);
             return true;
         }
         @Override public LocalRoomAuthority.ValidatedHeroState validateReadyProof(

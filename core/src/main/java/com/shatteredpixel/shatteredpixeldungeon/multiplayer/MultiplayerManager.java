@@ -67,6 +67,8 @@ public class MultiplayerManager implements TransportCallback {
    /** The LAN HELLO identity remains stable even after the authority assigns a room player ID. */
    private volatile String localLanTransportPlayerId;
    private volatile LocalRoomPeerClientSession localLanPeerSession;
+   /** Prevents a verified inner delivery from being mistaken for a raw transport message. */
+   private boolean localLanProcessingVerifiedDelivery;
    private Supplier<InternetTransport> internetTransportFactory = InternetTransport::new;
    private GameMode currentGameMode = new CoopMode();
    private boolean authoritativeGameModeResolved;
@@ -2036,7 +2038,8 @@ public class MultiplayerManager implements TransportCallback {
       failInitialSession(reason == null ? "CONNECTION_CLOSED_BEFORE_SESSION" : reason);
    }
    public synchronized void onMessageReceived(NetworkMessage message) {
-      if (message != null && handleLocalLanGuestAuthenticationMessage(message)) return;
+      if (message != null && !localLanProcessingVerifiedDelivery
+              && handleLocalLanGuestAuthenticationMessage(message)) return;
       if (message != null) {
          if (this.isMultiplayerActive || message.messageType == MessageType.SESSION && this.sessionState == MultiplayerManager.SessionState.TRANSPORT_CONNECTED) {
             if (message.messageType == MessageType.ERROR && message.payloadJson != null && message.payloadJson.contains("\"SESSION_REPLACED\"")) {
@@ -2317,7 +2320,12 @@ public class MultiplayerManager implements TransportCallback {
             failInitialSession("LOCAL_ROOM_DELIVERY_AUTHENTICATION_FAILED");
             return true;
          }
-         onMessageReceived(verifiedDelivery);
+         localLanProcessingVerifiedDelivery = true;
+         try {
+            onMessageReceived(verifiedDelivery);
+         } finally {
+            localLanProcessingVerifiedDelivery = false;
+         }
          return true;
       }
 

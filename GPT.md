@@ -721,3 +721,10 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Host SetupScene bootstrap, ticket copy/paste UI, and authenticated gameplay command/event support remain pending. Do not claim playable LAN.
 - 354 prior Core tests and Android Debug build passed on d12720b; this new slice must be verified on its own commit.
 - Keep task RUNNING/open; protected sources and user-preserved untracked paths remain untouched.
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-01 (VERIFIED DELIVERY DISPATCH CORRECTION)
+
+- Parent: ef9dc1c9be9c8b5b1639b9cca3537d253dd99994.
+- The first Manager integration test run exposed that the verified inner message re-entered the raw LAN ingress filter. Added a narrowly scoped, synchronized dispatch guard that is set only around dispatch of an already-unwrapped HMAC-verified delivery and reset in finally.
+- The manager integration test now exercises a real LocalRoomAuthority-generated JOIN ACK. Test authority world fixtures now use the same publisher claim semantics as the protocol suite and include CREATE_ROOM request IDs.
+- Focused tests must be rerun before considering this correction verified.
