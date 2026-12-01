@@ -37,7 +37,7 @@ This is a tested authority/manager contract, not an end-to-end LAN implementatio
 Forced local rerun:
 
 ```text
-gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransportTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlowTest --rerun-tasks --console=plain --max-workers=1
+gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1
 ```
 
 - `LANTransportTest`: 13/13; `MultiplayerConnectionFlowTest`: 7/7; `LocalRoomAuthorityTest`: 15/15; `MultiplayerReconnectLifecycleTest`: 37/37. All focused suites have zero failures/errors/skips.
