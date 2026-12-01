@@ -39,6 +39,46 @@ public class MultiplayerReconnectLifecycleTest {
     }
 
     @Test
+    public void localAuthoritySeedGateRequiresConnectedHostAndRejectsGuest() throws Exception {
+        final TransportCallback[] providerCallback = new TransportCallback[1];
+        final boolean[] connected = new boolean[] {false};
+        BluetoothTransport.setNativeProvider(new BluetoothTransport.NativeBluetoothProvider() {
+            @Override public void startServer(java.util.UUID serviceUuid, TransportCallback callback) {
+                providerCallback[0] = callback;
+            }
+            @Override public void connectDevice(String address, java.util.UUID serviceUuid, TransportCallback callback) {
+                providerCallback[0] = callback;
+            }
+            @Override public void sendData(byte[] data) { }
+            @Override public void disconnect() { connected[0] = false; }
+            @Override public boolean isConnected() { return connected[0]; }
+        });
+        try {
+            BluetoothTransport hostTransport = new BluetoothTransport();
+            manager.startSession(BluetoothTransport.SERVER_ENDPOINT, "seed-gate-host", hostTransport, true);
+            Assert.assertFalse("A pending socket must not select the run seed",
+                    manager.canPrepareLocalAuthorityHostSeed());
+            connected[0] = true;
+            providerCallback[0].onConnected();
+            Assert.assertEquals(MultiplayerManager.SessionState.TRANSPORT_CONNECTED, manager.getSessionState());
+            Assert.assertTrue("A connected local Host may prepare its native seed before room creation",
+                    manager.canPrepareLocalAuthorityHostSeed());
+
+            manager.endSession();
+            connected[0] = false;
+            BluetoothTransport guestTransport = new BluetoothTransport();
+            manager.startSession("AA:BB:CC:DD:EE:FF", "seed-gate-guest", guestTransport, false);
+            connected[0] = true;
+            providerCallback[0].onConnected();
+            Assert.assertEquals(MultiplayerManager.SessionState.TRANSPORT_CONNECTED, manager.getSessionState());
+            Assert.assertFalse("A connected Guest must not choose the room run seed",
+                    manager.canPrepareLocalAuthorityHostSeed());
+        } finally {
+            manager.endSession();
+            BluetoothTransport.setNativeProvider(null);
+        }
+    }
+    @Test
     public void bluetoothSocketIsTransportConnectedButNotRoomJoined() throws Exception {
         final TransportCallback[] providerCallback = new TransportCallback[1];
         final boolean[] connected = new boolean[] {false};

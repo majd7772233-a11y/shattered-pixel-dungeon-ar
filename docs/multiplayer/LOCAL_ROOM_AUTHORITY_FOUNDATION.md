@@ -30,7 +30,7 @@ MultiplayerManager
                               |
                               +-- NativeRoomAuthorityPort
                                       |
-                                      +-- real SPD runtime (implementation still required)
+                                      +-- SPDNativeRoomAuthorityPort (production adapter slice; SetupScene wiring still required)
 ```
 
 `MultiplayerManager` now sends lifecycle commands through the command port rather than directly through `NetworkTransport`. It creates the transport adapter when a transport is installed, replaces/restores it during reconnect, and clears it when the session ends. `installLocalRoomAuthorityCommandPort(...)` is the explicit local-host installation seam and rejects a principal that does not match the current local player or an Internet transport.
@@ -154,7 +154,7 @@ If the disconnected peer held Native level-publisher authority, `PublisherDiscon
 
 If no eligible publisher exists, the new authority is null and not ready; the Co-op/Survival room projects to `SUSPENDED` while a match is active. During active play, a replacement remains not-ready until the Native recovery/rebase path later validates it. A failed handoff is fail-closed.
 
-## 4. Native integration contract ? still open
+## 4. Native SPD integration contract — partial production adapter added; local transport wiring remains open
 
 `NativeRoomAuthorityPort` currently defines the production boundary:
 - `currentWorld()` and `isOnGameThread()`;
@@ -166,9 +166,9 @@ If no eligible publisher exists, the new authority is null and not ready; the Co
 - `commitPlayerLeave(...)`;
 - `commitPublisherDisconnect(...)`.
 
-The interface is exercised by deterministic test fakes, not yet by a concrete production SPD adapter. The required implementation must inspect the real active Hero, Level, Dungeon, party/roster actors, life state and serialized snapshot on the game thread. It must commit leave/publisher changes through the same Native event/sequence and recovery invariants already enforced by the game.
+`SPDNativeRoomAuthorityPort` is now the concrete Android/Core adapter for the portion of this contract that can be proven from the current SPD runtime. It uses `Game.isOnRenderThread()`, pins the host-selected native Dungeon seed through `MultiplayerManager`, reads the live Dungeon/Level/Hero state, validates the exported native level and Hero payload, and builds the exact `SNAPSHOT` envelope consumed by `MessageRouter`. It currently advertises only `COOP_DUNGEON`. The adapter deliberately does not invent remote Hero actors, active-match leave events, publisher elections, preserved snapshots or world sequence changes.
 
-Until that adapter exists:
+Until the adapter is installed and its missing Native transactions and transport integration are complete:
 - the authority must keep unsupported modes rejected;
 - it must not claim that a local match can actually start and run;
 - test FakeNativePort behavior is not production gameplay evidence.
@@ -178,11 +178,11 @@ Until that adapter exists:
 | Area | Current boundary | Follow-on |
 |---|---|---|
 | Real LAN host/peer sockets | TCP host exposes a host-generated peer-listener seam plus direct send by host-generated connection ID; `sendToConnectionId` is not authentication and no socket adapter is connected to the local authority | Batch 4 / Phase 15 |
-| Pre-world room state and seed adoption | Authority accepts only `depth=0`, `branch=0`, `sequence=0`, no-snapshot/no-transition state for a seed-only LOBBY; READY/START still require a complete Native snapshot. Manager adopts ROOM_STATE seed when SESSION omits it and rejects conflicts. Production Native seed selection and SetupScene installation remain absent | Batch 4 / Phase 15 |
+| Pre-world room state and seed adoption | Authority and Manager contracts are implemented. `prepareHostSeed()` now invokes native `Dungeon.initSeed()` on the game thread and pins the result before world generation; it has no SetupScene callsite yet | Batch 4 / Phase 15 |
 | UDP LAN discovery and host selection | Existing discovery is not wired into this authority command flow | Batch 4 / Phase 15 |
 | Bluetooth RFCOMM / pairing / permissions | No RFCOMM server/client integration is connected | Batch 5 / Phase 16 |
-| Concrete Native SPD adapter | Only the interface and test fakes exist | Before local gameplay activation |
-| Setup-scene Host integration | No production callsite installs `LocalRoomAuthorityCommandPort` | Follow-on wiring |
+| Concrete Native SPD adapter | `SPDNativeRoomAuthorityPort` now reads real SPD state and enforces pre-world/snapshot/readiness gates; in-match leave and publisher handoff still fail closed | Finish Native transactions and connect it to the local host flow |
+| Setup-scene Host integration | No production callsite installs `LocalRoomAuthorityCommandPort` or invokes `SPDNativeRoomAuthorityPort.prepareHostSeed()` | Follow-on wiring |
 | Native remote-Hero creation | Local JOIN deliberately does not fabricate `PLAYER_JOINED`/spawn state | Gameplay integration |
 | Two-client LAN/Bluetooth match | Not run | User-led later device acceptance |
 | Deployed Worker / hosted service smoke | Not run in this batch | Phase 22 |
@@ -215,10 +215,25 @@ Until that adapter exists:
 
 Before LAN or Bluetooth is represented as playable, each transport must provide:
 1. an authenticated connection-bound `Session` and per-frame MAC verification;
-2. a production `NativeRoomAuthorityPort` backed by real SPD state;
+2. the production `SPDNativeRoomAuthorityPort` installed in the local host flow, with native leave/handoff transactions and correct game-thread dispatch;
 3. direct and broadcast delivery mapping to the Manager and all room peers;
 4. Native actor materialization and authoritative snapshot/event reconciliation;
 5. host/guest lifecycle tests, reconnect/leave/handoff tests and a real two-client match;
 6. truthful UI capability gating when any required adapter or native rule is unavailable.
 
 This foundation is a partial architecture milestone, not closure of Phase 15, Phase 16, Phase 20, Phase 21 or Phase 22.
+
+## 8. Addendum — 2026-12-01 — concrete SPD Native adapter slice
+
+`SPDNativeRoomAuthorityPort.java` now implements the production `NativeRoomAuthorityPort` interface against the real SPD runtime. `Game.isOnRenderThread()` records the thread executing the LibGDX render loop; the adapter refuses Native state reads and writes away from that thread. `prepareHostSeed()` uses the game's `Dungeon.initSeed()` selection and pins that seed in `MultiplayerManager` before the first level exists. It first requires a local non-Internet Host session, `createRoomOnConnect`, a live connected transport and `TRANSPORT_CONNECTED`; pending sockets, Guests and Internet sessions cannot select the run seed. The helper is not yet called by `MultiplayerSetupScene`.
+
+The adapter exposes only `COOP_DUNGEON`, checks the depth-zero/branch-zero/sequence-zero pre-world contract, and reads the actual Dungeon, Level, Hero, publisher and transition state. Snapshot readiness requires the real `SPDLevelSnapshot` schema, matching depth/branch/seed, all required collections, a unique tile for every cell, valid visited/mapped positions and the required native Hero/inventory state. `buildCurrentSnapshotMessage()` emits the wrapper expected by `MessageRouter`, and READY validation compares the submitted native Hero state against the live Hero/RemoteHero state.
+
+Fail-closed limits remain intentional: no remote-Hero is fabricated; a guest without a real `RemoteHero` cannot pass READY or MATCH_START; this adapter rejects in-match voluntary leave; publisher disconnect handoff returns no commit until a native atomic handoff/rebase transaction exists; only Co-op is admitted. No LocalRoomAuthority/command port is installed by SetupScene, LAN/Bluetooth are still transport probes, and the current Manager gameplay/event path is not yet routed through this local authority. This adapter alone does not make local multiplayer playable.
+
+**Current local verification (after the adapter, connected-Host seed gate and final regression suite):**
+- Forced Core rerun: `gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1` — **BUILD SUCCESSFUL**; 36 JUnit XML reports, **343 tests, 0 failures, 0 errors, 0 skipped**.
+- `SPDNativeRoomAuthorityPortTest`: **4/4** (render-thread boundary, off-thread seed refusal, Co-op-only admission, native snapshot identity/schema rejection including duplicate tile positions). `MultiplayerReconnectLifecycleTest`: **38/38**, including the connected local Host seed gate, Guest rejection and the original Bluetooth transport-only regression.
+- Android Debug: `:android:assembleDebug` — **BUILD SUCCESSFUL**; 46 actionable tasks (5 executed, 41 up-to-date). APK `android/build/outputs/apk/debug/android-debug.apk`, **37,141,703 bytes**, SHA-256 `772AA5752B3B3942815D28A7A690DDEB7775FE47DDDFF83D4A8A90A9B5EBF737`. This is build evidence only; no APK installation, emulator/ADB or physical-device run was performed.
+
+Batch 4 and Phases 15/20 remain OPEN. No push, PR, merge, deployment or exact-head CI is claimed.

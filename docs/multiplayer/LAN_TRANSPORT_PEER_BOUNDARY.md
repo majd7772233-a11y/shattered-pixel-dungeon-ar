@@ -30,7 +30,7 @@ Readiness and match start remain closed at this boundary. `isSnapshotReady(...)`
 
 `MultiplayerManager.applyRoomState(...)` now adopts the authoritative room seed when the transport SESSION did not include one. If SESSION and ROOM_STATE provide different seeds, the manager rejects the room projection with `ROOM_SEED_MISMATCH` rather than silently replacing the prior seed. This supplies the seed that `HeroSelectScene` applies after its normal `Dungeon.initSeed()` call.
 
-This is a tested authority/manager contract, not an end-to-end LAN implementation. The production `NativeRoomAuthorityPort` still must select the host seed using the game's custom/random seed rules and expose the strict pre-world state on the game thread. SetupScene still does not install the local authority, and no real Hero, Level or complete snapshot is fabricated. The deferred-room alternative remains available if the eventual Native adapter cannot safely provide this pre-world contract.
+This is a tested authority/manager contract plus a new production adapter slice, not an end-to-end LAN implementation. `SPDNativeRoomAuthorityPort.prepareHostSeed()` now selects the seed through the game's native `Dungeon.initSeed()` rules and pins it on the game thread, and `currentWorld()` can expose the strict depth-zero state. However, SetupScene still does not install the local authority or invoke this helper; no real guest Hero is fabricated, and READY/START remain blocked until the guest has a real `RemoteHero` and a complete native snapshot.
 
 ## Verification
 
@@ -40,24 +40,40 @@ Forced local rerun:
 gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1
 ```
 
-- `LANTransportTest`: 13/13; `MultiplayerConnectionFlowTest`: 7/7; `LocalRoomAuthorityTest`: 15/15; `MultiplayerReconnectLifecycleTest`: 37/37. All focused suites have zero failures/errors/skips.
-- Full forced Core suite: 338 tests across 35 JUnit XML reports; zero failures/errors/skips.
+- `LANTransportTest`: 13/13; `MultiplayerConnectionFlowTest`: 7/7; `LocalRoomAuthorityTest`: 15/15; `MultiplayerReconnectLifecycleTest`: 38/38. All focused suites have zero failures/errors/skips.
+- Full forced Core suite before the Native adapter slice: 338 tests across 35 JUnit XML reports; zero failures/errors/skips.
 - The new authority cases cover valid pre-world create/join, no fabricated snapshot or sequence advance, early READY rejection, malformed pre-world state rejection and Survival deferral. Manager cases cover room-seed adoption and conflicting-seed rejection.
 - Gradle: BUILD SUCCESSFUL; compilation and all Core tests executed (not UP-TO-DATE).
 - `git diff --check`: PASS after whitespace normalization.
 
 ## Explicitly not complete
 
-There is no production `NativeRoomAuthorityPort`, no `LocalRoomAuthority` host or guest installed by `MultiplayerSetupScene`, no peer invitation exchange/UI, no socket-level challenge/HMAC envelope, no authenticated connection-to-session map, no authority-aware direct/broadcast delivery sink, no native remote-Hero materialization, no end-to-end LAN room lifecycle and no two-device LAN match. `sendToConnectionId(...)` only selects a live socket; it does not authenticate a session or authorize a `Delivery`. UDP discovery remains a discovery hint only. Bluetooth is outside this batch.
+A production `SPDNativeRoomAuthorityPort` now exists, but `MultiplayerSetupScene` does not install a `LocalRoomAuthority` host/guest or call `prepareHostSeed()`. There is still no peer invitation exchange/UI, no socket-level challenge/HMAC envelope, no authenticated connection-to-session map, no authority-aware direct/broadcast delivery sink, no native remote-Hero materialization and no end-to-end LAN room lifecycle or two-device LAN match. `sendToConnectionId(...)` only selects a live socket; it does not authenticate a session or authorize a `Delivery`. UDP discovery remains a discovery hint only. Bluetooth is outside this batch.
 
 The one-use invitation ticket has no user-facing distribution mechanism in this slice. Do not weaken it into a short guessable code or send it as plaintext over the unauthenticated TCP connection. A future design must specify how a host securely shares an invite with each guest and how multiple one-use guest invitations are issued.
 
 ## Next bounded work
 
-1. Implement the production SPD Native adapter with game-thread checks, game-consistent seed selection, a real depth-zero lobby view, complete-snapshot gating, readiness validation and native-committed leave/publisher handoff.
+1. Wire the existing production SPD Native adapter into a local Host bootstrap only after the host session has a real game-thread lifecycle; add native-committed in-match leave and publisher handoff transactions before enabling those operations.
 2. Add the LAN socket authentication envelope and bind each host-generated connection id to exactly one authenticated `LocalRoomAuthority.Session`.
 3. Route `Delivery` objects to the local Manager or an authorized peer only; test membership leaks, replay, peer loss, reconnect, room capacity and host closure.
 4. Only then wire setup/discovery UI and begin the two-client transport acceptance path.
 5. Add end-to-end checks that the host-selected pre-world seed is adopted by every member before `Dungeon.init()` generates the first level.
 
 No push, PR, merge, deployment, emulator/ADB or physical-device test is included in this partial slice. Keep the WebGPT task RUNNING/open.
+
+## Native SPD adapter slice — 2026-12-01 (production adapter added; flow integration remains OPEN)
+
+- Added `SPDNativeRoomAuthorityPort`, backed by `Dungeon`, the live `Level` and Hero state, `SPDLevelSnapshot`, `RoomLobbyState`, and the real render thread reported by `Game.isOnRenderThread()`.
+- `prepareHostSeed()` calls the game's native `Dungeon.initSeed()` selection and pins that exact seed through `MultiplayerManager` before the initial Level exists. It is gated by a connected, non-Internet Host session in `TRANSPORT_CONNECTED` with `createRoomOnConnect=true`; a pending socket, Guest or Internet session is rejected before `Dungeon.initSeed()` can change the run. The strict pre-world state remains depth 0 / branch 0 / sequence 0 with no Hero, Level, snapshot or pending transition. This helper has no production SetupScene callsite yet.
+- The adapter explicitly admits only `COOP_DUNGEON`. It validates actual live Hero state for READY, verifies the native snapshot schema and every tile position, checks the complete level/Hero/inventory state, and creates the `SNAPSHOT` wrapper expected by `MessageRouter`.
+- It deliberately fails closed for unsupported modes, guests without a real `RemoteHero`, in-match voluntary leave and publisher-disconnect handoff. No remote Hero, event, publisher term, preserved snapshot or world sequence is fabricated.
+- The setup flow is unchanged: `MultiplayerConnectionFlow` still enables authoritative room lifecycle only for Internet, while LAN/Bluetooth remain TCP/RFCOMM probe screens. No local authority installation, invitation challenge/HMAC socket envelope, connection-to-Session map, Delivery routing or gameplay sequence path is connected. Therefore this does not make LAN/Bluetooth playable.
+
+**Latest verification after all adapter/test edits:**
+- `gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1`: BUILD SUCCESSFUL; **343 tests / 36 JUnit XML reports / 0 failures / 0 errors / 0 skipped**.
+- `SPDNativeRoomAuthorityPortTest`: **4/4**; `MultiplayerReconnectLifecycleTest`: **38/38**, including Host seed eligibility and the original Bluetooth transport-state case.
+- `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK size **37,141,703 bytes**, SHA-256 `772AA5752B3B3942815D28A7A690DDEB7775FE47DDDFF83D4A8A90A9B5EBF737`.
+- APK build only; no install, emulator/ADB, physical device, Worker deploy or live network test.
+
+**Next bounded work:** local-host bootstrap/seed handoff and authority installation; then connection-bound invitation challenge/HMAC per socket and authorized direct/broadcast delivery mapping; then genuine RemoteHero materialization and native transactional leave/publisher recovery. Keep Batch 4 and Phase 15/20 OPEN.

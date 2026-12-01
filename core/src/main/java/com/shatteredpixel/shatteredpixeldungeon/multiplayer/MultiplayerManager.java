@@ -1912,6 +1912,31 @@ public class MultiplayerManager implements TransportCallback {
       }
    }
 
+   /**
+    * Binds the host-selected native Dungeon seed to a local (non-Internet) room session.
+    * This must run on the game thread before CREATE_ROOM; guests receive the same value from
+    * ROOM_STATE and never choose their own seed.
+    */
+   synchronized boolean canPrepareLocalAuthorityHostSeed() {
+      return isMultiplayerActive && activeTransport != null
+              && !"INTERNET".equalsIgnoreCase(activeTransport.getTransportType())
+              && activeTransport.isConnected() && sessionState == SessionState.TRANSPORT_CONNECTED
+              && createRoomOnConnect && !roomMembership
+              && localPlayerId != null && !localPlayerId.trim().isEmpty()
+              && (authoritativeSeed == null || authoritativeSeed.longValue() == Dungeon.seed);
+   }
+
+   synchronized boolean setLocalAuthoritySeed(long seed) {
+      if (!canPrepareLocalAuthorityHostSeed()) return false;
+      if (authoritativeSeed != null && authoritativeSeed.longValue() != seed) return false;
+      authoritativeSeed = seed;
+      Dungeon.seed = seed;
+      return true;
+   }
+
+   synchronized Long getAuthoritativeSeed() {
+      return authoritativeSeed;
+   }
    public void applyAuthoritativeSeed() {
       if (this.isMultiplayerActive && this.authoritativeSeed != null) {
          Dungeon.seed = this.authoritativeSeed;

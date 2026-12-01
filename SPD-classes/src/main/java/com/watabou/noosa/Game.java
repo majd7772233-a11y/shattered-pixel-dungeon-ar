@@ -50,6 +50,14 @@ public class Game implements ApplicationListener {
 
     private static final ThreadLocal<RenderThreadGuard> renderThreadGuard = new ThreadLocal<>();
 
+    /** The thread currently executing the LibGDX render loop. Null until the first frame. */
+    private static volatile Thread renderThread;
+
+    /** True only on the thread that is executing render()/posted game callbacks. */
+    public static boolean isOnRenderThread() {
+        return renderThread == Thread.currentThread();
+    }
+
 	public static Game instance;
 	
 	// Size of the EGL surface view
@@ -159,6 +167,8 @@ public class Game implements ApplicationListener {
 			finish();
 			return;
 		}
+
+		renderThread = Thread.currentThread();
 
 		if (justResumed){
 			justResumed = false;
