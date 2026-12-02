@@ -1515,3 +1515,12 @@ LAN as a playable match until those remaining pieces have tests.
 - Next: authenticated Native gameplay transactions and ordered EVENT_BATCH/snapshot delivery,
   guest RemoteHero materialization, publisher continuity, then transactional leave/disconnect.
   Only after those paths have direct tests and two-client validation may LAN Start be reconsidered.
+
+### 2026-12-02 - Batch 4 authenticated LAN gameplay boundary fence (LOCAL; gameplay still blocked)
+
+- Kept the LocalRoomAuthority client-command allowlist limited to authenticated room lifecycle operations. Added an explicit protocol comment: legacy ACTION, LEVEL_DATA and LEVEL_READY frames are not Native transactions, and EVENT_BATCH/SNAPSHOT are authority output only.
+- Added an authenticated guest regression across ACTION, LEVEL_DATA, LEVEL_READY, RESYNC, RECONNECT, COMBAT_REQUEST, EVENT_BATCH, SNAPSHOT, ACTION_ACCEPTED and LEVEL_PUBLISHER_CHANGED. Each is rejected with a direct `UNSUPPORTED_ROOM_OPERATION`; the Native world sequence remains unchanged. Contract parity tests distinguish client-command permissions from authority-delivery permissions.
+- Full forced Core suite: BUILD SUCCESSFUL; 42 JUnit XML reports, 375 tests, 0 failures, 0 errors, 0 skipped. Relevant suites: LocalRoomAuthorityTest 17/17, MultiplayerManagerLocalLanAuthenticationTest 5/5, RoomAuthorityContractParityTest 5/5.
+- Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK 37,161,978 bytes; SHA-256 `66F1185F0B27D48B6566C48A4805B67E1D865F4A600C263506BDFA50F151B3C4`.
+- The authenticated recipient-bound delivery wrapper is not itself a Native gameplay transaction. No guest ACTION commit, EVENT_BATCH simulation, snapshot restore or RemoteHero instantiation was enabled. LAN Start remains blocked; no emulator/ADB, physical-device, two-client LAN or deployment test was run.
+- Next: implement a validated Native gameplay command/commit on the real render thread, generate events only from committed world mutations, enforce contiguous event sequencing, apply snapshots and materialize RemoteHero, then cover publisher handoff/leave/disconnect. Keep `EmbeddedMatchAuthority` out of this production path.

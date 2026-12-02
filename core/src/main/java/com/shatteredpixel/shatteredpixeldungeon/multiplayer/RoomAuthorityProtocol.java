@@ -4,6 +4,11 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 public final class RoomAuthorityProtocol {
     private RoomAuthorityProtocol() {}
 
+    /**
+     * Strict client-to-authority room command allowlist. Legacy ACTION/LEVEL_DATA/LEVEL_READY
+     * gameplay frames are intentionally excluded until a Native transaction bridge commits them.
+     * EVENT_BATCH and SNAPSHOT are authority output only, never client commands.
+     */
     public static boolean isClientCommand(MessageType type) {
         return type == MessageType.CREATE_ROOM || type == MessageType.JOIN_ROOM
                 || type == MessageType.HERO_SELECT || type == MessageType.READY

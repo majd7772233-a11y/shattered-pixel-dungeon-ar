@@ -500,3 +500,12 @@ Added HERO_SELECT to the local authority lifecycle:
 Batch 4 and Phases 15/20/21 remain OPEN. Do not enable local-LAN match start or describe LAN
 as playable. The authenticated Native gameplay transaction/event bridge, RemoteHero creation,
 snapshot and publisher continuity, and transactional leave/disconnect still remain.
+
+### Additional verification - 2026-12-02 (client gameplay frame rejection)
+
+The `RoomAuthorityProtocol.isClientCommand` allowlist remains restricted to room lifecycle requests. A connected, authenticated member cannot submit `ACTION`, `LEVEL_DATA`, `LEVEL_READY`, `RESYNC`, `RECONNECT`, `COMBAT_REQUEST`, or authority-output `EVENT_BATCH`, `SNAPSHOT`, `ACTION_ACCEPTED`, `LEVEL_PUBLISHER_CHANGED`. The authority returns one direct `UNSUPPORTED_ROOM_OPERATION` ERROR to that session; no Native sequence is advanced. `RoomAuthorityContractParityTest` verifies that EVENT_BATCH/SNAPSHOT/ACTION_ACCEPTED remain authority deliveries, not client commands.
+
+- Full forced Core suite: BUILD SUCCESSFUL; 42 JUnit XML reports, 375 tests, 0 failures, 0 errors, 0 skipped.
+- LocalRoomAuthorityTest 17/17; MultiplayerManagerLocalLanAuthenticationTest 5/5; RoomAuthorityContractParityTest 5/5.
+- Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK 37,161,978 bytes; SHA-256 `66F1185F0B27D48B6566C48A4805B67E1D865F4A600C263506BDFA50F151B3C4`.
+- This is a fail-closed protocol-boundary test only. Native action transactions, ordered event generation/application, snapshot restore, RemoteHero materialization, publisher continuity and transactional leave/handoff remain unimplemented. Do not enable LAN Start.

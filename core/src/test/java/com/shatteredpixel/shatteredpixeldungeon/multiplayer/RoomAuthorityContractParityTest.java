@@ -103,6 +103,30 @@ public class RoomAuthorityContractParityTest {
         Assert.assertTrue(RoomAuthorityProtocol.requiresRoomOwner(MessageType.MATCH_START));
     }
 
+    @Test
+    public void nativeGameplayFramesStayOutsideRoomCommandAllowlist() {
+        MessageType[] clientGameplayFrames = {
+                MessageType.ACTION, MessageType.LEVEL_DATA, MessageType.LEVEL_READY,
+                MessageType.RESYNC, MessageType.RECONNECT, MessageType.COMBAT_REQUEST,
+                MessageType.EVENT_BATCH, MessageType.SNAPSHOT, MessageType.ACTION_ACCEPTED,
+                MessageType.LEVEL_PUBLISHER_CHANGED
+        };
+        for (MessageType type : clientGameplayFrames) {
+            Assert.assertFalse(type.name(), RoomAuthorityProtocol.isClientCommand(type));
+            Assert.assertFalse(type.name(), RoomAuthorityProtocol.requiresMembership(type));
+        }
+
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.ACTION));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.LEVEL_DATA));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.LEVEL_READY));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.RESYNC));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.RECONNECT));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.COMBAT_REQUEST));
+        Assert.assertTrue(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.EVENT_BATCH));
+        Assert.assertTrue(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.SNAPSHOT));
+        Assert.assertTrue(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.ACTION_ACCEPTED));
+    }
+
     private static void assertMessageTypes(JsonValue source, boolean clientCommands) {
         Assert.assertNotNull(source);
         Assert.assertTrue(source.isArray());

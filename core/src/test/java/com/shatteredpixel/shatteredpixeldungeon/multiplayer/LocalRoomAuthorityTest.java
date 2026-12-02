@@ -107,6 +107,39 @@ public class LocalRoomAuthorityTest {
     }
 
     @Test
+    public void authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "legacy-gate-create", null)).isAccepted());
+
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "legacy-gate-guest-connection");
+        Assert.assertTrue(authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", "legacy-gate-join", null)).isAccepted());
+        Assert.assertEquals(7L, port.world.sequence);
+
+        MessageType[] forbiddenClientFrames = {
+                MessageType.ACTION, MessageType.LEVEL_DATA, MessageType.LEVEL_READY,
+                MessageType.RESYNC, MessageType.RECONNECT, MessageType.COMBAT_REQUEST,
+                MessageType.EVENT_BATCH, MessageType.SNAPSHOT, MessageType.ACTION_ACCEPTED,
+                MessageType.LEVEL_PUBLISHER_CHANGED
+        };
+        for (MessageType type : forbiddenClientFrames) {
+            LocalRoomAuthority.Result result = authority.handle(guest,
+                    command(type, "{}", "legacy-gate-" + type.name(), "spoofed-sender"));
+            Assert.assertFalse(type.name(), result.isAccepted());
+            Assert.assertEquals(type.name(), "UNSUPPORTED_ROOM_OPERATION", result.getErrorCode());
+            Assert.assertEquals(type.name(), 1, result.getDeliveries().size());
+            LocalRoomAuthority.Delivery rejection = result.getDeliveries().get(0);
+            Assert.assertEquals(type.name(), MessageType.ERROR, rejection.getMessage().messageType);
+            Assert.assertEquals(type.name(), guest.getPlayerId(), rejection.getRecipientPlayerId());
+            Assert.assertEquals("Rejected gameplay frames must not advance Native sequence",
+                    7L, port.world.sequence);
+        }
+    }
+
+    @Test
     public void authenticatedHeroSelectionUpdatesRosterAndInvalidatesOnlyItsReadyProof() throws Exception {
         FakeNativePort port = new FakeNativePort();
         LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);

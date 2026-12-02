@@ -272,3 +272,11 @@ Batch 4 and Phases 15/20/21 remain OPEN. The next bounded implementation is the 
 Native gameplay transaction / ordered EVENT_BATCH and snapshot delivery bridge, followed by
 RemoteHero materialization, publisher continuity and transactional leave/disconnect. Do not
 enable LAN match start until those paths have direct tests and two-client acceptance evidence.
+
+### Additional verification - 2026-12-02 (authenticated gameplay boundary)
+
+- The client command allowlist remains room-lifecycle-only. Legacy ACTION, LEVEL_DATA, LEVEL_READY, RESYNC, RECONNECT and COMBAT_REQUEST are not admitted; client-supplied EVENT_BATCH, SNAPSHOT, ACTION_ACCEPTED and LEVEL_PUBLISHER_CHANGED are also rejected.
+- An authenticated guest regression proves each forbidden frame receives a direct `UNSUPPORTED_ROOM_OPERATION` and does not advance Native world sequence. Protocol parity tests separately assert EVENT_BATCH/SNAPSHOT/ACTION_ACCEPTED are permitted only as authority deliveries.
+- Full forced Core suite: 42 JUnit XML reports, 375 tests, 0 failures, 0 errors, 0 skipped. LocalRoomAuthorityTest 17/17; MultiplayerManagerLocalLanAuthenticationTest 5/5; RoomAuthorityContractParityTest 5/5.
+- Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK 37,161,978 bytes; SHA-256 `66F1185F0B27D48B6566C48A4805B67E1D865F4A600C263506BDFA50F151B3C4`.
+- This closes only the client-command boundary regression, not the gameplay bridge. No authenticated Native action commit, event generation/application, snapshot restoration or RemoteHero materialization is enabled. LAN Start remains blocked; no emulator/ADB, physical-device, two-client LAN, Worker deployment or hosted smoke test was performed.
