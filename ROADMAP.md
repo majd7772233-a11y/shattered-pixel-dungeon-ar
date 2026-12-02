@@ -1457,3 +1457,13 @@ LAN as a playable match until those remaining pieces have tests.
 - Automated verification: full forced Core suite 370/370 across 42 JUnit XML reports, zero failures/errors/skips. Android :android:assembleDebug PASS (46 actionable tasks, 9 executed). APK 37,157,576 bytes; SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
 - No emulator/ADB, physical device, real two-client LAN session, Worker deployment, hosted smoke or exact-head CI is claimed.
 - Phase 15, Phase 20 and Batch 4 remain OPEN. Next bounded work is a dedicated authenticated Native gameplay transaction/event bridge, including recipient-bound ACTION/EVENT_BATCH/LEVEL_DATA handling, guest RemoteHero/snapshot integration, publisher continuity and transactional leave/disconnect before enabling Start.
+
+
+### 2026-12-02 - Fail-closed legacy gameplay transport gate (GitHub-side; verification pending)
+
+- Added an explicit MultiplayerManager.canSendLegacyGameplayTransportMessage gate that allows the old ACTION/LEVEL_READY/RESYNC/LEVEL_DATA/RECONNECT channel only for active INTERNET sessions. Raw Native gameplay transport frames are blocked for both LAN and Bluetooth from session start, including the pre-authentication gap.
+- Room lifecycle messages continue through RoomAuthorityCommandPort; the separate one-time ROOM_AUTH_RESPONSE proof is retained.
+- Regression coverage now checks that LAN ACTION/RESYNC attempts are suppressed before authentication and that ACTION, LEVEL_READY, LEVEL_DATA, RESYNC, publisher rebase and RECONNECT attempts emit no raw transport frames after guest authentication.
+- GitHub commits: 6e60b4a50f3eb9c36ae4923e5f52acfa284d77c8 (initial gate/test) and 34ad35e4dc60fb2c931fb4da2b48bb3fd4eaabad (Internet-only pre-auth-safe policy and docs).
+- **LOCAL VERIFICATION PENDING:** WebGPT terminal calls currently fail internally, so no Gradle tests, Android build or device validation was run for these commits. Parent commit 6ecfe033 previously passed 370/370 Core tests and Android Debug build; that evidence does not cover this follow-up.
+- Pull the branch on the local workstation, run focused LAN tests, full Core tests and Android assembleDebug, and record exact results before accepting this slice. Phases 15/20/21 and Batch 4 remain OPEN; do not enable LAN match start.

@@ -769,3 +769,16 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Still open: authenticated gameplay ACTION/EVENT_BATCH/LEVEL_DATA processing, Native remote-Hero materialization, snapshot/publisher sequencing, native leave/publisher handoff and full two-client LAN acceptance. Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN.
 - Protected/untracked paths docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched. Hero.java, Mob.java and WorldSnapshot.java remain unchanged.
 - WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING/open. Do not submit/close the task unless explicitly requested.
+
+
+## ACTIVE CONTINUATION CHECKPOINT - 2026-12-02 (LEGACY GAMEPLAY SEND GATE; LOCAL VALIDATION PENDING)
+
+- Current branch: multiplayer-framework-core-14118577486727081892. Latest GitHub commit: 34ad35e4dc60fb2c931fb4da2b48bb3fd4eaabad. The preceding LAN invitation/UI commit is 6ecfe03341b176b4ddbcff6ed644c798c1429bc5.
+- Added a shared MultiplayerManager gate which permits the legacy Native gameplay message stream only on an active INTERNET transport. LAN and Bluetooth are blocked before and after room authentication; the ROOM_AUTH_RESPONSE proof exchange and RoomAuthorityCommandPort lifecycle operations remain separate.
+- Gated raw ACTION, LEVEL_READY, RESYNC, LEVEL_DATA mutations/snapshots, publisher rebase, native actor publication, Deathmatch legacy retry and RECONNECT paths. Added regression assertions before guest authentication and after signed acceptance/JOIN to verify that these raw frames do not leave the LAN transport.
+- Updated docs/multiplayer/LAN_TRANSPORT_PEER_BOUNDARY.md and LOCAL_ROOM_AUTHORITY_FOUNDATION.md in the same source follow-up commit; this checkpoint records the continuation.
+- **Verification for commits 6e60b4a and 34ad35e: NOT RUN locally.** WebGPT exec_command/get_task calls currently return an internal tool error. No claim of Gradle Core tests or Android assembleDebug for these commits. The existing 370/370 Core and APK evidence belongs to parent commit 6ecfe033 only.
+- The local device worktree may still be at 6ecfe033. Pull origin/multiplayer-framework-core-14118577486727081892 before running validation. Run the focused LAN/authentication suites, the full forced Core suite and Android :android:assembleDebug; fix failures and append the exact evidence.
+- No emulator, ADB, physical-device, live two-client LAN, Worker deploy, or hosted smoke test was run.
+- Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN. LAN is still not a playable match; authenticated Native ACTION/event/snapshot sequencing, RemoteHero materialization, publisher continuity and transactional leave/handoff remain unfinished.
+- WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe must remain RUNNING/open. Do not submit or close it.
