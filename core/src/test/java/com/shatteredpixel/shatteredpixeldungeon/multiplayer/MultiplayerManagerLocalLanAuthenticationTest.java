@@ -75,6 +75,23 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         Assert.assertEquals(guest.getPlayerId(), joinCommand.senderId);
         Assert.assertEquals(MultiplayerManager.SessionState.SESSION_BOUND, manager.getSessionState());
 
+        Assert.assertTrue("Authenticated guest is now a local LAN lifecycle session",
+                manager.isLocalLanSession());
+        Assert.assertFalse("Legacy gameplay transport must be disabled for LAN",
+                manager.canSendLegacyGameplayTransportMessage());
+        int sentBeforeLegacyGameplay = transport.sent.size();
+        Assert.assertNull("Legacy ACTION must not be sent on LAN",
+                manager.sendAction(NetworkActionType.MOVE, "{}", "{}"));
+        manager.sendAuthorityAction("legacy-action-request", NetworkActionType.MOVE, "{}", "{}");
+        manager.requestResync(0L);
+        manager.sendLevelReady();
+        manager.publishNativeWorldMutation("legacy-world-request", "MOVE", 0, 1);
+        manager.publishPublisherRebase(true);
+        manager.publishCurrentLevel();
+        manager.sendReconnect();
+        Assert.assertEquals("No raw ACTION/LEVEL_DATA/RESYNC/RECONNECT frames may escape LAN",
+                sentBeforeLegacyGameplay, transport.sent.size());
+
         LocalRoomAuthority.Result joinResult = authority.handle(guest, joinCommand);
         Assert.assertTrue(joinResult.isAccepted());
         LocalRoomAuthority.Delivery joinAck = null;

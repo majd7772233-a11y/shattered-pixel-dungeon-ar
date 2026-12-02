@@ -766,6 +766,15 @@ public class MultiplayerManager implements TransportCallback {
       return activeTransport instanceof LANTransport && isMultiplayerActive && roomLifecycleSession;
    }
 
+/**
+ * The native gameplay channel is still legacy and has no authenticated LAN authority envelope.
+ * Lifecycle commands continue through RoomAuthorityCommandPort; the one-time ROOM_AUTH_RESPONSE
+ * handshake is handled separately. Never send legacy gameplay frames on a local LAN session.
+ */
+synchronized boolean canSendLegacyGameplayTransportMessage() {
+   return isMultiplayerActive && activeTransport != null && !isLocalLanSession();
+}
+
    /** Creates a fresh one-use invitation for explicit out-of-band sharing from the room lobby. */
    public synchronized String createLocalLanHostInvitationTicket() {
       if (!isLocalLanHost() || !roomMembership || !localPlayerId.equals(roomOwnerId)) {
@@ -1038,7 +1047,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public synchronized void publishPublisherRebase(boolean force) {
-      if (this.isMultiplayerActive && this.levelPublisher && this.activeTransport != null && Dungeon.level != null && Dungeon.branch == 0 && !this.floorTransitionPending && !this.resolvingAuthorityCombat && this.levelPublisherTerm >= 0L) {
+      if (this.canSendLegacyGameplayTransportMessage() && this.levelPublisher && Dungeon.level != null && Dungeon.branch == 0 && !this.floorTransitionPending && !this.resolvingAuthorityCombat && this.levelPublisherTerm >= 0L) {
          if (force || this.publisherRebaseSentTerm != this.levelPublisherTerm) {
             String snapshot = SPDLevelSnapshot.currentLevelJson();
             if (snapshot != null && snapshot.length() >= 2 && snapshot.charAt(snapshot.length() - 1) == '}') {
@@ -1600,7 +1609,7 @@ public class MultiplayerManager implements TransportCallback {
     */
    public synchronized void tryDeathmatchRespawn(String respawnId) {
       if (respawnId == null || !respawnId.matches("(?i)[0-9a-f-]{36}")
-            || !this.isMultiplayerActive || this.activeTransport == null
+            || !this.canSendLegacyGameplayTransportMessage()
             || this.currentGameMode == null || !"DEATHMATCH".equals(this.currentGameMode.getModeName())
             || Dungeon.hero == null || Dungeon.level == null) return;
       if (respawnId.equals(this.pendingDeathmatchRespawnTicket)) {
@@ -1867,7 +1876,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void requestResync(long rejectedSnapshotSequence) {
-      if (this.isMultiplayerActive && this.activeTransport != null) {
+      if (this.canSendLegacyGameplayTransportMessage()) {
          long rejectedSequence = rejectedSnapshotSequence < 0L ? this.lastSequence : rejectedSnapshotSequence;
          if (this.lastResyncRequestedSequence != rejectedSequence) {
             this.lastResyncRequestedSequence = rejectedSequence;
@@ -1998,11 +2007,12 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public String sendAction(NetworkActionType actionType, String actionDetailsJson) {
+      if (!this.canSendLegacyGameplayTransportMessage()) return null;
       return this.sendAction(actionType, actionDetailsJson, SPDLevelSnapshot.currentHeroStateJson());
    }
 
    public String sendAction(NetworkActionType actionType, String actionDetailsJson, String nativeHeroStateJson) {
-      if (this.isMultiplayerActive && this.activeTransport != null && actionType != null && actionDetailsJson != null) {
+      if (this.canSendLegacyGameplayTransportMessage() && actionType != null && actionDetailsJson != null) {
          if (actionType == NetworkActionType.SYNC_MOB_STATE && NativeHeroBuffTickPublisher.shouldBufferLifeLinkMobDamage(actionDetailsJson)) {
             return null;
          } else {
@@ -2033,7 +2043,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void publishNativeWorldMutation(String actionRequestId, String actionName, int from, int targetPos, String nativeMutationDetailsJson) {
-      if (this.isMultiplayerActive && this.activeTransport != null && actionRequestId != null && !actionRequestId.isEmpty() && Dungeon.level != null && Dungeon.branch == 0 && actionName != null) {
+      if (this.canSendLegacyGameplayTransportMessage() && actionRequestId != null && !actionRequestId.isEmpty() && Dungeon.level != null && Dungeon.branch == 0 && actionName != null) {
          String snapshot = SPDLevelSnapshot.currentLevelJson();
          if (snapshot != null && snapshot.length() >= 2 && snapshot.charAt(snapshot.length() - 1) == '}') {
             String var10000 = snapshot.substring(0, snapshot.length() - 1);
@@ -2052,7 +2062,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void sendLevelReady() {
-      if (this.isMultiplayerActive && this.activeTransport != null && Dungeon.level != null && Dungeon.branch == 0) {
+      if (this.canSendLegacyGameplayTransportMessage() && Dungeon.level != null && Dungeon.branch == 0) {
          NetworkMessage message = new NetworkMessage();
          message.messageType = MessageType.LEVEL_READY;
          message.senderId = this.localPlayerId;
@@ -2064,7 +2074,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void sendAuthorityAction(String requestId, NetworkActionType actionType, String actionDetailsJson, String heroStateJson) {
-      if (this.isMultiplayerActive && this.activeTransport != null && requestId != null && !requestId.isEmpty()) {
+      if (this.canSendLegacyGameplayTransportMessage() && requestId != null && !requestId.isEmpty()) {
          NetworkMessage msg = new NetworkMessage();
          msg.messageType = MessageType.ACTION;
          msg.senderId = this.localPlayerId;
@@ -2108,7 +2118,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void publishCurrentLevel() {
-      if (this.isMultiplayerActive && this.levelPublisher && this.activeTransport != null && Dungeon.level != null && Dungeon.branch == 0) {
+      if (this.canSendLegacyGameplayTransportMessage() && this.levelPublisher && Dungeon.level != null && Dungeon.branch == 0) {
          String levelKey = Dungeon.seed + ":" + Dungeon.branch + ":" + Dungeon.depth;
          if (!levelKey.equals(this.lastPublishedLevelKey) || this.floorTransitionPending) {
             String snapshot = SPDLevelSnapshot.currentLevelJson();
@@ -2126,7 +2136,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public synchronized void publishNativeWorldActorResult(Actor actor) {
-      if (this.isMultiplayerActive && this.levelPublisher && this.activeTransport != null && Dungeon.level != null && Actor.isMultiplayerSharedActor(actor)) {
+      if (this.canSendLegacyGameplayTransportMessage() && this.levelPublisher && Dungeon.level != null && Actor.isMultiplayerSharedActor(actor)) {
          long nextCounter = this.nativeWorldTurnCounter + 1L;
          String snapshot = SPDLevelSnapshot.currentNativeWorldTurnJson(actor, nextCounter);
          if (snapshot != null && !snapshot.isEmpty()) {
@@ -2143,7 +2153,7 @@ public class MultiplayerManager implements TransportCallback {
    }
 
    public void sendReconnect() {
-      if (this.isMultiplayerActive && this.activeTransport != null && this.sessionToken != null) {
+      if (this.canSendLegacyGameplayTransportMessage() && this.sessionToken != null) {
          NetworkMessage msg = new NetworkMessage();
          msg.messageType = MessageType.RECONNECT;
          msg.senderId = this.localPlayerId;
