@@ -11,6 +11,10 @@ public final class MultiplayerErrorMessages {
         if (error == null || error.trim().isEmpty()) return "connection_start_failed";
         String code = error.toUpperCase(Locale.ROOT);
 
+        if (code.contains("ROOM_INVITATION") || code.contains("LOCAL_ROOM_INVITATION")
+                || code.contains("LOCAL_ROOM_CHALLENGE") || code.contains("LOCAL_ROOM_ACCEPTANCE")) {
+            return "lan_invitation_invalid";
+        }
         if (code.contains("NETWORK_UNAVAILABLE")) return "connection_network_unavailable";
         if (code.contains("BLUETOOTH_PAIRING_CANCELLED_OR_PEER_UNAVAILABLE")) return "bt_pairing_failed";
         if (code.contains("BLUETOOTH_PERMISSION_REQUEST_FAILED")) return "bt_permission_denied";

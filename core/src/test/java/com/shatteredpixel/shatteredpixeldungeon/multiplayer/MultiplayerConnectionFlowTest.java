@@ -6,10 +6,10 @@ import org.junit.Test;
 public class MultiplayerConnectionFlowTest {
 
     @Test
-    public void onlyInternetSupportsAuthoritativeRooms() {
+    public void internetAndAuthenticatedLanSupportAuthoritativeRooms() {
         Assert.assertTrue(MultiplayerConnectionFlow.supportsAuthoritativeRoom("INTERNET"));
         Assert.assertTrue(MultiplayerConnectionFlow.supportsAuthoritativeRoom(" internet "));
-        Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom("LAN"));
+        Assert.assertTrue(MultiplayerConnectionFlow.supportsAuthoritativeRoom("LAN"));
         Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom("BLUETOOTH"));
         Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom(null));
         Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom(""));
@@ -24,8 +24,8 @@ public class MultiplayerConnectionFlowTest {
     }
 
     @Test
-    public void lanTransportSessionCannotPromoteTheClientToRoomMembership() {
-        Assert.assertFalse(MultiplayerConnectionFlow.supportsAuthoritativeRoom("LAN"));
+    public void lanTransportSessionStillRequiresAuthenticatedRoomMembership() {
+        Assert.assertTrue(MultiplayerConnectionFlow.supportsAuthoritativeRoom("LAN"));
         Assert.assertEquals(MultiplayerConnectionFlow.Stage.AUTHENTICATING,
                 evaluate(MultiplayerManager.SessionState.TRANSPORT_CONNECTED, 0, false, false, null, null));
         Assert.assertEquals(MultiplayerConnectionFlow.Stage.UNSUPPORTED_ROOM_LIFECYCLE,

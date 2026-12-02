@@ -1446,3 +1446,14 @@ LAN as a playable match until those remaining pieces have tests.
 - APK: android/build/outputs/apk/debug/android-debug.apk, 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
 - Build/test-only evidence. No emulator, ADB, physical-device, live LAN match, Worker deployment or hosted smoke test.
 - SetupScene still uses the LAN transport probe path. No playable LAN claim: invitation input/copy UI and authenticated in-match gameplay command/event processing remain OPEN.
+
+
+### 2026-12-02 - Batch 4 LAN host/join and invitation UI (PARTIAL; not playable)
+
+- Connected MultiplayerSetupScene to the Manager host bootstrap. The host authority and LANLocalRoomAuthorityPeerListener are prepared before LANTransport.startServer; LAN_HOST then activates the pinned native seed, host command port and CREATE_ROOM. Setup abort/failure paths clear the prepared listener.
+- Connected guest setup to the one-use invitation ticket and authenticated guest handshake. LanRoomInvitation serializes up to eight host IPv4 endpoints plus the ticket; paste validation is strict and guests can choose the endpoint belonging to their local Wi-Fi/hotspot.
+- The host can copy a fresh invitation from the LAN lobby. LAN lobby controls are truthful and limited to copy/leave; match start is visibly disabled. Guest lobby does not expose Ready. Both roles are explicitly reset to COOP_DUNGEON. This is required because SPDNativeRoomAuthorityPort supports Co-op only and a prior Internet PvP/Deathmatch mode must not leak into a local LAN session.
+- The reason match start remains blocked is architectural, not cosmetic: ACTION and LEVEL_DATA still use raw activeTransport.send paths, while LAN peer ingress requires ROOM_AUTHENTICATED_FRAME and the authority currently owns room lifecycle, not Native gameplay transactions. No authenticated Native gameplay event path has been implemented.
+- Automated verification: full forced Core suite 370/370 across 42 JUnit XML reports, zero failures/errors/skips. Android :android:assembleDebug PASS (46 actionable tasks, 9 executed). APK 37,157,576 bytes; SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
+- No emulator/ADB, physical device, real two-client LAN session, Worker deployment, hosted smoke or exact-head CI is claimed.
+- Phase 15, Phase 20 and Batch 4 remain OPEN. Next bounded work is a dedicated authenticated Native gameplay transaction/event bridge, including recipient-bound ACTION/EVENT_BATCH/LEVEL_DATA handling, guest RemoteHero/snapshot integration, publisher continuity and transactional leave/disconnect before enabling Start.

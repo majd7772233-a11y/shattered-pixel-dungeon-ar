@@ -318,3 +318,14 @@ reports) and Android Debug build. APK: 37,153,880 bytes; SHA-256
 
 SetupScene still uses the LAN transport probe; invitation UI and authenticated in-match gameplay
 processing are incomplete. LAN is not ready to be exposed as a playable mode.
+
+
+## LAN invitation UI status - 2026-12-02 (partial)
+
+SetupScene now invokes the host/guest LAN lifecycle and supports copy/paste one-use invitations
+with a selectable host IPv4 endpoint. The host lobby copies fresh invitations; LAN roles are
+forced to Co-op. Match start remains disabled in the UI and Manager because authenticated Native
+gameplay ACTION/LEVEL_DATA processing is not implemented yet.
+
+Full Core: 370/370 tests across 42 reports; Android Debug build passed (46 actionable tasks, 9
+executed). This is not a playable LAN match and has no live two-device acceptance.

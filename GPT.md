@@ -753,3 +753,19 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Android assembleDebug passed (46 actionable tasks, 7 executed). APK: 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
 - SetupScene has not invoked the bootstrap; LAN remains transport-test-only in the UI. Invitation copy/paste controls and authenticated in-match gameplay processing are still pending. Do not claim playable LAN.
 - WebGPT token 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING/open. No emulator/ADB/device testing or Worker deployment. Protected sources and user-preserved untracked paths remain untouched.
+
+
+## ACTIVE PROJECT CHECKPOINT - 2026-12-02 (LAN HOST/JOIN AND INVITATION UI PARTIAL)
+
+- Branch: multiplayer-framework-core-14118577486727081892. Parent remote/local HEAD before this work: da36463d0287a345d9113de9cc8ce2817c59effe.
+- Connected the existing host Manager bootstrap to MultiplayerSetupScene: install LANLocalRoomAuthorityPeerListener before startServer; start LAN_HOST only after the listener/server are ready; activate the host Native seed, local authority command port and CREATE_ROOM on the local connected callback.
+- Connected guest setup to the one-use invitation ticket and the already implemented challenge/proof/acceptance/session-HMAC pipeline. LAN is admitted by MultiplayerConnectionFlow only after this authentication path and lifecycle-v1 room membership; a TCP SESSION alone remains insufficient.
+- Added LanRoomInvitation paste format: SPD-LAN-INVITE-1|IPv4:port[,IPv4:port...]|one-use-ticket. It validates address/port/ticket bounds, caps the list at eight addresses, and lets the guest choose which host interface belongs to the same Wi-Fi/hotspot.
+- The host lobby can copy a fresh invitation. LAN host/guest lobby controls are deliberately limited to copy/leave; Start match is shown disabled. Both host and guest are forced to COOP_DUNGEON because SPDNativeRoomAuthorityPort admits Co-op only, avoiding stale PvP/Deathmatch mode inheritance from an earlier Internet session.
+- MultiplayerManager.requestRoomMatchStart also rejects Local LAN, so UI state cannot bypass the gate. The reason is deliberate: ordinary ACTION and LEVEL_DATA publishing still uses raw activeTransport.send; LANLocalRoomAuthorityPeerListener admits only authenticated command frames and the authority currently owns membership/lifecycle, not native gameplay transactions.
+- Full forced Core verification: 42 JUnit XML reports, 370 tests, 0 failures, 0 errors, 0 skipped. Focused evidence includes LanRoomInvitationTest 5/5, MultiplayerManagerLocalLanHostBootstrapTest 5/5, MultiplayerManagerLocalLanAuthenticationTest 4/4, LANLocalRoomAuthorityPeerListenerTest 7/7, LocalRoomPeerAuthenticationProtocolTest 4/4, LANTransportTest 13/13, LocalRoomAuthorityTest 15/15, and MultiplayerResourceBundleContractTest 2/2.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (9 executed, 37 up-to-date). APK: android/build/outputs/apk/debug/android-debug.apk; 37,157,576 bytes; SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
+- Evidence is automated Core/build only. No emulator, ADB, physical device, real two-client LAN session, Worker deployment or hosted smoke test was performed. Do not claim playable LAN.
+- Still open: authenticated gameplay ACTION/EVENT_BATCH/LEVEL_DATA processing, Native remote-Hero materialization, snapshot/publisher sequencing, native leave/publisher handoff and full two-client LAN acceptance. Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN.
+- Protected/untracked paths docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched. Hero.java, Mob.java and WorldSnapshot.java remain unchanged.
+- WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe remains RUNNING/open. Do not submit/close the task unless explicitly requested.

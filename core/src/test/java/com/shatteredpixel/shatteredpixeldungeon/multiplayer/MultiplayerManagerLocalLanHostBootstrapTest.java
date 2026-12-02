@@ -69,6 +69,28 @@ public class MultiplayerManagerLocalLanHostBootstrapTest {
         Assert.assertFalse(manager.isMultiplayerActive());
     }
 
+    @Test
+    public void lanHostPreparationResetsAnEarlierInternetModeToSupportedCoop() {
+        manager.setGameMode(new PvPMode());
+        Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());
+
+        RecordingLanTransport transport = new RecordingLanTransport();
+        manager.configureLocalLanHost(transport, "local-host-player");
+
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+        manager.abortLocalLanHostSetup(transport);
+    }
+
+    @Test
+    public void guestInvitationPreparationResetsAnEarlierInternetModeToSupportedCoop() {
+        manager.setGameMode(new DeathmatchMode());
+        Assert.assertEquals("DEATHMATCH", manager.getGameMode().getModeName());
+
+        manager.configureLocalLanGuestInvitationTicket(
+                "Abcdefghijklmnopqrstuvwxyz0123456789_-ABCDEFG");
+
+        Assert.assertEquals("COOP_DUNGEON", manager.getGameMode().getModeName());
+    }
     private static final class RecordingLanTransport extends LANTransport {
         PeerListener peerListener;
         boolean serverStarted;

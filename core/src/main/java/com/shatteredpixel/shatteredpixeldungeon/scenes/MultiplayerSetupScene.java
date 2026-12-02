@@ -17,6 +17,7 @@ import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothDeviceInfo;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.BluetoothHostPreparationController;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.InternetTransport;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransport;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LanRoomInvitation;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerConnectionFlow;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
@@ -54,6 +55,7 @@ public class MultiplayerSetupScene extends PixelScene {
     public static String selectedTransportType = "INTERNET";
     public static String roomName = generateRoomCode();
     public static String targetIp = "";
+    private static String lanInvitationTicket = "";
     public static int targetPort = LANTransport.DEFAULT_TCP_PORT;
     public static String targetBluetoothAddress = "";
     public static String targetBluetoothName = "";
@@ -77,6 +79,7 @@ public class MultiplayerSetupScene extends PixelScene {
     private float statusPanelY;
     private float statusPanelHeight;
     private StyledButton btnEditIp;
+    private StyledButton btnLanInvitation;
     private StyledButton btnHostMode;
     private StyledButton btnJoinMode;
     private StyledButton btnModeSelect;
@@ -134,7 +137,8 @@ public class MultiplayerSetupScene extends PixelScene {
 
         MultiplayerSceneStyle.addBackdrop(this, w, h);
         String introKey = "INTERNET".equalsIgnoreCase(selectedTransportType)
-                ? "multiplayer_setup_intro" : "multiplayer_local_setup_intro";
+                ? "multiplayer_setup_intro" : "LAN".equalsIgnoreCase(selectedTransportType)
+                    ? "multiplayer_lan_setup_intro" : "multiplayer_local_setup_intro";
         MultiplayerSceneStyle.addHeader(this, w, h, "multiplayer_title", introKey);
         float panelWidth = compactLandscape ? Math.min(210f, w - 20f) : Math.max(1f, w - 10f);
         float panelX = (w - panelWidth) / 2f;
@@ -329,11 +333,22 @@ public class MultiplayerSetupScene extends PixelScene {
                 float controlLeft = panelX + 12f;
                 float controlRight = controlLeft + controlWidth + gap;
                 float controlY = compactLandscape ? panelY + 47f : panelY + 66f;
-                float controlHeight = compactLandscape ? 16f : 24f;
+                float controlHeight = compactLandscape ? 16f : 20f;
                 btnEditIp.setRect(controlLeft, controlY, controlWidth, controlHeight);
                 btnLanScan.setRect(controlRight, controlY, controlWidth, controlHeight);
                 add(btnEditIp);
                 add(btnLanScan);
+
+                btnLanInvitation = new StyledButton(Chrome.Type.GREY_BUTTON_TR,
+                        Messages.get("lan_invitation_enter")) {
+                    @Override protected void onClick() { openLanInvitationInput(); }
+                };
+                btnLanInvitation.multiline = true;
+                float invitationY = controlY + controlHeight + (compactLandscape ? 2f : 3f);
+                float invitationHeight = compactLandscape ? 14f : 18f;
+                btnLanInvitation.setRect(controlLeft, invitationY, panelWidth - 24f, invitationHeight);
+                add(btnLanInvitation);
+                refreshLanInvitationButton();
                 startLanDiscovery();
             } else {
                 // Host instructions and the active endpoint are shown above.
@@ -362,10 +377,9 @@ public class MultiplayerSetupScene extends PixelScene {
             }
         }
         String startLabelKey = "INTERNET".equalsIgnoreCase(selectedTransportType)
+                || "LAN".equalsIgnoreCase(selectedTransportType)
                 ? (isHost ? "create_room_action" : "join_room_action")
-                : "LAN".equalsIgnoreCase(selectedTransportType)
-                    ? (isHost ? "lan_test_host" : "lan_test_connect")
-                    : (isHost ? "bluetooth_test_host" : "bluetooth_test_connect");
+                : (isHost ? "bluetooth_test_host" : "bluetooth_test_connect");
         btnStart = new StyledButton(Chrome.Type.GREY_BUTTON_TR, Messages.get(startLabelKey)) {
             @Override
             protected void onClick() {
@@ -472,6 +486,7 @@ public class MultiplayerSetupScene extends PixelScene {
         cancelPendingBluetoothSetupOperations();
         isHost = host;
         lanHostSelected = false;
+        lanInvitationTicket = "";
         targetBluetoothAddress = "";
         targetBluetoothName = "";
         cancelLanDiscovery();
@@ -566,6 +581,7 @@ public class MultiplayerSetupScene extends PixelScene {
         if (btnRoomCode != null) btnRoomCode.enable(enabled && !isHost);
         if (btnCopyRoomCode != null) btnCopyRoomCode.enable(enabled && isHost);
         if (btnEditIp != null) btnEditIp.enable(enabled);
+        if (btnLanInvitation != null) btnLanInvitation.enable(enabled);
         if (btnCopyLanAddress != null) btnCopyLanAddress.enable(enabled);
         if (btnLanScan != null) btnLanScan.enable(enabled);
         if (btnBluetoothScan != null) btnBluetoothScan.enable(enabled);
@@ -585,7 +601,8 @@ public class MultiplayerSetupScene extends PixelScene {
         }
         if ("LAN".equalsIgnoreCase(selectedTransportType)) {
             return isHost || (lanHostSelected && isValidIPv4(targetIp)
-                    && targetPort > 0 && targetPort <= 65535);
+                    && targetPort > 0 && targetPort <= 65535
+                    && LanRoomInvitation.isValidTicket(lanInvitationTicket));
         }
         if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
             return isHost || (targetBluetoothAddress != null
@@ -613,6 +630,65 @@ public class MultiplayerSetupScene extends PixelScene {
                 + MultiplayerTextFormatting.leftToRight(targetIp + ":" + targetPort);
     }
 
+    private void openLanInvitationInput() {
+        if (connectionPending || sceneDestroyed) return;
+        GameScene.show(new WndTextInput(Messages.get("lan_invitation_title"),
+                Messages.get("lan_invitation_prompt"), "", 1024, false,
+                Messages.get("lan_invitation_apply"), Messages.get("cancel")) {
+            @Override
+            protected boolean onSelectAndShouldClose(boolean positive, String text) {
+                if (!positive || sceneDestroyed) return true;
+                LanRoomInvitation.Parsed invitation = LanRoomInvitation.parse(text);
+                if (invitation == null) {
+                    GameScene.show(new WndError(Messages.get("lan_invitation_invalid")));
+                    return false;
+                }
+                cancelLanDiscovery();
+                if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+                if (invitation.getEndpoints().size() == 1) {
+                    applyLanInvitation(invitation, 0);
+                } else {
+                    final String[] endpoints = new String[invitation.getEndpoints().size()];
+                    for (int i = 0; i < endpoints.length; i++) {
+                        LanRoomInvitation.Endpoint endpoint = invitation.getEndpoints().get(i);
+                        endpoints[i] = MultiplayerTextFormatting.leftToRight(
+                                endpoint.getHost() + ":" + endpoint.getPort());
+                    }
+                    GameScene.show(new WndOptions(Messages.get("lan_invitation_choose_address_title"),
+                            Messages.get("lan_invitation_choose_address_prompt"), endpoints) {
+                        @Override
+                        protected void onSelect(int index) {
+                            applyLanInvitation(invitation, index);
+                        }
+                    });
+                }
+                return true;
+            }
+        });
+    }
+
+    private void applyLanInvitation(LanRoomInvitation.Parsed invitation, int endpointIndex) {
+        if (sceneDestroyed || connectionPending || invitation == null
+                || endpointIndex < 0 || endpointIndex >= invitation.getEndpoints().size()) return;
+        cancelLanDiscovery();
+        if (btnLanScan != null) btnLanScan.text(Messages.get("lan_scan_hosts"));
+        LanRoomInvitation.Endpoint endpoint = invitation.getEndpoints().get(endpointIndex);
+        targetIp = endpoint.getHost();
+        targetPort = endpoint.getPort();
+        lanInvitationTicket = invitation.getTicket();
+        lanHostSelected = true;
+        if (btnEditIp != null) btnEditIp.text(lanJoinAddressLabel());
+        refreshLanInvitationButton();
+        updateStartButtonState();
+        updateLanStatus(Messages.get("lan_invitation_loaded"));
+    }
+    private void refreshLanInvitationButton() {
+        if (btnLanInvitation != null) {
+            btnLanInvitation.text(LanRoomInvitation.isValidTicket(lanInvitationTicket)
+                    ? Messages.get("lan_invitation_ready") : Messages.get("lan_invitation_enter"));
+            btnLanInvitation.enable(!connectionPending);
+        }
+    }
     private void failConnection(String messageKey) {
         if (!connectionPending) return;
         connectionPending = false;
@@ -706,7 +782,11 @@ public class MultiplayerSetupScene extends PixelScene {
                 GameScene.show(new WndError(Messages.get("lan_host_required")));
                 return;
             }
-            startLocalTransportProbe();
+            if (!isHost && !LanRoomInvitation.isValidTicket(lanInvitationTicket)) {
+                GameScene.show(new WndError(Messages.get("lan_invitation_required")));
+                return;
+            }
+            startMultiplayerSession();
             return;
         }
         if (isHost) {
@@ -1259,7 +1339,7 @@ public class MultiplayerSetupScene extends PixelScene {
         if (btnStart == null || "INTERNET".equalsIgnoreCase(selectedTransportType)) return;
         String key;
         if (localProbeRunning) key = "transport_test_disconnect";
-        else if ("LAN".equalsIgnoreCase(selectedTransportType)) key = isHost ? "lan_test_host" : "lan_test_connect";
+        else if ("LAN".equalsIgnoreCase(selectedTransportType)) key = isHost ? "create_room_action" : "join_room_action";
         else key = isHost ? "bluetooth_test_host" : "bluetooth_test_connect";
         btnStart.text(Messages.get(key));
     }
@@ -1389,13 +1469,22 @@ public class MultiplayerSetupScene extends PixelScene {
             if ("LAN".equalsIgnoreCase(selectedTransportType)) {
                 LANTransport lan = new LANTransport();
                 transport = lan;
+                MultiplayerManager manager = MultiplayerManager.getInstance();
                 if (isHost) {
-                    lan.startServer(LANTransport.DEFAULT_TCP_PORT, Messages.get("lan_default_host_name"), playerId, null);
+                    // Install the authenticated peer listener before the socket can accept a guest.
+                    manager.configureLocalLanHost(lan, playerId);
+                    lan.startServer(LANTransport.DEFAULT_TCP_PORT,
+                            Messages.get("lan_default_host_name"), playerId, null);
                     endpoint = LANTransport.LOCAL_HOST_ENDPOINT;
                 } else {
                     if (!isValidIPv4(targetIp) || targetPort < 1 || targetPort > 65535) {
                         throw new IllegalArgumentException("LAN_ENDPOINT_INVALID");
                     }
+                    if (!LanRoomInvitation.isValidTicket(lanInvitationTicket)) {
+                        throw new IllegalArgumentException("ROOM_INVITATION_TICKET_INVALID");
+                    }
+                    manager.configureLocalLanGuestInvitationTicket(lanInvitationTicket);
+                    lanInvitationTicket = "";
                     endpoint = targetIp + ":" + targetPort;
                 }
             } else if ("BLUETOOTH".equalsIgnoreCase(selectedTransportType)) {
@@ -1423,6 +1512,9 @@ public class MultiplayerSetupScene extends PixelScene {
             setConnectionStatus("multiplayer_connection_connecting");
             MultiplayerManager.getInstance().startSession(endpoint, playerId, transport, isHost);
         } catch (Exception startupFailure) {
+            if (transport instanceof LANTransport && isHost) {
+                MultiplayerManager.getInstance().abortLocalLanHostSetup((LANTransport) transport);
+            }
             if (transport instanceof LANTransport || transport instanceof BluetoothTransport) {
                 try { transport.disconnect(); } catch (RuntimeException ignored) { }
             }

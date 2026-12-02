@@ -21,7 +21,9 @@ public final class MultiplayerConnectionFlow {
     }
 
     public static boolean supportsAuthoritativeRoom(String transportType) {
-        return transportType != null && "INTERNET".equalsIgnoreCase(transportType.trim());
+        if (transportType == null) return false;
+        String normalized = transportType.trim();
+        return "INTERNET".equalsIgnoreCase(normalized) || "LAN".equalsIgnoreCase(normalized);
     }
 
     public static Stage evaluate(MultiplayerManager.SessionState state,

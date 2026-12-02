@@ -48,6 +48,17 @@ public class MultiplayerErrorMessagesTest {
                 MultiplayerErrorMessages.messageKey("BLUETOOTH_PAIRING_CANCELLED_OR_PEER_UNAVAILABLE"));
     }
     @Test
+    public void mapsInvalidLanInvitationAndPeerAuthenticationFailuresToLocalizedMessages() {
+        Assert.assertEquals("lan_invitation_invalid",
+                MultiplayerErrorMessages.messageKey("ROOM_INVITATION_TICKET_INVALID"));
+        Assert.assertEquals("lan_invitation_invalid",
+                MultiplayerErrorMessages.messageKey("LOCAL_ROOM_INVITATION_REQUIRED"));
+        Assert.assertEquals("lan_invitation_invalid",
+                MultiplayerErrorMessages.messageKey("LOCAL_ROOM_CHALLENGE_INVALID"));
+        Assert.assertEquals("lan_invitation_invalid",
+                MultiplayerErrorMessages.messageKey("LOCAL_ROOM_ACCEPTANCE_INVALID"));
+    }
+    @Test
     public void mapsOfflineAndBackgroundStatesToLocalizedMessages() {
         Assert.assertEquals("connection_network_unavailable",
                 MultiplayerErrorMessages.messageKey("NETWORK_UNAVAILABLE"));

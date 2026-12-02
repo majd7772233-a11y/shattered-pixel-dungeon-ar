@@ -144,3 +144,32 @@ the SetupScene LAN start button; this remains a preparation API, not a user-faci
 - APK: android/build/outputs/apk/debug/android-debug.apk, 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
 - Build/test-only evidence. No emulator, ADB, physical-device, live LAN match, Worker deployment or hosted smoke test.
 - SetupScene still uses the LAN transport probe path. No playable LAN claim: invitation input/copy UI and authenticated in-match gameplay command/event processing remain OPEN.
+
+
+## 2026-12-02 - SetupScene host/join and one-use LAN invitation UI (partial)
+
+The Manager host bootstrap is now connected to MultiplayerSetupScene. The host installs
+LANLocalRoomAuthorityPeerListener before LANTransport.startServer, then LAN_HOST activation pins
+the Native seed, installs the local command port and creates the lifecycle room. The guest pastes
+a one-use invitation and enters the existing challenge/proof/acceptance/HMAC session path before
+JOIN_ROOM is sent. A TCP SESSION remains only a transport handshake, never membership.
+
+The invitation format is
+SPD-LAN-INVITE-1|IPv4:port[,IPv4:port...]|one-use-ticket. It is bounded, validates IPv4 and port
+ranges, caps the host list at eight endpoints and presents a chooser when the host advertises
+multiple local interfaces. The host creates/copies fresh tickets from the LAN lobby.
+
+Both roles are forced to COOP_DUNGEON because the current Native adapter admits Co-op only. The
+LAN lobby exposes copy/leave and explicitly disables match start. MultiplayerManager also rejects
+requestRoomMatchStart for every local LAN session. This is necessary because ACTION and LEVEL_DATA
+still travel through raw activeTransport.send paths, while the LAN peer adapter accepts only
+authenticated command frames and LocalRoomAuthority currently implements room lifecycle, not
+Native gameplay transactions.
+
+Verification: full Core suite 370/370 across 42 JUnit reports, zero failures/errors/skips; Android
+assembleDebug PASS (46 actionable tasks, 9 executed, 37 up-to-date). APK 37,157,576 bytes;
+SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
+
+This does not establish a playable LAN match. Authenticated gameplay/event/snapshot sequencing,
+RemoteHero materialization, native publisher continuity and transactional leave/disconnect remain
+open. No emulator, ADB, physical-device, live LAN or deployment test was performed.

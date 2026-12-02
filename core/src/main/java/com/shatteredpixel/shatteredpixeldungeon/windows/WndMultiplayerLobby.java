@@ -1,7 +1,10 @@
 package com.shatteredpixel.shatteredpixeldungeon.windows;
 
+import com.badlogic.gdx.Gdx;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LANTransport;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.LanRoomInvitation;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.GameMode;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerLobbyBackAction;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerErrorMessages;
@@ -66,6 +69,13 @@ public class WndMultiplayerLobby extends WndOptions {
                     ? new String[]{Messages.get("multiplayer_lobby_back")}
                     : new String[]{Messages.get("multiplayer_lobby_connecting")};
         }
+        if (manager.isLocalLanSession()) {
+            if (isOwner(manager)) {
+                return new String[]{Messages.get("multiplayer_lobby_copy_lan_invite"),
+                        Messages.get("lan_lobby_start_disabled"), Messages.get("multiplayer_lobby_leave")};
+            }
+            return new String[]{Messages.get("multiplayer_lobby_leave")};
+        }
         String ready = manager.isLocalRoomReady()
                 ? Messages.get("multiplayer_lobby_unready")
                 : Messages.get("multiplayer_lobby_ready");
@@ -76,10 +86,25 @@ public class WndMultiplayerLobby extends WndOptions {
         return new String[]{ready, Messages.get("multiplayer_lobby_leave")};
     }
 
+    private static void copyLocalLanInvitation(MultiplayerManager manager) {
+        try {
+            java.util.List<String> addresses = LANTransport.getLocalHostAddresses();
+            if (addresses.isEmpty()) {
+                GameScene.show(new WndError(Messages.get("lan_invitation_addresses_missing")));
+                return;
+            }
+            String ticket = manager.createLocalLanHostInvitationTicket();
+            String invitation = LanRoomInvitation.create(addresses, LANTransport.DEFAULT_TCP_PORT, ticket);
+            Gdx.app.getClipboard().setContents(invitation);
+            GameScene.show(new WndMessage(Messages.get("lan_invitation_copied")));
+        } catch (RuntimeException failure) {
+            GameScene.show(new WndError(Messages.get("lan_invitation_copy_failed")));
+        }
+    }
     private static String buildMessage() {
         MultiplayerManager manager = manager();
         StringBuilder body = new StringBuilder(384);
-        String roomCode = MultiplayerSetupScene.roomName;
+        String roomCode = manager.isLocalLanSession() ? Messages.get("lan_mode") : MultiplayerSetupScene.roomName;
         body.append(Messages.get("room_name")).append(' ')
                 .append(MultiplayerTextFormatting.leftToRight(roomCode == null ? "" : roomCode))
                 .append('\n');
@@ -90,6 +115,9 @@ public class WndMultiplayerLobby extends WndOptions {
         body.append(Messages.get("multiplayer_lobby_room_status")).append(' ')
                 .append(Messages.get(RoomLobbyPresentation.roomStatusMessageKey(
                         manager.isRoomMember() ? manager.getRoomStatus() : null)));
+        if (manager.isLocalLanSession()) {
+            body.append((char) 10).append(Messages.get("lan_lobby_gameplay_pending"));
+        }
         if (manager.getSessionState() == MultiplayerManager.SessionState.RECONNECTING) {
             body.append('\n').append(Messages.get("multiplayer_lobby_reconnecting"));
         }
@@ -104,8 +132,10 @@ public class WndMultiplayerLobby extends WndOptions {
             for (RoomMemberInfo member : members) {
                 if (member.isConnected() && member.isReady()) readyCount++;
             }
-            body.append('\n').append(Messages.get("multiplayer_lobby_ready_count"))
-                    .append(' ').append(readyCount).append('/').append(members.length);
+            if (!manager.isLocalLanSession()) {
+                body.append('\n').append(Messages.get("multiplayer_lobby_ready_count"))
+                        .append(' ').append(readyCount).append('/').append(members.length);
+            }
             if (isOwner(manager)) body.append(" - ").append(Messages.get("multiplayer_lobby_host"));
             for (RoomMemberInfo member : members) {
                 body.append('\n');
@@ -124,8 +154,10 @@ public class WndMultiplayerLobby extends WndOptions {
                 else if (member.isReady()) body.append(Messages.get("multiplayer_lobby_ready"));
                 else body.append(Messages.get("multiplayer_lobby_not_ready"));
             }
-            if (!manager.isRoomSnapshotReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_sync"));
-            if (!manager.areAllRoomMembersReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_players"));
+            if (!manager.isLocalLanSession()) {
+                if (!manager.isRoomSnapshotReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_sync"));
+                if (!manager.areAllRoomMembersReady()) body.append('\n').append(Messages.get("multiplayer_lobby_waiting_players"));
+            }
         }
         String error = manager.getRoomLifecycleError() != null ? manager.getRoomLifecycleError()
                 : manager.getSessionError() != null ? manager.getSessionError() : RoomLobbyState.getError();
@@ -144,7 +176,11 @@ public class WndMultiplayerLobby extends WndOptions {
         if (manager.hasPendingRoomOperations()) return false;
         if (!manager.isRoomMember()) return index == 0 && hasError();
         if (hasError()) {
+            if (manager.isLocalLanSession()) return isOwner(manager) ? index == 2 : index == 0;
             return isOwner(manager) ? index == 3 : index == 1;
+        }
+        if (manager.isLocalLanSession()) {
+            return isOwner(manager) ? index == 0 || index == 2 : index == 0;
         }
 
         boolean synchronizedWorld = manager.isRoomSnapshotReady()
@@ -177,6 +213,13 @@ public class WndMultiplayerLobby extends WndOptions {
             return;
         }
         if (manager.hasPendingRoomOperations()) return;
+        if (manager.isLocalLanSession()) {
+            if (isOwner(manager) && index == 0) copyLocalLanInvitation(manager);
+            else if (isOwner(manager) ? index == 2 : index == 0) {
+                leaveRequested = manager.leaveRoom();
+            }
+            return;
+        }
         if (index == 0) {
             manager.setRoomReady(!manager.isLocalRoomReady());
         } else if (isOwner(manager)) {

@@ -380,3 +380,27 @@ selection until authenticated gameplay frames and their native host processing a
 - APK: android/build/outputs/apk/debug/android-debug.apk, 37,153,880 bytes; SHA-256 7F323EF7A25F4880109D44CC0B1880652D84C4A78EE170262F20E6E9E349555D.
 - Build/test-only evidence. No emulator, ADB, physical-device, live LAN match, Worker deployment or hosted smoke test.
 - SetupScene still uses the LAN transport probe path. No playable LAN claim: invitation input/copy UI and authenticated in-match gameplay command/event processing remain OPEN.
+
+
+## 2026-12-02 - LAN invitation and SetupScene integration (partial; lifecycle only)
+
+MultiplayerSetupScene now prepares the local host authority and installs the LAN peer listener
+before the TCP listener starts. After LAN_HOST reports local transport connection, the Manager
+pins the native seed, installs LocalRoomAuthorityCommandPort and requests CREATE_ROOM. A guest
+pastes a bounded one-use invitation, chooses one of the advertised host IPv4 endpoints and then
+authenticates with the existing challenge/proof/acceptance and HMAC frames before JOIN_ROOM.
+
+The host copies a fresh invitation from the lobby. The host sees invitation copy and a disabled
+Start action; the guest may leave. Both roles are explicitly reset to COOP_DUNGEON. The Native
+adapter does not admit the other modes.
+
+This remains a lifecycle-only LAN integration. MultiplayerManager still sends game ACTION and
+LEVEL_DATA via raw transport sends, which the LAN peer adapter intentionally rejects. There is
+not yet a signed Native gameplay transaction/event stream, guest RemoteHero materialization,
+snapshot/publisher continuity or transactional leave/handoff. Start is blocked in both UI and
+Manager. Do not call LAN playable.
+
+Full forced Core verification: 370 tests / 42 XML reports / zero failures, errors or skips.
+Android assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (9 executed, 37 up-to-date).
+APK: 37,157,576 bytes; SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
+No emulator, ADB, physical device, live LAN, Worker deployment or hosted smoke test.

@@ -645,6 +645,11 @@ public class MultiplayerManager implements TransportCallback {
     * Supplies the one-use invitation ticket for the next LAN guest connection. Call before
     * startSession(); the manager transfers it into LocalRoomPeerClientSession on first challenge.
     */
+   /** The current LAN authority adapter implements Co-op only; never inherit a previous Internet mode. */
+   private void prepareLocalLanCoopMode() {
+      currentGameMode = new CoopMode();
+      authoritativeGameModeResolved = false;
+   }
    public synchronized void configureLocalLanGuestInvitationTicket(String invitationTicket) {
       if (sessionState != SessionState.DISCONNECTED && sessionState != SessionState.FAILED) {
          throw new IllegalStateException("SESSION_ALREADY_ACTIVE");
@@ -652,6 +657,7 @@ public class MultiplayerManager implements TransportCallback {
       if (invitationTicket == null || !invitationTicket.matches("[A-Za-z0-9_-]{40,128}")) {
          throw new IllegalArgumentException("ROOM_INVITATION_TICKET_INVALID");
       }
+      prepareLocalLanCoopMode();
       localLanGuestInvitationTicket = invitationTicket;
    }
 
@@ -671,6 +677,8 @@ public class MultiplayerManager implements TransportCallback {
       if (localLanHostTransport != null) {
          throw new IllegalStateException("LOCAL_ROOM_HOST_ALREADY_PREPARED");
       }
+
+      prepareLocalLanCoopMode();
 
       SPDNativeRoomAuthorityPort nativePort = new SPDNativeRoomAuthorityPort();
       String hostConnectionId = "local-host-" + UUID.randomUUID().toString();
@@ -751,6 +759,11 @@ public class MultiplayerManager implements TransportCallback {
               && localLanHostAuthority.isCurrentSession(localLanHostAuthority.getHostSession())
               && localPlayerId != null
               && localPlayerId.equals(localLanHostAuthority.getHostSession().getPlayerId());
+   }
+
+   /** True for an active LAN room after its local host or authenticated guest lifecycle is installed. */
+   public synchronized boolean isLocalLanSession() {
+      return activeTransport instanceof LANTransport && isMultiplayerActive && roomLifecycleSession;
    }
 
    /** Creates a fresh one-use invitation for explicit out-of-band sharing from the room lobby. */
@@ -1270,6 +1283,8 @@ public class MultiplayerManager implements TransportCallback {
       return payload != null && this.sendRoomLifecycleOperation(MessageType.READY, payload);
    }
    public synchronized boolean requestRoomMatchStart() {
+      // LAN rooms are lobby/invitation-only until the authenticated gameplay frame bridge is complete.
+      if (isLocalLanSession()) return false;
       if (!requirePlayableRoomMode()) return false;
       return this.roomMembership && this.localPlayerId != null && this.localPlayerId.equals(this.roomOwnerId)
             && this.localRoomReady && this.roomAllReady && this.roomSnapshotReady
@@ -2146,6 +2161,10 @@ public class MultiplayerManager implements TransportCallback {
          // A transport connection or LAN listener is not proof of room membership. Every
          // transport remains at this gate until lifecycle-v1 ROOM_STATE confirms membership.
          this.sessionState = MultiplayerManager.SessionState.TRANSPORT_CONNECTED;
+         if (activeTransport == localLanHostTransport && createRoomOnConnect
+                 && !activateLocalLanHost()) {
+            failInitialSession("LOCAL_ROOM_HOST_ACTIVATION_FAILED");
+         }
       }
    }
 
