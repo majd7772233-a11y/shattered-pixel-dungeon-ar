@@ -1524,3 +1524,25 @@ LAN as a playable match until those remaining pieces have tests.
 - Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK 37,161,978 bytes; SHA-256 `66F1185F0B27D48B6566C48A4805B67E1D865F4A600C263506BDFA50F151B3C4`.
 - The authenticated recipient-bound delivery wrapper is not itself a Native gameplay transaction. No guest ACTION commit, EVENT_BATCH simulation, snapshot restore or RemoteHero instantiation was enabled. LAN Start remains blocked; no emulator/ADB, physical-device, two-client LAN or deployment test was run.
 - Next: implement a validated Native gameplay command/commit on the real render thread, generate events only from committed world mutations, enforce contiguous event sequencing, apply snapshots and materialize RemoteHero, then cover publisher handoff/leave/disconnect. Keep `EmbeddedMatchAuthority` out of this production path.
+
+## 2026-12-02 - Batch 4 Native local action fence and lobby leave cleanup (verified; LAN gameplay blocked)
+
+- Hardened the Native Hero.act() entry: when an active Local LAN session reaches the legacy dispatcher without an authenticated Native gameplay-commit bridge, the action is rejected before the Native movement/combat/interact handler runs. Rejected or unmapped Native multiplayer actions now stop the current Hero.act() dispatch rather than clearing the action and continuing into a local-only mutation. The Internet legacy route remains selected by the existing transport capability gate.
+- Added a regression for the fail-closed Local LAN action policy.
+- Unified recipient-side PLAYER_LEFT cleanup and authority-side lobby LEAVE through MessageRouter.removeRemotePlayerReplica. It detaches the exact RemoteHero Actor, Buff actors, mob target references, sprite/render object, player-to-hero mapping and replica reference; repeated cleanup is safe.
+- SPDNativeRoomAuthorityPort.commitPlayerLeave now supports only this no-world-tick lobby cleanup for a non-publisher peer. It rejects in-match leave and rejects publisher leave until an ordered publisher handoff can be committed. No Native world sequence or fake event is produced.
+- Focused reports: NativeItemNpcInteractionPolicyTest 6/6; NativeCombatRuntimeIntegrationTest 92/92; LocalRoomAuthorityTest 17/17; MultiplayerManagerLocalLanAuthenticationTest 5/5; RoomAuthorityContractParityTest 5/5.
+- Full forced Core suite: BUILD SUCCESSFUL; 42 JUnit XML reports, 377 tests, 0 failures, 0 errors, 0 skipped.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (8 executed, 38 up-to-date). APK 37,162,255 bytes; SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
+- git diff --check: PASS. No emulator/ADB install, physical-device or real two-client LAN test was run.
+- This does not close Batch 4: authenticated guest Native action commits, real Native event generation and recipient-bound ordered EVENT_BATCH, guest snapshot restore/RemoteHero materialization, publisher rebase/handoff, in-match leave/disconnect and two-client convergence remain open. LAN match Start must remain disabled. Batch 5 (Bluetooth) is gated on Batch 4 acceptance.
+
+- Additional Native bootstrap blocker confirmed during source review: JOIN_ROOM intentionally publishes only authenticated ROOM_STATE plus any available Native snapshot; it does not invent a PLAYER_JOINED event or spawn. ROOM_STATE contains the roster class/readiness projection, not a guest Native Hero state. SPDNativeRoomAuthorityPort.validateReadyProof, canStartMatch and buildCurrentSnapshotMessage all require resolveHero(playerId) to return a valid materialized Hero for each member. Without a remote hero this blocks ready proof/full snapshot; without an initial world/validated hero bootstrap the remote hero cannot safely be materialized. Solve the ordering with an authenticated, bounded and validated guest-state bootstrap; never trust raw client bundles or bypass Native validation.
+
+
+## 2026-12-02 - Follow-up revalidation including lobby-leave authority contract test
+
+- Added and executed LocalRoomAuthorityTest.lobbyGuestLeaveUsesNativeCleanupWithoutWorldTickOrEvent: 18/18.
+- Normal full Core test invocation :core:test --no-daemon --console=plain --max-workers=1: BUILD SUCCESSFUL; 42 JUnit XML reports, 378 tests, 0 failures, 0 errors, 0 skipped.
+- A separate forced --rerun-tasks attempt failed before test execution in :core:compileTestJava with widespread missing-symbol errors for main classes. The ordinary Gradle invocation then passed using the compiled main/test outputs. Record this forced-recompile issue as an outstanding Gradle clean-rebuild/classpath verification item; it was not a test assertion failure.
+- The follow-up changes only a Core test. The Android Debug APK and SHA-256 above still correspond to the latest production-code changes; no production sources changed after that APK build.

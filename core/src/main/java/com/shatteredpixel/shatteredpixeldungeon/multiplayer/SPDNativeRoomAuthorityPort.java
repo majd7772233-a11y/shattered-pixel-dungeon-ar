@@ -253,14 +253,13 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
         MultiplayerManager manager = MultiplayerManager.getInstance();
         if (playerId.equals(manager.getLocalPlayerId())) return null;
         LocalRoomAuthority.WorldState before = currentWorld();
-        if (!matchesWorld(before, expectedSeed, expectedSequence)) return null;
+        if (!matchesWorld(before, expectedSeed, expectedSequence)
+                // A publisher departure needs an ordered publisher handoff, not only replica cleanup.
+                || playerId.equals(before.publisherPlayerId)) return null;
 
-        // A lobby member with no Native RemoteHero has no Actor/sprite cleanup to perform.
-        // Once a RemoteHero exists, this adapter refuses departure until the native actor and
-        // visual teardown can be committed atomically. Active-match leave always needs an event.
-        RemotePlayer remote = manager.getRemotePlayer(playerId);
-        if (remote != null && remote.heroInstance != null) return null;
-        if (remote != null) manager.removeRemotePlayer(playerId);
+        // A lobby departure has no world event, but its native RemoteHero replica still needs
+        // complete Actor/Buff/target/sprite cleanup before the authority removes membership.
+        if (!MessageRouter.removeRemotePlayerReplica(playerId)) return null;
         LocalRoomAuthority.WorldState after = currentWorld();
         if (!sameWorld(before, after)) return null;
         return new LocalRoomAuthority.PlayerLeaveCommit(after, null, null, null, true);

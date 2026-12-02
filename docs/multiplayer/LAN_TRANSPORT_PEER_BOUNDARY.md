@@ -280,3 +280,47 @@ enable LAN match start until those paths have direct tests and two-client accept
 - Full forced Core suite: 42 JUnit XML reports, 375 tests, 0 failures, 0 errors, 0 skipped. LocalRoomAuthorityTest 17/17; MultiplayerManagerLocalLanAuthenticationTest 5/5; RoomAuthorityContractParityTest 5/5.
 - Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 actionable tasks (5 executed, 41 up-to-date). APK 37,161,978 bytes; SHA-256 `66F1185F0B27D48B6566C48A4805B67E1D865F4A600C263506BDFA50F151B3C4`.
 - This closes only the client-command boundary regression, not the gameplay bridge. No authenticated Native action commit, event generation/application, snapshot restoration or RemoteHero materialization is enabled. LAN Start remains blocked; no emulator/ADB, physical-device, two-client LAN, Worker deployment or hosted smoke test was performed.
+
+## 2026-12-02 - Native Local LAN action fence and lobby LEAVE cleanup (verified)
+
+The legacy Hero.act() dispatcher now refuses Local LAN actions until a real authenticated
+Native gameplay commit path exists. This is a host-side fail-closed guard before SPD's Native
+movement/combat/interaction handlers; it prevents a stale or bypassed gameplay scene from
+mutating only one local world. Unmapped/rejected multiplayer actions abort the Native action
+dispatch. This does not add guest action processing or authorize legacy raw transport frames.
+
+PLAYER_LEFT notification cleanup and authority-side lobby LEAVE share the idempotent
+MessageRouter.removeRemotePlayerReplica path. It clears the remote Hero Actor, Buff actors,
+mob targeting references, sprite and Manager mappings. The Native authority adapter permits
+this cleanup only for a non-publisher lobby member without incrementing world sequence.
+In-match leave and publisher departure remain rejected pending real ordered Native events and
+publisher handoff.
+
+Verification: 42 JUnit XML reports; 377 Core tests, 0 failures/errors/skips. NativeItemNpcInteractionPolicyTest
+6/6, NativeCombatRuntimeIntegrationTest 92/92, LocalRoomAuthorityTest 17/17,
+MultiplayerManagerLocalLanAuthenticationTest 5/5, RoomAuthorityContractParityTest 5/5.
+Android assembleDebug passed; APK 37,162,255 bytes; SHA-256
+88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02. git diff --check passed.
+
+Batch 4 remains open: no authenticated guest Native action transaction, ordered event generation
+or snapshot bridge, guest RemoteHero convergence, publisher handoff, in-match leave, or real
+two-client LAN acceptance has been completed. LAN Start remains blocked; Batch 5 is not started.
+
+### Bootstrap blocker confirmed
+
+JOIN_ROOM does not create a PLAYER_JOINED world event or guess a spawn; it publishes the authoritative lobby roster plus an available Native snapshot. The roster does not carry the guest's complete Native Hero state, while validateReadyProof, canStartMatch and buildCurrentSnapshotMessage require resolveHero to return a valid RemoteHero for every member. This leaves an initial-snapshot / guest-Hero materialization cycle. The remaining bridge must define a bounded authenticated guest-state bootstrap, validate it before restoring Native inventory/buffs/equipment, then create the RemoteHero and publish a full snapshot. Raw client bundles are not an authority source.
+
+
+### Follow-up lobby leave contract verification - 2026-12-02
+
+The new lobbyGuestLeaveUsesNativeCleanupWithoutWorldTickOrEvent case passes in
+LocalRoomAuthorityTest (18/18). Normal full Core suite: 42 reports, 378 tests,
+0 failures/errors/skips. It asserts native lobby cleanup is invoked once, does
+not increment world sequence or fabricate EVENT_BATCH, and remains idempotent
+for a cached authenticated leave retry.
+
+A separate forced --rerun-tasks run failed at :core:compileTestJava before
+tests executed because the compiler could not resolve a wide set of main-project
+classes. The ordinary complete :core:test run subsequently passed. Keep this as
+a forced Gradle recompilation/classpath issue. The added change is test-only; the
+previous Android APK still reflects the latest production sources.

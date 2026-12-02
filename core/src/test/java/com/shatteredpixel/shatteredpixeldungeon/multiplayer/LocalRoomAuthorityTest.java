@@ -346,6 +346,42 @@ public class LocalRoomAuthorityTest {
     }
 
     @Test
+    public void lobbyGuestLeaveUsesNativeCleanupWithoutWorldTickOrEvent() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "guest-lobby-leave");
+        Assert.assertTrue(authority.handle(guest, command(MessageType.JOIN_ROOM, "{}", "join", null)).isAccepted());
+
+        LocalRoomAuthority.Result leave = authority.handle(guest,
+                command(MessageType.LEAVE, "{}", "lobby-leave", null));
+        Assert.assertTrue(leave.getErrorCode(), leave.isAccepted());
+        Assert.assertEquals(1, port.playerLeaveCalls);
+        Assert.assertEquals(guest.getPlayerId(), port.lastLeavingPlayerId);
+        Assert.assertFalse(port.lastLeaveInMatch);
+        Assert.assertEquals("Lobby cleanup must not advance the Native world sequence", 7L, port.world.sequence);
+        Assert.assertFalse("Lobby leave must not fabricate a Native event batch",
+                hasMessage(leave, MessageType.EVENT_BATCH));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ACK, guest.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.ROOM_STATE, guest.getPlayerId()));
+        NetworkMessage left = lastMessage(leave, MessageType.PLAYER_LEFT);
+        Assert.assertNotNull(left);
+        Assert.assertTrue(left.payloadJson.contains(guest.getPlayerId()));
+        Assert.assertTrue(hasDirectMessage(leave, MessageType.PLAYER_LEFT, host.getPlayerId()));
+        Assert.assertEquals(1, new JsonReader().parse(lastMessage(leave, MessageType.ROOM_STATE).payloadJson)
+                .getInt("memberCount"));
+        Assert.assertTrue("The authenticated connection remains valid for cached leave retries",
+                authority.isCurrentSession(guest));
+
+        LocalRoomAuthority.Result retry = authority.handle(guest,
+                command(MessageType.LEAVE, "{}", "lobby-leave", null));
+        Assert.assertTrue(retry.isAccepted());
+        Assert.assertEquals("An idempotent retry must not repeat Native cleanup", 1, port.playerLeaveCalls);
+    }
+
+    @Test
     public void guestLeaveAdvancesSequenceOnlyThroughNativeCommitAndHostLossClosesRoom() throws Exception {
         FakeNativePort port = new FakeNativePort();
         LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
@@ -686,6 +722,9 @@ public class LocalRoomAuthorityTest {
         boolean onGameThread = true;
         boolean allowStart = true;
         int claimPublisherCalls;
+        int playerLeaveCalls;
+        String lastLeavingPlayerId;
+        boolean lastLeaveInMatch;
         boolean allowPublisherElection = true;
         boolean supportSurvival;
 
@@ -730,6 +769,9 @@ public class LocalRoomAuthorityTest {
         @Override
         public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
                 String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
+            playerLeaveCalls++;
+            lastLeavingPlayerId = playerId;
+            lastLeaveInMatch = inMatch;
             if (expectedSeed != world.seed || expectedSequence != world.sequence) return null;
             if (!inMatch) {
                 return new LocalRoomAuthority.PlayerLeaveCommit(world, null, null, null, true);

@@ -1424,7 +1424,7 @@ public class Hero extends Char {
 			
 			ready = false;
 			
-			com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerActionDispatcher.onHeroPerformAction(curAction);
+			if (!com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerActionDispatcher.onHeroPerformAction(curAction)) return false;
 
 			if (curAction instanceof HeroAction.Move) {
 				actResult = actMove( (HeroAction.Move)curAction );

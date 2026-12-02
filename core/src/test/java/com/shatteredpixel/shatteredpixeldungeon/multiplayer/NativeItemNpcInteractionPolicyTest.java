@@ -10,6 +10,12 @@ import org.junit.Test;
 
 public class NativeItemNpcInteractionPolicyTest {
     @Test
+    public void localLanNativeActionsStayBlockedUntilTheAuthorityBridgeExists() {
+        Assert.assertTrue(MultiplayerActionDispatcher.shouldRejectUncommittedLocalLanAction(true));
+        Assert.assertFalse(MultiplayerActionDispatcher.shouldRejectUncommittedLocalLanAction(false));
+    }
+
+    @Test
     public void shopkeeperRemainsAvailableForItsDedicatedEconomyTransactions() {
         Assert.assertTrue(MultiplayerActionDispatcher.supportsMultiplayerNpcInteraction(Shopkeeper.class));
     }

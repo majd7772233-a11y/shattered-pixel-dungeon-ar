@@ -215,14 +215,22 @@ public final class MessageRouter {
         } catch (RuntimeException ignored) {
             // The server sender ID remains the fallback for a malformed leave envelope.
         }
+        removeRemotePlayerReplica(playerId);
+    }
+
+    /**
+     * Removes one authenticated remote-player replica from the native world.
+     * Shared by authority-side lobby LEAVE commits and recipient-side PLAYER_LEFT delivery so
+     * both paths detach the exact same Actor, Buff, mob-target and render references.
+     * Must run on the game/render thread.
+     */
+    static boolean removeRemotePlayerReplica(String playerId) {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
         if (playerId == null || playerId.isEmpty()
-                || playerId.equals(manager.getLocalPlayerId())) return;
+                || playerId.equals(manager.getLocalPlayerId())) return false;
 
         RemotePlayer remote = manager.getRemotePlayer(playerId);
-        if (remote == null) {
-            manager.removeRemotePlayer(playerId);
-            return;
-        }
+        if (remote == null) return true;
 
         Hero remoteHero = remote.heroInstance;
         if (remoteHero != null) {
@@ -241,8 +249,10 @@ public final class MessageRouter {
                 remoteHero.sprite.remove();
                 remoteHero.sprite = null;
             }
+            remote.heroInstance = null;
         }
         manager.removeRemotePlayer(playerId);
+        return manager.getRemotePlayer(playerId) == null;
     }
 
     private static void handleLevelPublisherChanged(NetworkMessage message) {

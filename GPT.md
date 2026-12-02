@@ -820,3 +820,31 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Next Native work is a real authenticated Native gameplay transaction/commit path, ordered EVENT_BATCH and snapshot application, guest RemoteHero materialization, publisher continuity, and transactional leave/disconnect. Do not use the obsolete EmbeddedMatchAuthority simulator to enable gameplay.
 - `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md` and `server/.wrangler/` remain user-protected untracked paths: do not edit or stage them.
 - WebGPT token `d32bbabf-cc5f-4ae0-99e7-bfca30f23c13` must remain RUNNING/open. Do not submit or close it unless explicitly instructed.
+
+
+## ACTIVE CONTINUATION CHECKPOINT - 2026-12-02 (BATCH 4 NATIVE ACTION FENCE + LOBBY REMOTE REPLICA LEAVE CLEANUP)
+
+- Repository: D:\MyApps\shattered-pixel-dungeon-ar; branch: multiplayer-framework-core-14118577486727081892.
+- Starting HEAD for this verified local slice: 27ece056f541bebac769796dca4df75b4ee0b35c (branch was two local commits ahead of origin before this slice).
+- The Local LAN authenticated lobby, invitation flow, HERO_SELECT and client-command boundary are present, but Batch 4 is not complete. The user-preserved temporary batch plan was inspected and not changed. Batch 5 (Bluetooth) remains gated on Batch 4 acceptance.
+- Added a fail-closed check at the Hero.act() Native action-dispatch boundary. A live Local LAN session cannot enter the legacy SPD Native move/attack/interact handlers while authenticated Native action commits are absent. Unmapped and explicitly rejected multiplayer actions now abort the current Hero.act() dispatch. This prevents host-only world mutation through a stale/bypassed LAN scene; it does not implement guest action execution.
+- Added an idempotent MessageRouter.removeRemotePlayerReplica path shared by PLAYER_LEFT notification and lobby LEAVE. It cleans the RemoteHero Actor, Buff actors, mob targets, sprite/render references, RemotePlayer.heroInstance and Manager player/hero mappings.
+- SPDNativeRoomAuthorityPort allows this teardown only for a non-publisher lobby member, with unchanged Native world sequence and no fabricated event. Publisher leave/handoff and in-match leave remain fail-closed until ordered Native publisher/leave commits exist.
+- Added regression coverage: Local LAN Native action policy rejection and full remote Hero/Buff/target/sprite/Manager teardown with idempotent repeated cleanup.
+- Focused report results: NativeItemNpcInteractionPolicyTest 6/6; NativeCombatRuntimeIntegrationTest 92/92; LocalRoomAuthorityTest 17/17; MultiplayerManagerLocalLanAuthenticationTest 5/5; RoomAuthorityContractParityTest 5/5.
+- Full forced Core suite: BUILD SUCCESSFUL; 42 JUnit XML reports, 377 tests, 0 failures, 0 errors, 0 skipped.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (8 executed, 38 up-to-date). APK android/build/outputs/apk/debug/android-debug.apk, 37,162,255 bytes; SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
+- git diff --check: PASS. No emulator/ADB install, physical-device, two-client LAN, Worker deploy or hosted smoke test was run.
+- Additional confirmed bootstrap blocker: LocalRoomAuthority.joinRoom intentionally emits a roster ROOM_STATE and only an available Native snapshot; it does not fabricate PLAYER_JOINED or a spawn. ROOM_STATE lacks the full guest Native Hero. SPDNativeRoomAuthorityPort.validateReadyProof, canStartMatch and buildCurrentSnapshotMessage require resolveHero(playerId) to return a valid materialized RemoteHero for every member. This creates an initial-world-snapshot / guest-Hero-bootstrap dependency. The next work must design a bounded authenticated guest-state bootstrap and validate inventory/buffs/equipment before creating RemoteHero; do not trust raw client bundles or guess a spawn.
+- Still open for Batch 4: authenticated guest Native action transaction and actual SPD host-side commit, authoritative EVENT_BATCH creation and recipient-bound contiguous delivery, guest snapshot restore and RemoteHero convergence, publisher rebase/handoff, in-match leave/disconnect, and real two-client convergence/acceptance. LAN match Start must remain disabled. Do not use EmbeddedMatchAuthority to simulate production gameplay.
+- The seven source/test files and four permanent docs (GPT.md, ROADMAP.md, LOCAL_ROOM_AUTHORITY_FOUNDATION.md, LAN_TRANSPORT_PEER_BOUNDARY.md) are committed locally in this checkpoint; branch is three commits ahead of origin. No push, PR, merge, deploy or branch change was performed. Never stage or edit docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md or server/.wrangler/.
+- WebGPT token d32bbabf-cc5f-4ae0-99e7-bfca30f23c13 must remain RUNNING/open. Do not submit or close it unless explicitly instructed.
+
+
+## FOLLOW-UP VERIFICATION - 2026-12-02 (lobby LEAVE contract test)
+
+- Added LocalRoomAuthorityTest.lobbyGuestLeaveUsesNativeCleanupWithoutWorldTickOrEvent, covering one native cleanup call, unchanged world sequence, no fabricated EVENT_BATCH, authenticated ACK/ROOM_STATE/PLAYER_LEFT delivery, and cached idempotent leave retry.
+- Normal full Core command :core:test --no-daemon --console=plain --max-workers=1: BUILD SUCCESSFUL; 42 JUnit reports, 378 tests, 0 failures, 0 errors, 0 skipped. LocalRoomAuthorityTest is 18/18.
+- One additional explicit --rerun-tasks attempt failed in :core:compileTestJava before test execution with widespread missing-symbol errors for project main classes. The subsequent normal full Core invocation passed using available class outputs. Preserve this as a Gradle forced-recompile/classpath issue to investigate; do not report it as a test failure or as a passing forced rebuild.
+- This follow-up adds a test only; no production source changed after the Android Debug APK build recorded above.
+- The previously noted Batch 4 RemoteHero bootstrap dependency and missing authenticated Native action/event bridge remain unresolved. Batch 4 stays OPEN; Batch 5 is not started.

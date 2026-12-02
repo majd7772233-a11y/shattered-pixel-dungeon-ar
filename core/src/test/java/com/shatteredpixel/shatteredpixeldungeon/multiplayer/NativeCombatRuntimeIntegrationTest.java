@@ -1398,6 +1398,59 @@ public class NativeCombatRuntimeIntegrationTest {
     }
 
     @Test
+    public void nativeRoomLeaveCleanupRemovesRemoteHeroActorsBuffsTargetsAndSprite() {
+        TestTransport transport = new TestTransport();
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.startSession("native-room-leave-cleanup", "client-host", transport);
+
+        RemotePlayer departing = new RemotePlayer("leaving-lobby-player", "Leaving", "WARRIOR");
+        departing.pos = hero.pos + 3;
+        departing.hp = departing.ht = 20;
+        RemoteHero remoteHero = new RemoteHero();
+        remoteHero.pos = departing.pos;
+        remoteHero.HP = remoteHero.HT = 20;
+        departing.heroInstance = remoteHero;
+        manager.addRemotePlayer(departing);
+        Actor.add(remoteHero);
+
+        Buff firstBuff = new Buff();
+        Buff secondBuff = new Buff();
+        Assert.assertTrue(firstBuff.attachTo(remoteHero));
+        Assert.assertTrue(secondBuff.attachTo(remoteHero));
+        int firstBuffActorId = firstBuff.id();
+        int secondBuffActorId = secondBuff.id();
+
+        TestAttackSprite remoteSprite = new TestAttackSprite();
+        Group spriteParent = new Group();
+        spriteParent.add(remoteSprite);
+        remoteHero.sprite = remoteSprite;
+
+        Rat acting = addRat(hero.pos + 1, 18);
+        manager.registerServerEntityId(acting.id(), "stable-mob-targeting-lobby-player-0001");
+        acting.restoreMultiplayerAiState("Hunting", acting.multiplayerBaseSpeed(), acting.defenseSkill,
+                Math.max(0f, acting.cooldown()), remoteHero.pos, true, true, "PLAYER", departing.playerId);
+        int remoteActorId = remoteHero.id();
+
+        Assert.assertTrue(MessageRouter.removeRemotePlayerReplica(departing.playerId));
+        Assert.assertNull(manager.getRemotePlayer(departing.playerId));
+        Assert.assertNull(Actor.findById(remoteActorId));
+        Assert.assertFalse(Actor.chars().contains(remoteHero));
+        Assert.assertNull(acting.multiplayerEnemy());
+        Assert.assertEquals("NONE", acting.multiplayerTargetType());
+        Assert.assertEquals("", acting.multiplayerTargetEntityId());
+        Assert.assertTrue(remoteHero.buffs().isEmpty());
+        Assert.assertNull(Actor.findById(firstBuffActorId));
+        Assert.assertNull(Actor.findById(secondBuffActorId));
+        Assert.assertNull(remoteSprite.parent);
+        Assert.assertNull(remoteHero.sprite);
+        Assert.assertNull(departing.heroInstance);
+        Assert.assertNull(manager.getHeroForPlayerId(departing.playerId));
+        Assert.assertNull(manager.getPlayerIdForHero(remoteHero));
+        Assert.assertTrue("Repeated authority/notification cleanup must be harmless",
+                MessageRouter.removeRemotePlayerReplica(departing.playerId));
+    }
+
+    @Test
     public void disconnectedRemotePlayerIsRemovedFromNativeActorsAndMobTargets() throws Exception {
         TestTransport transport = new TestTransport();
         MultiplayerManager manager = MultiplayerManager.getInstance();
