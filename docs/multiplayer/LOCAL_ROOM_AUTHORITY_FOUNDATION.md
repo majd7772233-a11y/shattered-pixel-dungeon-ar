@@ -457,3 +457,46 @@ playable.
   hosted Worker deployment or live-network smoke test was performed.
 
 Batch 4 and Phases 15/20/21 remain OPEN. Do not enable LAN match start or claim LAN is playable.
+
+## 2026-12-02 - Authenticated LAN HeroClass roster selection (Batch 4 slice)
+
+Added HERO_SELECT to the local authority lifecycle:
+
+- The command is admitted only inside the authenticated local-room command frame. The authority
+  resolves the actor from the authenticated session principal and requires current room membership
+  plus an open lobby lifecycle (including the aggregate READY projection).
+- The game build contains WARRIOR, MAGE, ROGUE, HUNTRESS, DUELIST and CLERIC. The current LAN
+  HERO_SELECT / Native READY proof allowlist intentionally supports the first five only. CLERIC is
+  recognized by roster parsing through isKnownHeroClassName but remains rejected by
+  isSupportedHeroClassName until its Native proof contract is implemented.
+- A changed class invalidates that member's previous READY proof and clears only the combat values
+  tied to the old class. Other members' readiness is retained. The authority returns a direct ACK
+  and authoritative ROOM_STATE roster update. It does not manufacture a PLAYER_JOINED event,
+  actor, position, world mutation or sequence increment.
+- RoomLobbyState rejects a missing or unknown class instead of silently defaulting malformed roster
+  entries to WARRIOR. HERO_SELECT itself remains local-LAN-only and was not added to Worker admission.
+- MultiplayerManager tracks the request until the signed ROOM_STATE confirms the member's selected
+  class. HeroSelectScene rejects unsupported classes before mutating GamesInProgress.selectedClass,
+  waits for authoritative confirmation, and never starts a LAN dungeon.
+
+### Verification - 2026-12-02
+
+- Focused suites: BUILD SUCCESSFUL; LocalRoomAuthorityTest 16/16,
+  MultiplayerManagerLocalLanAuthenticationTest 5/5, RoomAuthorityContractParityTest 4/4.
+- Full forced Core suite: BUILD SUCCESSFUL; 42 JUnit XML reports, 373 tests,
+  0 failures, 0 errors, 0 skipped.
+- HERO_SELECT is serialized while pending; a second class cannot overtake the first, and the UI
+  preserves the previous local selection when a competing request is rejected.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks
+  (5 executed, 41 up-to-date). ANDROID_HOME and ANDROID_SDK_ROOT were supplied temporarily to
+  Gradle from C:/Users/Magd/AppData/Local/Android/Sdk; no local.properties or persistent
+  environment change was made.
+- APK: android/build/outputs/apk/debug/android-debug.apk, 37,161,975 bytes;
+  SHA-256 6B6F5176F25EDE300198AA9C66A74A8DE3BEBC7465AC75421A0D91FFE44C8F90.
+- git diff --check: PASS.
+- Build/test evidence only. No emulator/ADB, physical-device, two-client LAN, Worker deployment
+  or hosted smoke test was run.
+
+Batch 4 and Phases 15/20/21 remain OPEN. Do not enable local-LAN match start or describe LAN
+as playable. The authenticated Native gameplay transaction/event bridge, RemoteHero creation,
+snapshot and publisher continuity, and transactional leave/disconnect still remain.

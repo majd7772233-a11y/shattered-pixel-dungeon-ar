@@ -6,13 +6,25 @@ public final class RoomAuthorityProtocol {
 
     public static boolean isClientCommand(MessageType type) {
         return type == MessageType.CREATE_ROOM || type == MessageType.JOIN_ROOM
-                || type == MessageType.READY || type == MessageType.MATCH_START
-                || type == MessageType.LEAVE;
+                || type == MessageType.HERO_SELECT || type == MessageType.READY
+                || type == MessageType.MATCH_START || type == MessageType.LEAVE;
     }
 
     public static boolean requiresMembership(MessageType type) {
-        return type == MessageType.READY || type == MessageType.MATCH_START
-                || type == MessageType.LEAVE;
+        return type == MessageType.HERO_SELECT || type == MessageType.READY
+                || type == MessageType.MATCH_START || type == MessageType.LEAVE;
+    }
+
+    /** Native local-room Ready/start currently supports five classes; Cleric is not wired into the proof contract yet. */
+    public static boolean isSupportedHeroClassName(String className) {
+        return "WARRIOR".equals(className) || "MAGE".equals(className)
+                || "ROGUE".equals(className) || "HUNTRESS".equals(className)
+                || "DUELIST".equals(className);
+    }
+
+    /** The roster may describe any class that exists in this game build, including non-LAN classes. */
+    public static boolean isKnownHeroClassName(String className) {
+        return isSupportedHeroClassName(className) || "CLERIC".equals(className);
     }
 
     public static boolean requiresRoomOwner(MessageType type) {

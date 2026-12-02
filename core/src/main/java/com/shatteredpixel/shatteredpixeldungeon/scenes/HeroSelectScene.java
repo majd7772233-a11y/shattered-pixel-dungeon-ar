@@ -33,6 +33,7 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroClass;
 import com.shatteredpixel.shatteredpixeldungeon.journal.Journal;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.RoomAuthorityProtocol;
 import com.shatteredpixel.shatteredpixeldungeon.ui.ActionIndicator;
 import com.shatteredpixel.shatteredpixeldungeon.ui.CheckBox;
 import com.shatteredpixel.shatteredpixeldungeon.ui.ExitButton;
@@ -95,6 +96,7 @@ public class HeroSelectScene extends PixelScene {
 
 	private RectF insets;
 	private boolean keepMultiplayerSessionForGameStart;
+	private String pendingLanStartClass;
 
 	private static boolean heroWasRandomized = true;
 	private static boolean chalWasRandomized = false;
@@ -155,6 +157,24 @@ public class HeroSelectScene extends PixelScene {
 				super.onClick();
 
 				if (GamesInProgress.selectedClass == null) return;
+
+				MultiplayerManager manager = MultiplayerManager.getInstance();
+				if (manager.isLocalLanSession()) {
+					if (!RoomAuthorityProtocol.isSupportedHeroClassName(GamesInProgress.selectedClass.name())) {
+						ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+								Messages.get(HeroSelectScene.class, "lan_hero_not_supported")));
+					} else if (!manager.isRoomHeroClassSelectionConfirmed(GamesInProgress.selectedClass.name())) {
+						manager.selectRoomHeroClass(GamesInProgress.selectedClass.name());
+						String messageKey = manager.hasPendingRoomHeroClassSelection()
+								? "lan_hero_selection_pending" : "lan_hero_selection_failed";
+						ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+								Messages.get(HeroSelectScene.class, messageKey)));
+					} else {
+						ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+								Messages.get(HeroSelectScene.class, "lan_gameplay_unavailable")));
+					}
+					return;
+				}
 
 				Dungeon.hero = null;
 				Dungeon.daily = Dungeon.dailyReplay = false;
@@ -416,8 +436,27 @@ public class HeroSelectScene extends PixelScene {
 	}
 
 	private void setSelectedHero(HeroClass cl){
+		MultiplayerManager manager = MultiplayerManager.getInstance();
+		if (manager.isLocalLanSession()) {
+			if (!RoomAuthorityProtocol.isSupportedHeroClassName(cl.name())) {
+				ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+						Messages.get(HeroSelectScene.class, "lan_hero_not_supported")));
+				return;
+			}
+			if (!manager.selectRoomHeroClass(cl.name())) {
+				String messageKey = manager.hasPendingRoomHeroClassSelection()
+						? "lan_hero_selection_pending" : "lan_hero_selection_failed";
+				ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+						Messages.get(HeroSelectScene.class, messageKey)));
+				return;
+			}
+		}
 		GamesInProgress.selectedClass = cl;
 		GamesInProgress.randomizedClass = false;
+		pendingLanStartClass = null;
+		if (manager.isLocalLanSession() && !manager.isRoomHeroClassSelectionConfirmed(cl.name())) {
+			pendingLanStartClass = cl.name();
+		}
 
 		try {
 			//loading these big jpgs fails sometimes, so we have a catch for it
@@ -488,6 +527,20 @@ public class HeroSelectScene extends PixelScene {
 	@Override
 	public void update() {
 		super.update();
+		if (pendingLanStartClass != null) {
+			MultiplayerManager manager = MultiplayerManager.getInstance();
+			if (GamesInProgress.selectedClass == null
+					|| !pendingLanStartClass.equals(GamesInProgress.selectedClass.name())) {
+				pendingLanStartClass = null;
+			} else if (manager.isRoomHeroClassSelectionConfirmed(pendingLanStartClass)) {
+				pendingLanStartClass = null;
+			} else if (!manager.hasPendingRoomHeroClassSelection()) {
+				pendingLanStartClass = null;
+				ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+						Messages.get(HeroSelectScene.class, "lan_hero_selection_failed")));
+			}
+		}
+		if (startBtn.visible) startBtn.enable(pendingLanStartClass == null);
 		if (SPDSettings.intro() && Rankings.INSTANCE.totalNumber > 0){
 			SPDSettings.intro(false);
 		}
@@ -517,7 +570,7 @@ public class HeroSelectScene extends PixelScene {
 			btnFade.enable(alpha != 0);
 			btnFade.icon().alpha(alpha);
 		}
-		startBtn.enable(alpha != 0);
+		startBtn.enable(alpha != 0 && pendingLanStartClass == null);
 		startBtn.alpha(alpha);
 		btnExit.enable(btnExit.visible && alpha != 0);
 		btnExit.icon().alpha(alpha);
@@ -617,7 +670,13 @@ public class HeroSelectScene extends PixelScene {
 				}
 				ShatteredPixelDungeon.scene().addToFront(w);
 			} else {
-				setSelectedHero(cl);
+				if (MultiplayerManager.getInstance().isLocalLanSession()
+						&& !RoomAuthorityProtocol.isSupportedHeroClassName(cl.name())) {
+					ShatteredPixelDungeon.scene().addToFront(new WndMessage(
+							Messages.get(HeroSelectScene.class, "lan_hero_not_supported")));
+				} else {
+					setSelectedHero(cl);
+				}
 			}
 		}
 

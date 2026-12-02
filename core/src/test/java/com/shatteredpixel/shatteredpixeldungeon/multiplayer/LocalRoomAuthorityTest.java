@@ -107,6 +107,90 @@ public class LocalRoomAuthorityTest {
     }
 
     @Test
+    public void authenticatedHeroSelectionUpdatesRosterAndInvalidatesOnlyItsReadyProof() throws Exception {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "hero-select-create", null)).isAccepted());
+
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, "hero-select-guest-connection");
+        Assert.assertTrue(authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", "hero-select-join", null)).isAccepted());
+
+        LocalRoomAuthority.Result invalid = authority.handle(guest,
+                command(MessageType.HERO_SELECT, "{\"className\":\"ARCHER\"}",
+                        "hero-select-invalid", "spoofed-id"));
+        Assert.assertFalse(invalid.isAccepted());
+        Assert.assertEquals("INVALID_HERO_CLASS", invalid.getErrorCode());
+
+        LocalRoomAuthority.Result selected = authority.handle(guest,
+                command(MessageType.HERO_SELECT, "{\"className\":\"MAGE\"}",
+                        "hero-select-mage", "spoofed-id"));
+        Assert.assertTrue(selected.getErrorCode(), selected.isAccepted());
+        Assert.assertTrue(hasDirectMessage(selected, MessageType.ACK, guest.getPlayerId()));
+        JsonValue selectedState = new JsonReader().parse(lastMessage(selected, MessageType.ROOM_STATE).payloadJson);
+        Assert.assertEquals("LOBBY", selectedState.getString("roomStatus"));
+        Assert.assertEquals(7L, selectedState.getLong("sequence"));
+        assertMemberClassAndReady(selectedState, guest.getPlayerId(), "MAGE", false);
+
+        Assert.assertTrue(authority.handle(host, readyCommand(
+                "hero-select-host-ready", host.getPlayerId(), 7L)).isAccepted());
+        LocalRoomAuthority.Result guestReady = authority.handle(guest, readyCommand(
+                "hero-select-guest-ready", guest.getPlayerId(), 7L, "MAGE"));
+        Assert.assertTrue(guestReady.getErrorCode(), guestReady.isAccepted());
+        JsonValue readyState = new JsonReader().parse(lastMessage(guestReady, MessageType.ROOM_STATE).payloadJson);
+        Assert.assertEquals("READY", readyState.getString("roomStatus"));
+        Assert.assertTrue(readyState.getBoolean("allReady"));
+
+        LocalRoomAuthority.Result changed = authority.handle(guest,
+                command(MessageType.HERO_SELECT, "{\"className\":\"ROGUE\"}",
+                        "hero-select-rogue", null));
+        Assert.assertTrue(changed.getErrorCode(), changed.isAccepted());
+        JsonValue lobby = new JsonReader().parse(lastMessage(changed, MessageType.ROOM_STATE).payloadJson);
+        Assert.assertEquals("LOBBY", lobby.getString("roomStatus"));
+        Assert.assertFalse(lobby.getBoolean("allReady"));
+        assertMemberClassAndReady(lobby, guest.getPlayerId(), "ROGUE", false);
+        assertMemberClassAndReady(lobby, host.getPlayerId(), "WARRIOR", true);
+        Assert.assertEquals(7L, port.world.sequence);
+
+        LocalRoomAuthority.Result noMember = authority.handle(
+                connectGuest(authority, host, "hero-select-unjoined-connection"),
+                command(MessageType.HERO_SELECT, "{\"className\":\"DUELIST\"}",
+                        "hero-select-non-member", null));
+        Assert.assertFalse(noMember.isAccepted());
+        Assert.assertEquals("ROOM_MEMBERSHIP_REQUIRED", noMember.getErrorCode());
+
+        Assert.assertTrue(authority.handle(guest, readyCommand(
+                "hero-select-guest-rogue-ready", guest.getPlayerId(), 7L, "ROGUE")).isAccepted());
+        LocalRoomAuthority.Result start = authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}",
+                "hero-select-start", "untrusted-owner"));
+        Assert.assertTrue(start.getErrorCode(), start.isAccepted());
+
+        LocalRoomAuthority.Result locked = authority.handle(guest,
+                command(MessageType.HERO_SELECT, "{\"className\":\"DUELIST\"}",
+                        "hero-select-after-start", null));
+        Assert.assertFalse(locked.isAccepted());
+        Assert.assertEquals("HERO_SELECTION_LOCKED", locked.getErrorCode());
+        Assert.assertEquals(7L, port.world.sequence);
+    }
+
+    private static void assertMemberClassAndReady(JsonValue room, String playerId,
+                                                   String expectedClass, boolean expectedReady) {
+        JsonValue members = room.get("members");
+        Assert.assertNotNull(members);
+        for (JsonValue member = members.child; member != null; member = member.next) {
+            if (playerId.equals(member.getString("playerId"))) {
+                Assert.assertEquals(expectedClass, member.getString("className"));
+                Assert.assertEquals(expectedReady, member.getBoolean("ready"));
+                return;
+            }
+        }
+        Assert.fail("Room roster omitted player " + playerId);
+    }
+
+    @Test
     public void preWorldLobbyCanCreateAndJoinWithoutInventingSnapshotOrSequence() {
         FakeNativePort port = new FakeNativePort();
         port.world = new LocalRoomAuthority.WorldState(2468L, 0L, 0, 0, false, null, -1L, false, false);
@@ -504,6 +588,16 @@ public class LocalRoomAuthorityTest {
     private static NetworkMessage readyCommand(String requestId, String senderId, long proofSequence) {
         String payload = "{\"ready\":true,\"seed\":1234,\"sequence\":" + proofSequence
                 + ",\"className\":\"WARRIOR\",\"heroStateJson\":\"{\\\"hp\\\":20,\\\"ht\\\":20,\\\"pos\\\":3,\\\"shielding\\\":0}\"}";
+        return command(MessageType.READY, payload, requestId, senderId);
+    }
+
+    private static NetworkMessage readyCommand(String requestId, String senderId,
+                                               long proofSequence, String className) {
+        String heroState = "{\"hp\":20,\"ht\":20,\"pos\":3,\"shielding\":0}";
+        com.badlogic.gdx.utils.Json json = new com.badlogic.gdx.utils.Json();
+        String payload = "{\"ready\":true,\"seed\":1234,\"sequence\":" + proofSequence
+                + ",\"className\":" + json.toJson(className)
+                + ",\"heroStateJson\":" + json.toJson(heroState) + "}";
         return command(MessageType.READY, payload, requestId, senderId);
     }
 

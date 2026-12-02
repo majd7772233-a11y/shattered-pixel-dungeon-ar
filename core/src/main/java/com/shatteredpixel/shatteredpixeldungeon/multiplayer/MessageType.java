@@ -10,6 +10,7 @@ public enum MessageType {
     ROOM_AUTHENTICATED_DELIVERY,
     CREATE_ROOM,
     JOIN_ROOM,
+    HERO_SELECT,
     ROOM_STATE,
     PLAYER_JOINED,
     PLAYER_LEFT,

@@ -77,12 +77,14 @@ public final class RoomLobbyState {
                 JsonValue ready = member.get("ready");
                 JsonValue connected = member.get("connected");
                 if (id == null || !id.isString() || id.asString().trim().isEmpty()
+                        || className == null || !className.isString()
+                        || !RoomAuthorityProtocol.isKnownHeroClassName(className.asString())
                         || ready == null || !ready.isBoolean() || connected == null || !connected.isBoolean()
                         || !seenPlayerIds.add(id.asString())) {
                     throw new IllegalArgumentException("INVALID_ROOM_MEMBER_FIELDS");
                 }
                 next[index++] = new RoomMemberInfo(id.asString(),
-                        className != null && className.isString() ? className.asString() : "WARRIOR",
+                        className.asString(),
                         state != null && state.isString() ? state.asString() : "ALIVE",
                         ready.asBoolean(), connected.asBoolean());
             }

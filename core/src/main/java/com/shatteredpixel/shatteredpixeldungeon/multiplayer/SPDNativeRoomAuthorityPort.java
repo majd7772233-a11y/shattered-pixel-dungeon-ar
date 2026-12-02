@@ -31,11 +31,12 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
     private static final Set<String> READY_HERO_CLASSES = new HashSet<>();
 
     static {
-        READY_HERO_CLASSES.add(HeroClass.WARRIOR.name());
-        READY_HERO_CLASSES.add(HeroClass.MAGE.name());
-        READY_HERO_CLASSES.add(HeroClass.ROGUE.name());
-        READY_HERO_CLASSES.add(HeroClass.HUNTRESS.name());
-        READY_HERO_CLASSES.add(HeroClass.DUELIST.name());
+        // Keep the Native Ready/start allowlist aligned with the authenticated room protocol.
+        for (HeroClass heroClass : HeroClass.values()) {
+            if (RoomAuthorityProtocol.isSupportedHeroClassName(heroClass.name())) {
+                READY_HERO_CLASSES.add(heroClass.name());
+            }
+        }
     }
 
     private final GameThreadCheck gameThreadCheck;

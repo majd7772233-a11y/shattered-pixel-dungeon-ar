@@ -125,6 +125,128 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
     }
 
     @Test
+    public void guestHeroSelectionWaitsForAuthenticatedRosterConfirmation() {
+        com.badlogic.gdx.Application previousApplication = com.badlogic.gdx.Gdx.app;
+        com.badlogic.gdx.Gdx.app = createSynchronousRenderQueue();
+        try {
+        LocalRoomAuthority authority = createRoomAuthority();
+        String ticket = authority.createInvitation(authority.getHostSession());
+        LocalRoomAuthority.InviteChallenge challenge =
+                authority.beginPeerAuthentication("socket-guest-hero-selection");
+
+        RecordingLanTransport transport = new RecordingLanTransport("host-transport");
+        manager.configureLocalLanGuestInvitationTicket(ticket);
+        manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
+        manager.onMessageReceived(LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
+                challenge, "host-transport"));
+
+        NetworkMessage proofWire = transport.sent.get(0);
+        LocalRoomPeerAuthenticationProtocol.Proof proof =
+                LocalRoomPeerAuthenticationProtocol.parseProofMessage(
+                        proofWire, "socket-guest-hero-selection", "guest-transport");
+        Assert.assertNotNull(proof);
+        LocalRoomAuthority.Session guest = authority.authenticatePeer(
+                proof.getChallenge(), proof.getProof());
+        Assert.assertNotNull(guest);
+        manager.onMessageReceived(LocalRoomPeerAuthenticationProtocol.createAcceptedMessage(
+                guest, challenge, "host-transport"));
+
+        NetworkMessage joinFrame = transport.sent.get(1);
+        NetworkMessage joinCommand =
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                        joinFrame, "socket-guest-hero-selection", "guest-transport", authority, guest);
+        Assert.assertNotNull(joinCommand);
+        LocalRoomAuthority.Result joined = authority.handle(guest, joinCommand);
+        Assert.assertTrue(joined.getErrorCode(), joined.isAccepted());
+        deliverToGuest(joined, guest, manager);
+
+        Assert.assertTrue(manager.isRoomMember());
+        Assert.assertTrue(manager.isLocalLanSession());
+        Assert.assertTrue("The default roster class comes from ROOM_STATE",
+                manager.isRoomHeroClassSelectionConfirmed("WARRIOR"));
+        Assert.assertFalse(manager.isRoomHeroClassSelectionConfirmed("MAGE"));
+        Assert.assertFalse("Cleric remains outside the Native LAN Ready proof allowlist",
+                manager.selectRoomHeroClass("CLERIC"));
+
+        int beforeSelection = transport.sent.size();
+        Assert.assertTrue(manager.selectRoomHeroClass("MAGE"));
+        Assert.assertTrue("The selection remains pending until the signed ROOM_STATE arrives",
+                manager.hasPendingRoomHeroClassSelection());
+        Assert.assertFalse(manager.isRoomHeroClassSelectionConfirmed("MAGE"));
+        Assert.assertFalse("A second class cannot overtake an unconfirmed class selection",
+                manager.selectRoomHeroClass("ROGUE"));
+        Assert.assertEquals("Only one authenticated class command may be in flight",
+                beforeSelection + 1, transport.sent.size());
+
+        NetworkMessage selectionFrame = transport.sent.get(beforeSelection);
+        NetworkMessage selectionCommand =
+                LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                        selectionFrame, "socket-guest-hero-selection", "guest-transport", authority, guest);
+        Assert.assertNotNull(selectionCommand);
+        Assert.assertEquals(MessageType.HERO_SELECT, selectionCommand.messageType);
+        Assert.assertEquals(guest.getPlayerId(), selectionCommand.senderId);
+        Assert.assertEquals("MAGE", new com.badlogic.gdx.utils.JsonReader()
+                .parse(selectionCommand.payloadJson).getString("className"));
+
+        LocalRoomAuthority.Result selected = authority.handle(guest, selectionCommand);
+        Assert.assertTrue(selected.getErrorCode(), selected.isAccepted());
+        deliverToGuest(selected, guest, manager);
+
+        Assert.assertFalse(manager.hasPendingRoomHeroClassSelection());
+        Assert.assertTrue(manager.isRoomHeroClassSelectionConfirmed("MAGE"));
+        Assert.assertFalse(manager.isRoomHeroClassSelectionConfirmed("WARRIOR"));
+        String authoritativeGuestClass = null;
+        for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+            if (guest.getPlayerId().equals(member.getPlayerId())) {
+                authoritativeGuestClass = member.getClassName();
+                break;
+            }
+        }
+        Assert.assertEquals("The only accepted class change is reflected by the authoritative roster",
+                "MAGE", authoritativeGuestClass);
+
+        authority.disconnect(guest);
+        } finally {
+            manager.endSession();
+            com.badlogic.gdx.Gdx.app = previousApplication;
+        }
+    }
+
+    private static com.badlogic.gdx.Application createSynchronousRenderQueue() {
+        return (com.badlogic.gdx.Application) java.lang.reflect.Proxy.newProxyInstance(
+                com.badlogic.gdx.Application.class.getClassLoader(),
+                new Class<?>[]{com.badlogic.gdx.Application.class}, (proxy, method, args) -> {
+                    if ("postRunnable".equals(method.getName())) {
+                        ((Runnable) args[0]).run();
+                        return null;
+                    }
+                    if ("toString".equals(method.getName())) return "SynchronousRenderQueue";
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("equals".equals(method.getName())) return proxy == args[0];
+                    Class<?> result = method.getReturnType();
+                    if (!result.isPrimitive() || result == void.class) return null;
+                    if (result == boolean.class) return false;
+                    if (result == char.class) return (char) 0;
+                    if (result == long.class) return 0L;
+                    if (result == float.class) return 0F;
+                    if (result == double.class) return 0D;
+                    return 0;
+                });
+    }
+
+    private static void deliverToGuest(LocalRoomAuthority.Result result,
+                                       LocalRoomAuthority.Session guest,
+                                       MultiplayerManager manager) {
+        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+            if (delivery.getRecipientPlayerId() != null
+                    && !guest.getPlayerId().equals(delivery.getRecipientPlayerId())) continue;
+            NetworkMessage signed = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedDelivery(
+                    delivery.getMessage(), guest.getIntegrityKey(), "host-transport", guest.getPlayerId());
+            manager.onMessageReceived(signed);
+        }
+    }
+
+    @Test
     public void guestRejectsRawRoomMessagesBeforeAuthentication() {
         RecordingLanTransport transport = new RecordingLanTransport("host-transport");
         manager.configureLocalLanGuestInvitationTicket(

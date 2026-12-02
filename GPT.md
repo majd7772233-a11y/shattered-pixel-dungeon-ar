@@ -805,3 +805,32 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
   Authenticated Native gameplay framing, RemoteHero materialization, snapshot/publisher continuity
   and transactional leave/handoff remain open. Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN.
 - WebGPT token 1acd4a47-af0d-46c1-860c-a3cf8b73bb16 is RUNNING/open. Do not submit or close it.
+
+## ACTIVE CONTINUATION CHECKPOINT - 2026-12-02 (BATCH 4 HEROCLASS ROSTER SELECTION)
+
+- Branch: multiplayer-framework-core-14118577486727081892. Base commit before this slice:
+  ede8a4b7d3c5a4e8d58a1df7aee90a6f8c3c4997.
+- Added the local-LAN-only authenticated HERO_SELECT command. The authority binds the selection to
+  the authenticated principal and current membership, updates the roster, and invalidates only
+  that member's stale READY proof. No actor, spawn position, event or sequence tick is fabricated.
+- The native game contains six HeroClass values. LAN HERO_SELECT/Native READY currently allow
+  WARRIOR, MAGE, ROGUE, HUNTRESS and DUELIST. CLERIC is known for roster parsing but is deliberately
+  unsupported by the LAN proof contract until it is implemented.
+- MultiplayerManager waits for the signed ROOM_STATE roster before confirming selection and allows
+  only one outstanding HERO_SELECT request. HeroSelectScene keeps the prior local class unchanged
+  when another selection cannot be accepted, rejects unsupported classes before local mutation,
+  and never starts a local-LAN dungeon. The gameplay Start gate remains closed.
+- Full forced Core suite: 42 JUnit XML reports, 373 tests, 0 failures, 0 errors, 0 skipped.
+  Focused results: LocalRoomAuthorityTest 16/16, MultiplayerManagerLocalLanAuthenticationTest
+  5/5, RoomAuthorityContractParityTest 4/4.
+- Android :android:assembleDebug: BUILD SUCCESSFUL, 46 actionable tasks (5 executed, 41 up-to-date).
+  APK 37,161,975 bytes; SHA-256
+  6B6F5176F25EDE300198AA9C66A74A8DE3BEBC7465AC75421A0D91FFE44C8F90.
+- No emulator/ADB, physical device, real two-client LAN, Worker deployment or hosted smoke test.
+  Batch 4 and Phases 15/20/21 remain OPEN. Next work is authenticated Native gameplay transactions,
+  ordered EVENT_BATCH/snapshot delivery, RemoteHero materialization, publisher continuity and
+  transactional leave/disconnect. Do not enable LAN match start or claim LAN is playable.
+- User-preserved untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and
+  server/.wrangler/ remain untouched and must not be staged.
+- WebGPT token 1acd4a47-af0d-46c1-860c-a3cf8b73bb16 must remain RUNNING/open. Do not submit
+  or close it unless explicitly instructed.

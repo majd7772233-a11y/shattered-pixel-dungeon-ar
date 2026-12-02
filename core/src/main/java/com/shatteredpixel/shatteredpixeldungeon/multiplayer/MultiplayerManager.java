@@ -98,6 +98,8 @@ public class MultiplayerManager implements TransportCallback {
    private volatile long roomSeed;
    private final Map<String, MessageType> pendingRoomOperations;
    private final Map<String, Boolean> acknowledgedRoomOperations = new ConcurrentHashMap<>();
+   private final Map<String, String> pendingRoomHeroClassSelections = new ConcurrentHashMap<>();
+   private volatile String requestedRoomHeroClass;
    private final Map<String, ScheduledFuture<?>> pendingRoomOperationTimeouts = new ConcurrentHashMap<>();
    private volatile long sessionGeneration;
    private volatile ScheduledFuture<?> sessionHandshakeTimeoutTask;
@@ -386,6 +388,8 @@ public class MultiplayerManager implements TransportCallback {
    private void clearPendingRoomOperations() {
       pendingRoomOperations.clear();
       acknowledgedRoomOperations.clear();
+      pendingRoomHeroClassSelections.clear();
+      requestedRoomHeroClass = null;
       RoomLobbyState.clear();
       for (ScheduledFuture<?> pending : pendingRoomOperationTimeouts.values()) {
          if (pending != null) pending.cancel(false);
@@ -1207,6 +1211,10 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
          if (generation != sessionGeneration) return;
          MessageType expired = pendingRoomOperations.remove(requestId);
          pendingRoomOperationTimeouts.remove(requestId);
+         String expiredHeroClass = pendingRoomHeroClassSelections.remove(requestId);
+         if (expiredHeroClass != null && expiredHeroClass.equals(requestedRoomHeroClass)) {
+            requestedRoomHeroClass = null;
+         }
          boolean acknowledged = Boolean.TRUE.equals(acknowledgedRoomOperations.remove(requestId));
          if (expired != null) {
             roomLifecycleError = (acknowledged ? "ROOM_STATE_TIMEOUT:" : "ROOM_OPERATION_TIMEOUT:") + expired.name();
@@ -1228,6 +1236,18 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       message.senderId = this.localPlayerId;
       message.requestId = UUID.randomUUID().toString();
       message.payloadJson = payload;
+      if (type == MessageType.HERO_SELECT) {
+         try {
+            JsonValue selection = new JsonReader().parse(payload);
+            JsonValue classValue = selection == null ? null : selection.get("className");
+            if (classValue == null || !classValue.isString()
+                    || !RoomAuthorityProtocol.isSupportedHeroClassName(classValue.asString())) return false;
+            pendingRoomHeroClassSelections.put(message.requestId, classValue.asString());
+            requestedRoomHeroClass = classValue.asString();
+         } catch (RuntimeException malformedSelection) {
+            return false;
+         }
+      }
       this.pendingRoomOperations.put(message.requestId, type);
       this.acknowledgedRoomOperations.remove(message.requestId);
       notifyRoomLobbyStateChanged();
@@ -1236,6 +1256,10 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
          commandPort.send(message);
          return true;
       } catch (RuntimeException failure) {
+         String failedHeroClass = pendingRoomHeroClassSelections.remove(message.requestId);
+         if (failedHeroClass != null && failedHeroClass.equals(requestedRoomHeroClass)) {
+            requestedRoomHeroClass = null;
+         }
          this.pendingRoomOperations.remove(message.requestId);
          this.acknowledgedRoomOperations.remove(message.requestId);
          this.cancelRoomOperationTimeout(message.requestId);
@@ -1262,6 +1286,36 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
 
    public synchronized boolean joinRoom() {
       return this.roomLifecycleVersion >= 1 && !this.roomMembership && !hasPendingRoomEntryOperation() ? this.sendRoomLifecycleOperation(MessageType.JOIN_ROOM, "{}") : false;
+   }
+
+   /** Declares a member's HeroClass before world creation; Native Hero proof is still required by READY. */
+   public synchronized boolean selectRoomHeroClass(String className) {
+      if (!isLocalLanSession() || !roomMembership
+              || !("LOBBY".equals(roomStatus) || "READY".equals(roomStatus))
+              || !RoomAuthorityProtocol.isSupportedHeroClassName(className)) return false;
+      if (isRoomHeroClassSelectionConfirmed(className)) return true;
+      if (hasPendingRoomHeroClassSelection()) return className.equals(requestedRoomHeroClass);
+      Json json = new Json();
+      return sendRoomLifecycleOperation(MessageType.HERO_SELECT,
+              "{\"className\":" + json.toJson(className) + "}");
+   }
+
+   /** True only after the authoritative roster confirms the local member's requested class. */
+   public synchronized boolean isRoomHeroClassSelectionConfirmed(String className) {
+      if (!isLocalLanSession()) return true;
+      if (!roomMembership || !("LOBBY".equals(roomStatus) || "READY".equals(roomStatus))
+              || !RoomAuthorityProtocol.isSupportedHeroClassName(className)
+              || requestedRoomHeroClass != null || !pendingRoomHeroClassSelections.isEmpty()) return false;
+      String playerId = localPlayerId;
+      if (playerId == null) return false;
+      for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+         if (playerId.equals(member.getPlayerId())) return className.equals(member.getClassName());
+      }
+      return false;
+   }
+
+   public synchronized boolean hasPendingRoomHeroClassSelection() {
+      return requestedRoomHeroClass != null || !pendingRoomHeroClassSelections.isEmpty();
    }
 
    public static String buildRoomReadyPayload(boolean ready, long seed, long sequence, String className, String heroStateJson) {
@@ -1349,6 +1403,28 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       sessionState = SessionState.SESSION_BOUND;
       notifyRoomLobbyStateChanged();
       return true;
+   }
+
+   private void completePendingRoomHeroClassSelectionsAfterRoomState() {
+      String localId = localPlayerId;
+      if (localId == null) return;
+      String confirmedClass = null;
+      for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+         if (localId.equals(member.getPlayerId())) {
+            confirmedClass = member.getClassName();
+            break;
+         }
+      }
+      if (confirmedClass == null) return;
+      for (Map.Entry<String, String> entry : pendingRoomHeroClassSelections.entrySet()) {
+         if (confirmedClass.equals(entry.getValue())
+                 && pendingRoomHeroClassSelections.remove(entry.getKey(), entry.getValue())) {
+            pendingRoomOperations.remove(entry.getKey(), MessageType.HERO_SELECT);
+            acknowledgedRoomOperations.remove(entry.getKey());
+            cancelRoomOperationTimeout(entry.getKey());
+         }
+      }
+      if (confirmedClass.equals(requestedRoomHeroClass)) requestedRoomHeroClass = null;
    }
 
    private void completePendingRoomEntryOperationsAfterRoomState() {
@@ -1536,8 +1612,11 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
             } else {
                this.sessionState = MultiplayerManager.SessionState.ROOM_JOINED;
             }
-            if (this.roomMembership && created != null && created.isBoolean() && created.asBoolean()) {
-               completePendingRoomEntryOperationsAfterRoomState();
+            if (this.roomMembership) {
+               completePendingRoomHeroClassSelectionsAfterRoomState();
+               if (created != null && created.isBoolean() && created.asBoolean()) {
+                  completePendingRoomEntryOperationsAfterRoomState();
+               }
             }
          } catch (RuntimeException var19) {
             this.roomLifecycleError = "INVALID_ROOM_STATE";
@@ -2228,6 +2307,10 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
                         if (this.pendingRoomOperations.remove(message.requestId, pendingRoomOperation)) {
                            this.acknowledgedRoomOperations.remove(message.requestId);
                            this.cancelRoomOperationTimeout(message.requestId);
+                           String failedHeroClass = pendingRoomHeroClassSelections.remove(message.requestId);
+                           if (failedHeroClass != null && failedHeroClass.equals(requestedRoomHeroClass)) {
+                              requestedRoomHeroClass = null;
+                           }
                            this.roomLifecycleError = roomOperationErrorCode(message.payloadJson, pendingRoomOperation);
                            notifyRoomLobbyStateChanged();
                         }
@@ -2237,10 +2320,18 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
                            this.pendingRoomOperations.remove(message.requestId, pendingRoomOperation);
                            this.acknowledgedRoomOperations.remove(message.requestId);
                            this.cancelRoomOperationTimeout(message.requestId);
+                           String failedHeroClass = pendingRoomHeroClassSelections.remove(message.requestId);
+                           if (failedHeroClass != null && failedHeroClass.equals(requestedRoomHeroClass)) {
+                              requestedRoomHeroClass = null;
+                           }
                            this.roomLifecycleError = acknowledgementError;
                         } else if (pendingRoomOperation == MessageType.CREATE_ROOM
                                 || pendingRoomOperation == MessageType.JOIN_ROOM) {
                            // Entry ACK acknowledges command acceptance only. Membership is completed by ROOM_STATE.
+                           this.acknowledgedRoomOperations.put(message.requestId, true);
+                           this.roomLifecycleError = null;
+                        } else if (pendingRoomOperation == MessageType.HERO_SELECT) {
+                           // The ACK accepts the request; authoritative ROOM_STATE confirms the roster value.
                            this.acknowledgedRoomOperations.put(message.requestId, true);
                            this.roomLifecycleError = null;
                         } else {

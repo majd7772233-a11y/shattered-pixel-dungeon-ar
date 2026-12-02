@@ -563,6 +563,7 @@ public final class LocalRoomAuthority {
         switch (command.messageType) {
             case CREATE_ROOM: result = createRoom(principal, command, payload); break;
             case JOIN_ROOM: result = joinRoom(principal, command); break;
+            case HERO_SELECT: result = selectHeroClass(principal, command, payload); break;
             case READY: result = setReady(principal, command, payload); break;
             case MATCH_START: result = matchStart(principal, command, payload); break;
             case LEAVE: result = leaveRoom(principal, command); break;
@@ -785,6 +786,40 @@ public final class LocalRoomAuthority {
         appendCurrentSnapshotBroadcast(deliveries, world);
         return accepted(deliveries);
     }
+    private Result selectHeroClass(Session principal, NetworkMessage command, JsonValue payload) {
+        Member member = members.get(principal.playerId);
+        if (member == null) return rejected(command, principal.playerId, "ROOM_MEMBERSHIP_REQUIRED");
+        if (!"LOBBY".equals(gameStatus)
+                || !("LOBBY".equals(storedRoomStatus) || "READY".equals(storedRoomStatus))) {
+            return rejected(command, principal.playerId, "HERO_SELECTION_LOCKED");
+        }
+        JsonValue classValue = payload == null ? null : payload.get("className");
+        if (classValue == null || !classValue.isString()
+                || !RoomAuthorityProtocol.isSupportedHeroClassName(classValue.asString())) {
+            return rejected(command, principal.playerId, "INVALID_HERO_CLASS");
+        }
+        WorldState world = currentWorld();
+        if (world == null) return rejected(command, principal.playerId, "NATIVE_AUTHORITY_UNAVAILABLE");
+
+        String selectedClass = classValue.asString();
+        if (!selectedClass.equals(member.className)) {
+            member.clearReady();
+            // A new class invalidates the old Native proof; do not retain its combat values.
+            member.hp = 0;
+            member.ht = 0;
+            member.position = 0;
+            member.shielding = 0;
+            member.className = selectedClass;
+            member.lifeState = "ALIVE";
+            storedRoomStatus = "LOBBY";
+        }
+
+        List<Delivery> deliveries = new ArrayList<>();
+        addDirect(deliveries, principal.playerId, acknowledgement(command, "HERO_SELECT"));
+        appendRoomStateBroadcast(deliveries, "HERO_CLASS_CHANGED", world);
+        return accepted(deliveries);
+    }
+
     private Result setReady(Session principal, NetworkMessage command, JsonValue payload) {
         Member member = members.get(principal.playerId);
         if (member == null) return rejected(command, principal.playerId, "ROOM_MEMBERSHIP_REQUIRED");
@@ -1331,9 +1366,7 @@ public final class LocalRoomAuthority {
                 || state.position < 0 || state.shielding < 0) {
             return false;
         }
-        return "WARRIOR".equals(state.className) || "MAGE".equals(state.className)
-                || "ROGUE".equals(state.className) || "HUNTRESS".equals(state.className)
-                || "DUELIST".equals(state.className);
+        return RoomAuthorityProtocol.isSupportedHeroClassName(state.className);
     }
 
     private void requireCurrentSession(Session session) {

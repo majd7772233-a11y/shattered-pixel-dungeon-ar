@@ -1490,3 +1490,28 @@ LAN as a playable match until those remaining pieces have tests.
   Authenticated Native gameplay framing, RemoteHero materialization, snapshot/publisher continuity
   and transactional leave/handoff remain open. Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN.
 - WebGPT token 1acd4a47-af0d-46c1-860c-a3cf8b73bb16 is RUNNING/open. Do not submit or close it.
+
+### 2026-12-02 - Batch 4 authenticated HeroClass lobby projection (PARTIAL; not playable)
+
+- Added local-LAN HERO_SELECT to the authenticated room command protocol, membership gate and
+  LocalRoomAuthority. The game build knows six HeroClass values; the current LAN HERO_SELECT and
+  Native READY allowlist supports WARRIOR, MAGE, ROGUE, HUNTRESS and DUELIST only. CLERIC is
+  recognized as a known roster value but remains unsupported by LAN selection/READY until its
+  Native proof contract is implemented.
+- A selection is bound to the authenticated principal. A changed class revokes that member's stale
+  READY proof, clears only that member's old combat values and emits ROOM_STATE. No Native actor,
+  spawn position, world event or sequence tick is fabricated.
+- MultiplayerManager waits for the signed authoritative ROOM_STATE before confirming the class and
+  permits only one outstanding HERO_SELECT request. HeroSelectScene keeps the prior local class if
+  a competing selection is not accepted, and does not start a LAN dungeon after confirmation.
+- Full Core verification: 373 tests across 42 JUnit XML reports, zero failures/errors/skips.
+  Focused: LocalRoomAuthorityTest 16/16, MultiplayerManagerLocalLanAuthenticationTest 5/5,
+  RoomAuthorityContractParityTest 4/4.
+- Android assembleDebug PASS; 46 actionable tasks (5 executed, 41 up-to-date). APK
+  37,161,975 bytes; SHA-256
+  6B6F5176F25EDE300198AA9C66A74A8DE3BEBC7465AC75421A0D91FFE44C8F90.
+- No emulator, ADB, physical-device, two-client LAN, Worker deployment or hosted smoke test.
+  Batch 4 and Phases 15/20/21 remain OPEN.
+- Next: authenticated Native gameplay transactions and ordered EVENT_BATCH/snapshot delivery,
+  guest RemoteHero materialization, publisher continuity, then transactional leave/disconnect.
+  Only after those paths have direct tests and two-client validation may LAN Start be reconsidered.

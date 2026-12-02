@@ -1,5 +1,7 @@
 package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroClass;
+
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import org.junit.Assert;
@@ -54,6 +56,22 @@ public class RoomAuthorityContractParityTest {
     }
 
     @Test
+    public void roomHeroClassMetadataAndNativeLanReadyAllowlistStayDistinct() {
+        for (HeroClass heroClass : HeroClass.values()) {
+            Assert.assertTrue(heroClass.name(),
+                    RoomAuthorityProtocol.isKnownHeroClassName(heroClass.name()));
+        }
+        String[] lanReadyClasses = {"WARRIOR", "MAGE", "ROGUE", "HUNTRESS", "DUELIST"};
+        for (String className : lanReadyClasses) {
+            Assert.assertTrue(className, RoomAuthorityProtocol.isSupportedHeroClassName(className));
+        }
+        Assert.assertFalse("Cleric is a known game class but is not yet Native LAN Ready-supported",
+                RoomAuthorityProtocol.isSupportedHeroClassName("CLERIC"));
+        Assert.assertFalse(RoomAuthorityProtocol.isKnownHeroClassName("ARCHER"));
+        Assert.assertFalse(RoomAuthorityProtocol.isKnownHeroClassName(null));
+    }
+
+    @Test
     public void messageClassificationMatchesSharedContract() throws Exception {
         JsonValue contract = readContract();
         assertMessageTypes(contract.get("clientOperations"), true);
@@ -75,6 +93,10 @@ public class RoomAuthorityContractParityTest {
             MessageType type = MessageType.valueOf(item.asString());
             Assert.assertTrue(RoomAuthorityProtocol.isCorrelationResponse(type));
         }
+        // HERO_SELECT is a local-LAN room command, not a Worker-backed internet operation.
+        Assert.assertTrue(RoomAuthorityProtocol.isClientCommand(MessageType.HERO_SELECT));
+        Assert.assertTrue(RoomAuthorityProtocol.requiresMembership(MessageType.HERO_SELECT));
+        Assert.assertFalse(RoomAuthorityProtocol.isAuthorityDelivery(MessageType.HERO_SELECT));
         Assert.assertTrue(RoomAuthorityProtocol.requiresMembership(MessageType.READY));
         Assert.assertTrue(RoomAuthorityProtocol.requiresMembership(MessageType.MATCH_START));
         Assert.assertTrue(RoomAuthorityProtocol.requiresMembership(MessageType.LEAVE));

@@ -232,3 +232,43 @@ playable.
   hosted Worker deployment or live-network smoke test was performed.
 
 Batch 4 and Phases 15/20/21 remain OPEN. Do not enable LAN match start or claim LAN is playable.
+
+## 2026-12-02 - Local LAN HeroClass selection remains a signed lifecycle command
+
+HERO_SELECT is an authenticated client room command carried through the existing signed LAN
+command frame. It is local-LAN-only and was not added to the Internet Worker admission protocol.
+
+The game build knows WARRIOR, MAGE, ROGUE, HUNTRESS, DUELIST and CLERIC. The current LAN
+HERO_SELECT / Native READY proof allowlist supports only WARRIOR, MAGE, ROGUE, HUNTRESS and
+DUELIST. CLERIC remains recognized by RoomLobbyState parsing as a known native roster value, but
+is deliberately rejected for LAN selection and READY until its Native proof contract is wired.
+
+The authority binds the class change to the authenticated principal and current room membership.
+A changed class revokes that member's previous READY proof, clears only that member's stale
+combat values, and broadcasts the authoritative ROOM_STATE without fabricating an actor,
+position, world event or sequence increment. MultiplayerManager completes the request only when
+the signed ROOM_STATE roster confirms the requested class. HeroSelectScene waits for that
+confirmation and rejects unsupported classes before changing the local selection.
+
+This is a lobby metadata step only. It does not authorize ACTION, EVENT_BATCH or LEVEL_DATA, restore
+a snapshot, create a RemoteHero or hand off the publisher. Local-LAN Start remains blocked in the
+Manager and HeroSelectScene. Do not treat room membership or class synchronization as a playable
+LAN session.
+HERO_SELECT requests are serialized per member: a second class cannot overtake an unconfirmed
+selection, and the UI does not mutate the local class while that request remains outstanding.
+
+Verification on 2026-12-02:
+- Full forced Core suite: 42 JUnit XML reports, 373 tests, 0 failures, 0 errors, 0 skipped.
+- Focused: LocalRoomAuthorityTest 16/16, MultiplayerManagerLocalLanAuthenticationTest 5/5,
+  RoomAuthorityContractParityTest 4/4.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (5 executed,
+  41 up-to-date). ANDROID_HOME / ANDROID_SDK_ROOT were temporary process variables; no permanent
+  environment or project-local SDK path was changed.
+- APK: android/build/outputs/apk/debug/android-debug.apk, 37,161,975 bytes;
+  SHA-256 6B6F5176F25EDE300198AA9C66A74A8DE3BEBC7465AC75421A0D91FFE44C8F90.
+- No emulator/ADB, physical-device, two-client LAN, Worker deployment or hosted smoke test.
+
+Batch 4 and Phases 15/20/21 remain OPEN. The next bounded implementation is the authenticated
+Native gameplay transaction / ordered EVENT_BATCH and snapshot delivery bridge, followed by
+RemoteHero materialization, publisher continuity and transactional leave/disconnect. Do not
+enable LAN match start until those paths have direct tests and two-client acceptance evidence.
