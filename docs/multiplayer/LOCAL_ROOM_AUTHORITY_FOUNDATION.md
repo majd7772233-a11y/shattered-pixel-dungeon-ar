@@ -418,3 +418,42 @@ LAN transport start, then repeats the no-raw-send assertions after the signed ac
 Core tests and Android build are NOT_RUN for this GitHub-side update because the WebGPT terminal
 connector is returning an internal error. Pull this commit to the local worktree and run the
 normal full Core suite plus Android Debug build before treating it as accepted.
+
+## 2026-12-02 - Explicit legacy gameplay transport capability (verified)
+
+The legacy Native gameplay stream is now gated by NetworkTransport.supportsLegacyGameplayFrames()
+through MultiplayerManager.canSendLegacyGameplayTransportMessage().
+
+- The interface default is fail-closed: it returns true only when getTransportType() is
+  INTERNET. LAN, Bluetooth and unknown transport types remain denied without special cases.
+- The LAN and Bluetooth production transports do not override the default. Their legacy raw
+  ACTION/LEVEL_DATA/RESYNC/publisher/reconnect routes remain blocked, including before guest
+  authentication completes.
+- Test-only transports that need to exercise the legacy protocol explicitly opt in through the
+  capability override while retaining their TEST transport type. This avoids changing
+  startSession() classification or accidentally treating a fake transport as a live Internet
+  session. It does not add a production TEST allowance.
+- ROOM_AUTH_RESPONSE and RoomAuthorityCommandPort remain separate from this legacy gameplay
+  capability; the authenticated LAN lifecycle path is unchanged.
+
+A first type-string-only gate suppressed the older TEST fixtures and caused 38 false failures.
+The explicit capability restores those fixtures without weakening the production default. The
+LAN guest regression continues to verify that the raw legacy path is denied both before and after
+authentication. This is still not an authenticated Native gameplay bridge and does not make LAN
+playable.
+
+### Verification - 2026-12-02
+
+- gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1: BUILD SUCCESSFUL;
+  42 JUnit XML reports, 370 tests, 0 failures, 0 errors, 0 skipped.
+- gradlew.bat :android:assembleDebug --no-daemon --console=plain --max-workers=1:
+  BUILD SUCCESSFUL; 46 actionable tasks (7 executed, 39 up-to-date). The Android SDK was
+  supplied to that process through a temporary ANDROID_HOME / ANDROID_SDK_ROOT value; no
+  permanent environment or project-local SDK configuration was changed.
+- APK: android/build/outputs/apk/debug/android-debug.apk, 37,157,831 bytes;
+  SHA-256 3205810AA48436586832D289F66B0A863FC582390C446F31E384C7400DA62F10.
+- git diff --check: PASS.
+- Build/test evidence only: no install, emulator/ADB, physical-device, real two-client LAN,
+  hosted Worker deployment or live-network smoke test was performed.
+
+Batch 4 and Phases 15/20/21 remain OPEN. Do not enable LAN match start or claim LAN is playable.

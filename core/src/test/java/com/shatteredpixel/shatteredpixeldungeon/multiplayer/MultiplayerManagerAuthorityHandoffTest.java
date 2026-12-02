@@ -19,6 +19,8 @@ public class MultiplayerManagerAuthorityHandoffTest {
             @Override public void disconnect() { connected = false; }
             @Override public boolean isConnected() { return connected; }
             @Override public String getTransportType() { return "TEST"; }
+            // This fixture exercises the legacy gameplay protocol without changing session-type setup.
+            @Override public boolean supportsLegacyGameplayFrames() { return true; }
         };
         manager.startSession("publisher-rebase-retry-test", "local-player", transport);
         try {
@@ -72,6 +74,8 @@ public class MultiplayerManagerAuthorityHandoffTest {
             @Override public void disconnect() { connected = false; }
             @Override public boolean isConnected() { return connected; }
             @Override public String getTransportType() { return "TEST"; }
+            // This fixture exercises the legacy gameplay protocol without changing session-type setup.
+            @Override public boolean supportsLegacyGameplayFrames() { return true; }
         };
 
         manager.startSession("publisher-handoff-test", "local-player", transport);

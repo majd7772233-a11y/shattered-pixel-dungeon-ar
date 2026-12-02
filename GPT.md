@@ -782,3 +782,26 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - No emulator, ADB, physical-device, live two-client LAN, Worker deploy, or hosted smoke test was run.
 - Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN. LAN is still not a playable match; authenticated Native ACTION/event/snapshot sequencing, RemoteHero materialization, publisher continuity and transactional leave/handoff remain unfinished.
 - WebGPT task 214b5ac4-d6a7-46b4-b46c-40bdc45328fe must remain RUNNING/open. Do not submit or close it.
+
+## ACTIVE CONTINUATION CHECKPOINT - 2026-12-02 (LEGACY GAMEPLAY GATE VALIDATED)
+
+- Branch: multiplayer-framework-core-14118577486727081892; starting remote commit was
+  ac1b33444caa2ab4eb0c5e9bce90f8af1b115b05.
+- Local worktree was fast-forwarded from 6ecfe033 to ac1b334; the user-preserved untracked
+  docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ paths were
+  left untouched.
+- The first full validation exposed that a strict getTransportType() == INTERNET gate also
+  suppressed legacy test doubles labelled TEST. Fixed this with a fail-closed default
+  NetworkTransport.supportsLegacyGameplayFrames() capability. Only Internet opts in by default;
+  test doubles explicitly opt in, while LAN/Bluetooth/unknown production types remain denied.
+- Full forced Core suite: 370 tests / 42 XML reports / 0 failures / 0 errors / 0 skipped.
+- Android Debug build: BUILD SUCCESSFUL, 46 actionable tasks (7 executed, 39 up-to-date).
+  APK android/build/outputs/apk/debug/android-debug.apk, 37,157,831 bytes, SHA-256
+  3205810AA48436586832D289F66B0A863FC582390C446F31E384C7400DA62F10.
+- Android SDK was passed to the build process temporarily from
+  C:/Users/Magd/AppData/Local/Android/Sdk; no local.properties file or permanent
+  environment change was introduced. git diff --check passed.
+- No emulator/ADB, physical-device, real two-client LAN, Worker deployment or hosted smoke test.
+  Authenticated Native gameplay framing, RemoteHero materialization, snapshot/publisher continuity
+  and transactional leave/handoff remain open. Phase 15, Phase 20, Phase 21 and Batch 4 remain OPEN.
+- WebGPT token 1acd4a47-af0d-46c1-860c-a3cf8b73bb16 is RUNNING/open. Do not submit or close it.

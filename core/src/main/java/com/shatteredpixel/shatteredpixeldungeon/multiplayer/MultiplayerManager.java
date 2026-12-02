@@ -773,7 +773,7 @@ public class MultiplayerManager implements TransportCallback {
  */
 synchronized boolean canSendLegacyGameplayTransportMessage() {
    return isMultiplayerActive && activeTransport != null
-         && "INTERNET".equalsIgnoreCase(activeTransport.getTransportType());
+         && activeTransport.supportsLegacyGameplayFrames();
 }
 
    /** Creates a fresh one-use invitation for explicit out-of-band sharing from the room lobby. */
