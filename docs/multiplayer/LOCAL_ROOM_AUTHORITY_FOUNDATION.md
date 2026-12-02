@@ -404,3 +404,17 @@ Full forced Core verification: 370 tests / 42 XML reports / zero failures, error
 Android assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (9 executed, 37 up-to-date).
 APK: 37,157,576 bytes; SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
 No emulator, ADB, physical device, live LAN, Worker deployment or hosted smoke test.
+
+
+## 2026-12-02 - Internet-only legacy gameplay send gate (verification pending)
+
+MultiplayerManager.canSendLegacyGameplayTransportMessage now returns true only for an active
+INTERNET transport. This blocks raw legacy ACTION/LEVEL_READY/RESYNC/LEVEL_DATA/publisher-rebase/
+RECONNECT sends over LAN and Bluetooth even before local room authentication has completed.
+RoomAuthorityCommandPort and the one-time ROOM_AUTH_RESPONSE path remain separate and usable.
+
+The added guest regression verifies a raw ACTION/RESYNC attempt is suppressed immediately after
+LAN transport start, then repeats the no-raw-send assertions after the signed acceptance/JOIN path.
+Core tests and Android build are NOT_RUN for this GitHub-side update because the WebGPT terminal
+connector is returning an internal error. Pull this commit to the local worktree and run the
+normal full Core suite plus Android Debug build before treating it as accepted.

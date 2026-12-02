@@ -35,6 +35,14 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         manager.configureLocalLanGuestInvitationTicket(ticket);
         manager.startSession("127.0.0.1:8990", "guest-transport", transport, false);
 
+        Assert.assertFalse("Legacy gameplay must be blocked as soon as a LAN transport starts",
+                manager.canSendLegacyGameplayTransportMessage());
+        Assert.assertNull("A pre-authentication LAN ACTION must not be sent",
+                manager.sendAction(NetworkActionType.MOVE, "{}", "{}"));
+        manager.requestResync(0L);
+        Assert.assertTrue("Pre-authentication gameplay attempts must not emit transport frames",
+                transport.sent.isEmpty());
+
         NetworkMessage challengeWire = LocalRoomPeerAuthenticationProtocol.createChallengeMessage(
                 challenge, "host-transport");
         manager.onMessageReceived(challengeWire);

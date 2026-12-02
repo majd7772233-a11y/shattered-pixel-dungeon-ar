@@ -767,12 +767,13 @@ public class MultiplayerManager implements TransportCallback {
    }
 
 /**
- * The native gameplay channel is still legacy and has no authenticated LAN authority envelope.
- * Lifecycle commands continue through RoomAuthorityCommandPort; the one-time ROOM_AUTH_RESPONSE
- * handshake is handled separately. Never send legacy gameplay frames on a local LAN session.
+ * The legacy action/snapshot stream is Internet-only. LAN and Bluetooth must use an authenticated
+ * room gameplay bridge before sending Native gameplay frames. Room lifecycle commands keep using
+ * RoomAuthorityCommandPort, and the one-time ROOM_AUTH_RESPONSE handshake remains separate.
  */
 synchronized boolean canSendLegacyGameplayTransportMessage() {
-   return isMultiplayerActive && activeTransport != null && !isLocalLanSession();
+   return isMultiplayerActive && activeTransport != null
+         && "INTERNET".equalsIgnoreCase(activeTransport.getTransportType());
 }
 
    /** Creates a fresh one-use invitation for explicit out-of-band sharing from the room lobby. */

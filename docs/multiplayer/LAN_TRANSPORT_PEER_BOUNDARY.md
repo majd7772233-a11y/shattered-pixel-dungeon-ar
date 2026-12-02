@@ -173,3 +173,23 @@ SHA-256 03F99E6B232D6DCF3ABAA4C4B819EEF4EBACC9E0D58CCECB4F3079622A22EFD4.
 This does not establish a playable LAN match. Authenticated gameplay/event/snapshot sequencing,
 RemoteHero materialization, native publisher continuity and transactional leave/disconnect remain
 open. No emulator, ADB, physical-device, live LAN or deployment test was performed.
+
+
+## 2026-12-02 - LAN legacy gameplay transport guard (pending local verification)
+
+The legacy MultiplayerManager Native gameplay stream is now explicitly Internet-only. All legacy
+ACTION, LEVEL_READY, RESYNC, LEVEL_DATA snapshots/mutations, publisher rebase, and RECONNECT sends
+use a shared gate which requires an active INTERNET transport. LAN and Bluetooth cannot emit raw
+gameplay frames before or after session authentication.
+
+The one-time ROOM_AUTH_RESPONSE challenge proof remains a deliberate transport-level exception.
+CREATE/JOIN/READY/MATCH_START/LEAVE remain on RoomAuthorityCommandPort, which signs guest
+commands or dispatches host commands into LocalRoomAuthority. This change does not add the
+missing Native gameplay authority/event bridge; it keeps the current lifecycle-only LAN path
+fail-closed.
+
+A regression now attempts legacy ACTION and RESYNC before guest authentication and exercises
+ACTION/LEVEL_READY/LEVEL_DATA/RESYNC/publisher-rebase/RECONNECT after authentication, asserting
+that no raw frames are sent. Full Gradle execution is pending: WebGPT local terminal calls returned
+an internal tool error, so this GitHub-side source update has not yet been run through Core tests
+or Android assembleDebug. Do not treat it as locally verified.
