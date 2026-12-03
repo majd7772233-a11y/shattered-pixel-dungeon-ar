@@ -186,31 +186,39 @@ public class Belongings implements Iterable<Item> {
 	}
 
 	public static boolean bundleRestoring = false;
-	
+	/** Hero whose inventory is being decoded; null only for legacy non-Hero bundle restores. */
+	public static Hero bundleRestoringOwner = null;
+
 	public void restoreFromBundle( Bundle bundle ) {
+		boolean previousRestoreState = bundleRestoring;
+		Hero previousRestoreOwner = bundleRestoringOwner;
 		bundleRestoring = true;
-		backpack.clear();
-		backpack.restoreFromBundle( bundle );
-		
-		weapon = (KindOfWeapon) bundle.get(WEAPON);
-		if (weapon() != null)       weapon().activate(owner);
-		
-		armor = (Armor)bundle.get( ARMOR );
-		if (armor() != null)        armor().activate( owner );
+		bundleRestoringOwner = owner;
+		try {
+			backpack.clear();
+			backpack.restoreFromBundle( bundle );
 
-		artifact = (Artifact) bundle.get(ARTIFACT);
-		if (artifact() != null)     artifact().activate(owner);
+			weapon = (KindOfWeapon) bundle.get(WEAPON);
+			if (weapon() != null)       weapon().activate(owner);
 
-		misc = (KindofMisc) bundle.get(MISC);
-		if (misc() != null)         misc().activate( owner );
+			armor = (Armor)bundle.get( ARMOR );
+			if (armor() != null)        armor().activate( owner );
 
-		ring = (Ring) bundle.get(RING);
-		if (ring() != null)         ring().activate( owner );
+			artifact = (Artifact) bundle.get(ARTIFACT);
+			if (artifact() != null)     artifact().activate(owner);
 
-		secondWep = (KindOfWeapon) bundle.get(SECOND_WEP);
-		if (secondWep() != null)    secondWep().activate(owner);
+			misc = (KindofMisc)bundle.get(MISC);
+			if (misc() != null)         misc().activate( owner);
 
-		bundleRestoring = false;
+			ring = (Ring) bundle.get(RING);
+			if (ring() != null)         ring().activate( owner);
+
+			secondWep = (KindOfWeapon) bundle.get(SECOND_WEP);
+			if (secondWep() != null)    secondWep().activate(owner);
+		} finally {
+			bundleRestoring = previousRestoreState;
+			bundleRestoringOwner = previousRestoreOwner;
+		}
 	}
 
 	public void clear(){

@@ -224,6 +224,32 @@ public final class MessageRouter {
      * both paths detach the exact same Actor, Buff, mob-target and render references.
      * Must run on the game/render thread.
      */
+    static boolean clearRemoteHeroInstance(RemotePlayer remote) {
+        if (remote == null) return false;
+        remote.nativeBootstrapVerified = false;
+        Hero remoteHero = remote.heroInstance;
+        if (remoteHero == null) return true;
+
+        // Clear references before the next shared-world tick can encode a PLAYER target
+        // whose stable player ID no longer exists in the connected Actor graph.
+        if (Dungeon.level != null) {
+            for (Mob mob : Dungeon.level.mobs.toArray(new Mob[0])) {
+                mob.multiplayerForgetTarget(remoteHero);
+            }
+        }
+        for (Buff buff : new ArrayList<>(remoteHero.buffs())) {
+            if (buff != null) buff.detach();
+        }
+        if (remoteHero.belongings != null) remoteHero.belongings.clear();
+        Actor.remove(remoteHero);
+        if (remoteHero.sprite != null) {
+            remoteHero.sprite.remove();
+            remoteHero.sprite = null;
+        }
+        remote.heroInstance = null;
+        return true;
+    }
+
     static boolean removeRemotePlayerReplica(String playerId) {
         MultiplayerManager manager = MultiplayerManager.getInstance();
         if (playerId == null || playerId.isEmpty()
@@ -231,26 +257,7 @@ public final class MessageRouter {
 
         RemotePlayer remote = manager.getRemotePlayer(playerId);
         if (remote == null) return true;
-
-        Hero remoteHero = remote.heroInstance;
-        if (remoteHero != null) {
-            // Clear references before the next shared-world tick can encode a PLAYER target
-            // whose stable player ID no longer exists in the connected Actor graph.
-            if (Dungeon.level != null) {
-                for (Mob mob : Dungeon.level.mobs.toArray(new Mob[0])) {
-                    mob.multiplayerForgetTarget(remoteHero);
-                }
-            }
-            for (Buff buff : new ArrayList<>(remoteHero.buffs())) {
-                if (buff != null) buff.detach();
-            }
-            Actor.remove(remoteHero);
-            if (remoteHero.sprite != null) {
-                remoteHero.sprite.remove();
-                remoteHero.sprite = null;
-            }
-            remote.heroInstance = null;
-        }
+        clearRemoteHeroInstance(remote);
         manager.removeRemotePlayer(playerId);
         return manager.getRemotePlayer(playerId) == null;
     }

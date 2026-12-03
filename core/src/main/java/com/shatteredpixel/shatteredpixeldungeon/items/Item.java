@@ -737,7 +737,7 @@ public class Item implements Bundlable {
 		cursed	= bundle.getBoolean( CURSED );
 
 		//only want to populate slots when restoring belongings
-		if (Belongings.bundleRestoring) {
+		if (Belongings.bundleRestoring && Belongings.bundleRestoringOwner == Dungeon.hero) {
 			if (bundle.contains(QUICKSLOT)) {
 				Dungeon.quickslot.setSlot(bundle.getInt(QUICKSLOT), this);
 			}

@@ -16,6 +16,8 @@ public class RemotePlayer {
     public boolean isReady = false;
 
     public Hero heroInstance;
+    /** True only after a native Hero state has been validated and restored for this member. */
+    public boolean nativeBootstrapVerified = false;
 
     public RemotePlayer(String playerId, String name, String heroClass) {
         this.playerId = playerId;

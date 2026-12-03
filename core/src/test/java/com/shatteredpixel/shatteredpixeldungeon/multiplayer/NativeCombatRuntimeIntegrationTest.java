@@ -1141,6 +1141,37 @@ public class NativeCombatRuntimeIntegrationTest {
     }
 
     @Test
+    public void remoteHeroBootstrapRoundTripsActualNativeCombatAndInventoryState() {
+        Dagger weapon = new Dagger();
+        hero.belongings.backpack.items.add(weapon);
+        Buff.prolong(hero, Haste.class, 5f);
+        String guestProof = SPDLevelSnapshot.currentHeroStateJson(hero);
+
+        Assert.assertTrue("The native source Hero state must pass bounded preflight",
+                NativeHeroBootstrapValidator.isValid(guestProof, HeroClass.WARRIOR.name(), level.length()));
+
+        RemoteHero replica = new RemoteHero();
+        Actor.add(replica);
+        try {
+            WorldSnapshot.restoreRemoteHeroState(replica, guestProof);
+            Assert.assertEquals(HeroClass.WARRIOR, replica.heroClass);
+            Assert.assertEquals(hero.HP, replica.HP);
+            Assert.assertEquals(hero.HT, replica.HT);
+            Assert.assertEquals(hero.pos, replica.pos);
+            Assert.assertEquals("The exact native weapon must survive the restore",
+                    weapon.multiplayerItemId(), replica.belongings.backpack.items.get(0).multiplayerItemId());
+            Assert.assertNotNull("The source Hero Buff must be attached to the remote Hero",
+                    replica.buff(Haste.class));
+            Assert.assertTrue("Restored native state must match the authenticated guest proof",
+                    SPDNativeRoomAuthorityPort.sameNativeHeroProof(replica, guestProof));
+        } finally {
+            for (Buff buff : new ArrayList<>(replica.buffs())) buff.detach();
+            replica.belongings.clear();
+            Actor.remove(replica);
+        }
+    }
+
+    @Test
     public void remoteHeroRestoreDoesNotTouchLocalPotionAndScrollKnowledgeHandlers() {
         // Keep this a headless-safe regression: touching Potion/Scroll classes initializes
         // ItemSpriteSheet textures, but restoring a remote Hero must not touch those static

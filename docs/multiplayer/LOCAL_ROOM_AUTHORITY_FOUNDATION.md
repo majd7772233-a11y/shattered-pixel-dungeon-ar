@@ -578,3 +578,31 @@ LANLocalRoomAuthoritySocketIntegrationTest now exercises the real LAN socket tra
 The complete normal :core:test invocation passed: 43 JUnit XML reports / 380 cases / zero failures, errors or skips. The new socket integration passed 2/2. Android Debug assembly also succeeded (46 actionable tasks: 1 executed, 45 up-to-date); APK size 37,162,255 bytes and SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
 
 This validates the loopback TCP/UDP socket seam, not cross-device Wi-Fi broadcast. It does not create Native gameplay events or prove snapshot restoration, RemoteHero materialization, publisher handoff, or in-match leave. Keep LAN Start disabled pending those Native gameplay phases and real two-device validation.
+
+### Verification addendum - 2026-12-03 (authenticated guest Native Hero bootstrap)
+
+`SPDNativeRoomAuthorityPort.validateReadyProof` now binds a remote Hero proof to a connected
+`RoomMemberInfo` in the current authoritative room roster and rejects class drift. The bounded
+`NativeHeroBootstrapValidator` preflights the Hero and serialized class tree before Bundle
+restore. A temporary RemoteHero is registered for native Actor/Buff restore and remains isolated
+until the resulting class, combat/inventory projection and proof round-trip match. Only then does
+the authority replace the roster placeholder, update RemotePlayer HP/HT/position/alive state, and
+mark `nativeBootstrapVerified`; unsuccessful candidates are removed and cleaned. Subsequent READY
+proofs cannot overwrite the attested Hero.
+
+Room roster synchronization now materializes only RemotePlayer metadata, not an invented Hero.
+The host snapshot excludes a guest who has not completed this bootstrap, while still supplying the
+initial native floor and already verified players. Snapshot restoration uses the same bounded
+validation and proof comparison before marking remote replicas verified. Local quickslot and
+Potion/Scroll knowledge remain device-global; remote inventory restore is owner-scoped so it does
+not overwrite the host's local QuickSlot map.
+
+Full Core suite: 44 reports / 389 tests / 0 failures / 0 errors / 0 skipped. Combined
+`:core:test :android:assembleDebug` passed (49 actionable tasks; 6 executed, 43 up-to-date).
+The signed debug APK is 37,171,617 bytes, SHA-256
+`3AC094D8324F6AC232CE8FD422BEE5DC8CAB92D84712C347EE32CEE4241AACFF`; v1/v2 signature checks
+passed. No emulator/ADB, physical-device or two-client LAN run was performed.
+
+This does not close the Native gameplay action/event bridge, live remote-Hero gameplay convergence,
+secure reconnect/resume, publisher handoff, or in-match leave/disconnect. LAN Start stays blocked;
+Batch 4 remains OPEN.

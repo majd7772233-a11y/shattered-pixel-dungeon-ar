@@ -34,6 +34,9 @@ public class SPDNativeRoomAuthorityPortTest {
     public void completeNativeLevelSnapshotRequiresMatchingNativeIdentityAndRequiredSchema() {
         String snapshot = completeLevelJson(123456L, 1, 0, true, true, true);
         Assert.assertTrue(SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot(snapshot, 1, 123456L));
+        Assert.assertFalse("A legacy boolean paralysis flag is not the native integer representation",
+                SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot(
+                        snapshot.replace("\\\"paralysed\\\":0", "\\\"paralysed\\\":false"), 1, 123456L));
 
         Assert.assertFalse("Depth drift must reject the snapshot",
                 SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot(snapshot, 2, 123456L));
@@ -74,7 +77,7 @@ public class SPDNativeRoomAuthorityPortTest {
                     + "\"potionStatusBundle\":\"potion-status\",\"scrollStatusBundle\":\"scroll-status\","
                     + "\"nativeInventoryTreeVersion\":1,\"inventoryItemsJson\":\"[]\","
                     + "\"nativeItemEconomyJson\":\"[]\",\"hp\":10,\"ht\":10,\"pos\":1,"
-                    + "\"shielding\":0,\"rooted\":false,\"paralysed\":false}"
+                    + "\"shielding\":0,\"rooted\":false,\"paralysed\":0}"
                 : "{\"combatBundle\":\"native-hero\",\"hp\":10,\"ht\":10,\"pos\":1}";
 
         String mapped = includeMappedPositions ? "[0,1]" : null;

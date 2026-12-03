@@ -339,3 +339,44 @@ previous Android APK still reflects the latest production sources.
 - Full normal :core:test: BUILD SUCCESSFUL; 43 XML reports / 380 tests / 0 failures / 0 errors / 0 skipped. The new socket integration passed 2/2.
 - Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (1 executed, 45 up-to-date). APK: 37,162,255 bytes; SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
 - This adds LAN transport integration evidence only. It does not activate authenticated Native gameplay, event/snapshot replication, RemoteHero restore, publisher handoff, or in-match leave. Batch 4 stays OPEN; LAN Start stays disabled; no physical-device/two-device test was run.
+
+### Guest Native Hero bootstrap - 2026-12-03 (initial proof and restore slice)
+
+The initial LAN guest no longer needs a fabricated `PLAYER_JOINED` or placeholder Hero to pass
+through READY validation. `MultiplayerManager` derives remote member metadata from the signed
+ROOM_STATE roster only; the roster's connected state and selected class are checked again by
+`SPDNativeRoomAuthorityPort.validateReadyProof`. The proof is bounded and class-checked before
+Native Bundle decoding. The host restores it into a temporary `RemoteHero` actor, validates the
+restored Hero and its native inventory/combat projection, and commits the candidate only after
+that comparison succeeds. Failed candidates are cleaned without replacing the existing replica.
+A later READY proof cannot overwrite a Hero already marked `nativeBootstrapVerified`.
+
+The first host snapshot intentionally omits a new, not-yet-bootstrapped guest row; it includes
+only real verified Native Heroes. This lets a joining client receive the authoritative floor and
+host state without the host inventing the guest's spawn or accepting an untrusted bundle as a
+world event. The guest's own READY proof then establishes its Native Hero on the host. A client
+restoring a remote Hero marks it verified only after bounded preflight, class agreement and the
+same Native round-trip proof check.
+
+Native proof equivalence now ignores only process-local Actor `id`/`time` and per-item
+`quickslotpos`. It still compares combat state, inventory identity/container/class/quantity and
+item economy, HP/HT/position/shielding/rooted/paralysed/cooldown, Ankh counts, and each Buff bundle
+and cooldown. Remote proofs omit process-local potion/scroll knowledge and QuickSlot UI projection;
+those remain local-device state. Belongings restore uses a nested-safe owner context, and Item
+restore cannot let a remote Hero overwrite the host's global `Dungeon.quickslot`.
+
+Verification on 2026-12-03:
+- Full Core suite: 44 JUnit XML reports, 389 tests, 0 failures, 0 errors, 0 skipped.
+- Focused Native Hero preflight, proof normalization, Native authority schema and real Hero
+  Bundle-to-RemoteHero round-trip tests passed.
+- Combined `:core:test :android:assembleDebug`: BUILD SUCCESSFUL; 49 actionable tasks
+  (6 executed, 43 up-to-date). Debug APK: 37,171,617 bytes; SHA-256
+  `3AC094D8324F6AC232CE8FD422BEE5DC8CAB92D84712C347EE32CEE4241AACFF`. `apksigner`
+  verifies v1 and v2 signatures.
+- No emulator/ADB, physical device, or two-device Wi-Fi/LAN test was run.
+
+This is only the initial authenticated guest-Hero bootstrap. It does not provide guest gameplay
+action handling, typed Native action commits, ordered event generation/application/delivery,
+ongoing guest state convergence, secure reconnect resume, publisher handoff, or transactional
+in-match leave. LAN Start must remain disabled and `lan_gameplay_unavailable` must remain visible
+until those paths are complete and verified. Batch 4 remains OPEN.

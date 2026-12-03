@@ -1462,6 +1462,45 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       }
    }
 
+   private void synchronizeRoomRemotePlayersFromRoster() {
+      String localId = this.localPlayerId;
+      if (localId == null || localId.isEmpty()) return;
+
+      java.util.Set<String> activePlayerIds = new java.util.HashSet<>();
+      for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+         if (member == null || member.getPlayerId() == null
+               || member.getPlayerId().equals(localId)) continue;
+
+         String playerId = member.getPlayerId();
+         activePlayerIds.add(playerId);
+         RemotePlayer remote = this.getRemotePlayer(playerId);
+         if (remote == null) {
+            remote = new RemotePlayer(playerId, "Player", member.getClassName());
+            this.addRemotePlayer(remote);
+         } else if (!member.getClassName().equals(remote.heroClass)) {
+            // Class changes invalidate the old native Hero; retain the roster record but require
+            // a fresh authenticated Native bootstrap before it can become READY again.
+            MessageRouter.clearRemoteHeroInstance(remote);
+            remote.nativeBootstrapVerified = false;
+            remote.hp = 0;
+            remote.ht = 0;
+            remote.pos = 0;
+            remote.isAlive = true;
+            remote.heroClass = member.getClassName();
+         }
+
+         remote.isReady = member.isConnected() && member.isReady();
+         remote.isAlive = !"DEAD".equals(member.getState());
+      }
+
+      for (RemotePlayer remote : new java.util.ArrayList<>(this.remotePlayers.values())) {
+         if (remote != null && remote.playerId != null
+               && !remote.playerId.equals(localId) && !activePlayerIds.contains(remote.playerId)) {
+            MessageRouter.removeRemotePlayerReplica(remote.playerId);
+         }
+      }
+   }
+
    public synchronized void applyRoomState(NetworkMessage message) {
       if (message != null && message.payloadJson != null) {
          JsonValue authoritativePayload;
@@ -1515,6 +1554,7 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
             this.roomLifecycleError = RoomLobbyState.getError();
             return;
          }
+         this.synchronizeRoomRemotePlayersFromRoster();
          if (incomingMode != null && !applyAuthoritativeGameMode(incomingMode)) {
             this.roomLifecycleError = "GAME_MODE_MISMATCH";
             notifyRoomLobbyStateChanged();

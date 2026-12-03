@@ -515,6 +515,10 @@ public class WorldSnapshot {
             if (hp < 0 || ht < 1 || hp > ht) return rejectValidation("validator-check-17");
             String heroState = snapshot.playerStateJson.get(player.getKey());
             if (heroState != null && !heroState.isEmpty()) {
+                String expectedClass = snapshot.playerClasses.get(player.getKey());
+                if (!NativeHeroBootstrapValidator.isValid(heroState, expectedClass, length)) {
+                    return rejectValidation("validator-check-40");
+                }
                 Bundle state = readBundle(heroState);
                 if (state == null) return rejectValidation("validator-check-18");
                 String combat = state.getString("combatBundle");
@@ -1367,6 +1371,10 @@ public class WorldSnapshot {
                     remote.pos = pos;
                     if (snapshot.playerHp.containsKey(pId)) remote.hp = snapshot.playerHp.get(pId);
                     if (snapshot.playerHt.containsKey(pId)) remote.ht = snapshot.playerHt.get(pId);
+                    String remoteHeroState = snapshot.playerStateJson.get(pId);
+                    String remoteClass = snapshot.playerClasses.get(pId);
+                    if (remoteClass != null && !remoteClass.isEmpty()) remote.heroClass = remoteClass;
+                    remote.nativeBootstrapVerified = false;
 
                     if (remote.heroInstance == null) {
                         remote.heroInstance = new RemoteHero();
@@ -1394,7 +1402,21 @@ public class WorldSnapshot {
                             remote.heroInstance.sprite.place(remote.pos);
                         }
                     }
-                    restoreHeroState(remote.heroInstance, snapshot.playerStateJson.get(pId));
+                    if (remoteHeroState != null && !remoteHeroState.isEmpty()) {
+                        restoreHeroState(remote.heroInstance, remoteHeroState);
+                        remote.nativeBootstrapVerified = NativeHeroBootstrapValidator.isValid(
+                                remoteHeroState, remote.heroClass, Dungeon.level == null ? 0 : Dungeon.level.length())
+                                && remote.heroInstance.heroClass != null
+                                && remote.heroClass.equals(remote.heroInstance.heroClass.name())
+                                && SPDNativeRoomAuthorityPort.sameNativeHeroProof(
+                                        remote.heroInstance, remoteHeroState);
+                        if (remote.nativeBootstrapVerified) {
+                            remote.hp = remote.heroInstance.HP;
+                            remote.ht = remote.heroInstance.HT;
+                            remote.pos = remote.heroInstance.pos;
+                            remote.isAlive = remote.heroInstance.isAlive();
+                        }
+                    }
                 }
             }
         }

@@ -4,6 +4,8 @@ import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import com.badlogic.gdx.utils.JsonWriter;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroClass;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
@@ -161,10 +163,29 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
                 || world.seed != expectedSeed || world.sequence != expectedSequence
                 || world.transitionPending) return null;
 
-        Hero hero = resolveHero(playerId);
-        if (!isValidNativeHero(hero, className, heroStateJson)) return null;
-        return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE",
-                hero.HP, hero.HT, hero.pos, Math.max(0, hero.shielding()));
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        if (playerId.equals(manager.getLocalPlayerId())) {
+            Hero localHero = Dungeon.hero;
+            if (!isValidNativeHero(localHero, className, heroStateJson)) return null;
+            return validatedHero(localHero, className);
+        }
+
+        RemotePlayer remote = manager.getRemotePlayer(playerId);
+        RoomMemberInfo rosterMember = findConnectedRoomMember(playerId);
+        if (remote == null || rosterMember == null
+                || !className.equals(rosterMember.getClassName())
+                || !className.equals(remote.heroClass)) return null;
+
+        Hero hero;
+        if (remote.nativeBootstrapVerified) {
+            // A later READY proof may attest to the same native state, but may not replace it.
+            hero = remote.heroInstance;
+            if (!isValidNativeHero(hero, className, heroStateJson)) return null;
+        } else {
+            hero = bootstrapAuthenticatedRemoteHero(remote, className, heroStateJson);
+            if (hero == null) return null;
+        }
+        return validatedHero(hero, className);
     }
 
     @Override
@@ -189,6 +210,10 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
                     || !READY_HERO_CLASSES.contains(member.className)
                     || member.position < 0 || Dungeon.level == null
                     || member.position >= Dungeon.level.length()) return false;
+            if (!member.playerId.equals(localPlayerId)) {
+                RemotePlayer remote = manager.getRemotePlayer(member.playerId);
+                if (remote == null || !remote.nativeBootstrapVerified || remote.heroInstance == null) return false;
+            }
             Hero hero = resolveHero(member.playerId);
             if (!isValidNativeHero(hero, member.className, null)
                     || hero.HP != member.hp || hero.HT != member.ht || hero.pos != member.position) return false;
@@ -213,16 +238,27 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
             players.append('[');
             Set<String> seen = new HashSet<>();
             boolean first = true;
+            String localPlayerId = manager.getLocalPlayerId();
             for (RoomMemberInfo member : members) {
                 if (member == null || !member.isConnected() || member.getPlayerId() == null
                         || !seen.add(member.getPlayerId())) return null;
-                Hero hero = resolveHero(member.getPlayerId());
+                Hero hero;
+                if (member.getPlayerId().equals(localPlayerId)) {
+                    hero = Dungeon.hero;
+                } else {
+                    RemotePlayer remote = manager.getRemotePlayer(member.getPlayerId());
+                    if (remote == null || !remote.nativeBootstrapVerified || remote.heroInstance == null) {
+                        if (member.isReady()) return null;
+                        continue;
+                    }
+                    hero = remote.heroInstance;
+                }
                 if (!isValidNativeHero(hero, member.getClassName(), null)) return null;
                 if (!first) players.append(',');
                 first = false;
                 appendPlayer(players, member, hero);
             }
-            if (!seen.contains(manager.getLocalPlayerId())) return null;
+            if (!seen.contains(manager.getLocalPlayerId()) || first) return null;
             players.append(']');
 
             GameMode mode = manager.getGameMode();
@@ -329,7 +365,8 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
                     || !isJsonArrayString(hero.get("inventoryItemsJson"))
                     || !isJsonArrayString(hero.get("nativeItemEconomyJson"))
                     || hero.get("rooted") == null || !hero.get("rooted").isBoolean()
-                    || hero.get("paralysed") == null || !hero.get("paralysed").isBoolean()) return false;
+                    || integerValue(hero.get("paralysed"), -1) < 0
+                    || integerValue(hero.get("paralysed"), -1) > 1000000) return false;
             int hp = integerValue(hero.get("hp"), -1);
             int ht = integerValue(hero.get("ht"), -1);
             int position = integerValue(hero.get("pos"), -1);
@@ -351,6 +388,72 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
                     extractHeroStateJson(levelJson));
     }
 
+    private static RoomMemberInfo findConnectedRoomMember(String playerId) {
+        if (playerId == null || playerId.isEmpty()) return null;
+        for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+            if (member != null && member.isConnected() && playerId.equals(member.getPlayerId())) return member;
+        }
+        return null;
+    }
+
+    private static LocalRoomAuthority.ValidatedHeroState validatedHero(Hero hero, String className) {
+        if (!isValidNativeHero(hero, className, null)) return null;
+        return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE",
+                hero.HP, hero.HT, hero.pos, Math.max(0, hero.shielding()));
+    }
+
+    /**
+     * Restores a guest Hero only after the authenticated room roster and bounded native class
+     * preflight agree. The candidate is isolated until every native projection round-trips.
+     */
+    private static Hero bootstrapAuthenticatedRemoteHero(
+            RemotePlayer remote, String className, String heroStateJson) {
+        if (remote == null || heroStateJson == null || Dungeon.level == null
+                || remote.playerId == null || remote.playerId.equals(MultiplayerManager.getInstance().getLocalPlayerId())
+                || !className.equals(remote.heroClass)
+                || !NativeHeroBootstrapValidator.isValid(heroStateJson, className, Dungeon.level.length())) return null;
+
+        RemoteHero candidate = new RemoteHero();
+        Actor.add(candidate);
+        boolean committed = false;
+        try {
+            WorldSnapshot.restoreRemoteHeroState(candidate, heroStateJson);
+            if (!isValidNativeHero(candidate, className, null)
+                    || !sameNativeHeroProof(candidate, heroStateJson)) return null;
+
+            // Do not disturb the current replica until the new candidate has passed full restore.
+            if (!MessageRouter.clearRemoteHeroInstance(remote)) return null;
+            remote.heroInstance = candidate;
+            remote.heroClass = className;
+            remote.hp = candidate.HP;
+            remote.ht = candidate.HT;
+            remote.pos = candidate.pos;
+            remote.isAlive = candidate.isAlive();
+            remote.nativeBootstrapVerified = true;
+            committed = true;
+            try {
+                RemotePlayerActionReceiver.setupRemoteHeroInstanceOnRenderThread(remote);
+            } catch (RuntimeException visualUnavailable) {
+                // Native simulation state remains valid; sprite construction can be retried later.
+            }
+            return candidate;
+        } catch (RuntimeException invalidRestore) {
+            return null;
+        } finally {
+            if (!committed) {
+                for (Buff buff : new java.util.ArrayList<>(candidate.buffs())) {
+                    if (buff != null) buff.detach();
+                }
+                if (candidate.belongings != null) candidate.belongings.clear();
+                Actor.remove(candidate);
+                if (candidate.sprite != null) {
+                    candidate.sprite.remove();
+                    candidate.sprite = null;
+                }
+            }
+        }
+    }
+
     private Hero resolveHero(String playerId) {
         MultiplayerManager manager = MultiplayerManager.getInstance();
         if (playerId != null && playerId.equals(manager.getLocalPlayerId())) return Dungeon.hero;
@@ -367,27 +470,151 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
         return suppliedState == null || sameNativeHeroProof(hero, suppliedState);
     }
 
-    private static boolean sameNativeHeroProof(Hero hero, String suppliedState) {
-        if (hero == null || suppliedState == null || suppliedState.trim().isEmpty()) return false;
+    static boolean sameNativeHeroProof(Hero hero, String suppliedState) {
+        if (hero == null || hero.heroClass == null || suppliedState == null
+                || suppliedState.trim().isEmpty() || Dungeon.level == null
+                || !NativeHeroBootstrapValidator.isValid(
+                        suppliedState, hero.heroClass.name(), Dungeon.level.length())) return false;
+        return sameNativeHeroProofProjection(SPDLevelSnapshot.currentHeroStateJson(hero),
+                suppliedState, hero == Dungeon.hero);
+    }
+
+    /** Package-private for focused proof-normalization tests; caller must preflight both states. */
+    static boolean sameNativeHeroProofProjection(
+            String currentJson, String suppliedState, boolean compareProcessGlobalStatus) {
         try {
-            String currentJson = SPDLevelSnapshot.currentHeroStateJson(hero);
             JsonValue current = new JsonReader().parse(currentJson);
             JsonValue supplied = new JsonReader().parse(suppliedState);
             if (current == null || !current.isObject() || supplied == null || !supplied.isObject()) return false;
-            String[] required = {"combatBundle", "inventoryBundle", "potionStatusBundle",
-                    "scrollStatusBundle", "nativeInventoryTreeVersion", "inventoryItemsJson",
-                    "nativeItemEconomyJson", "hp", "ht", "pos", "shielding", "rooted", "paralysed"};
+
+            if (!sameEncodedBundleValue(current.get("combatBundle"), supplied.get("combatBundle"))
+                    || !sameEncodedBundleValue(current.get("inventoryBundle"), supplied.get("inventoryBundle"))) return false;
+            if (compareProcessGlobalStatus) {
+                if (!sameExactValue(current.get("potionStatusBundle"), supplied.get("potionStatusBundle"))
+                        || !sameExactValue(current.get("scrollStatusBundle"), supplied.get("scrollStatusBundle"))) return false;
+            }
+
+            String[] required = {"nativeInventoryTreeVersion", "inventoryItemsJson", "nativeItemEconomyJson",
+                    "hp", "ht", "pos", "shielding", "rooted", "paralysed", "cooldown",
+                    "ankhCount", "blessedAnkhCount", "buffCount"};
             for (String key : required) {
                 JsonValue expected = current.get(key);
                 JsonValue actual = supplied.get(key);
-                if (expected == null || actual == null
-                        || !expected.toJson(JsonWriter.OutputType.json)
-                            .equals(actual.toJson(JsonWriter.OutputType.json))) return false;
+                if (expected == null || actual == null) return false;
+                if ("inventoryItemsJson".equals(key)) {
+                    if (!sameJsonTextProjection(expected, actual, true)) return false;
+                } else if ("nativeItemEconomyJson".equals(key)) {
+                    if (!sameJsonTextProjection(expected, actual, false)) return false;
+                } else if ("cooldown".equals(key)) {
+                    if (!sameFloatValue(expected, actual)) return false;
+                } else if (!sameJsonProjectionValue(expected, actual, false)) {
+                    return false;
+                }
+            }
+
+            JsonValue buffCountValue = current.get("buffCount");
+            int buffCount = buffCountValue.asInt();
+            if (buffCount < 0 || buffCount > 256) return false;
+            for (int i = 0; i < buffCount; i++) {
+                if (!sameEncodedBundleValue(current.get("buff_" + i), supplied.get("buff_" + i))) return false;
+                JsonValue expectedCooldown = current.get("buffCooldown_" + i);
+                JsonValue actualCooldown = supplied.get("buffCooldown_" + i);
+                if (expectedCooldown == null || actualCooldown == null
+                        || !sameFloatValue(expectedCooldown, actualCooldown)) return false;
+            }
+
+            // QuickSlot is a process-local UI projection. The inventory bundles still prove
+            // every owned item, while item quickslotpos is normalized out of remote proof.
+            // Only compare the projection when both sides represent this device's local Hero.
+            if (compareProcessGlobalStatus) {
+                JsonValue currentQuickslots = current.get("quickslotsJson");
+                JsonValue suppliedQuickslots = supplied.get("quickslotsJson");
+                if (currentQuickslots != null || suppliedQuickslots != null) {
+                    if (currentQuickslots == null || suppliedQuickslots == null
+                            || !sameJsonTextProjection(currentQuickslots, suppliedQuickslots, true)) return false;
+                }
             }
             return true;
         } catch (RuntimeException malformed) {
             return false;
         }
+    }
+
+    private static boolean sameEncodedBundleValue(JsonValue left, JsonValue right) {
+        if (left == null || right == null || !left.isString() || !right.isString()) return false;
+        try {
+            JsonValue a = new JsonReader().parse(left.asString());
+            JsonValue b = new JsonReader().parse(right.asString());
+            return a != null && b != null && sameJsonProjectionValue(a, b, true);
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean sameJsonTextProjection(JsonValue left, JsonValue right, boolean normalizeRuntimeFields) {
+        if (left == null || right == null || !left.isString() || !right.isString()) return false;
+        try {
+            JsonValue a = new JsonReader().parse(left.asString());
+            JsonValue b = new JsonReader().parse(right.asString());
+            return a != null && b != null && sameJsonProjectionValue(a, b, normalizeRuntimeFields);
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    private static boolean sameExactValue(JsonValue left, JsonValue right) {
+        return left != null && right != null
+                && left.toJson(JsonWriter.OutputType.json).equals(right.toJson(JsonWriter.OutputType.json));
+    }
+
+    private static boolean sameFloatValue(JsonValue left, JsonValue right) {
+        return left != null && right != null && left.isNumber() && right.isNumber()
+                && Math.abs(left.asFloat() - right.asFloat()) <= 0.0001f;
+    }
+
+    private static boolean isRuntimeBundleField(String name) {
+        return "id".equals(name) || "time".equals(name) || "quickslotpos".equals(name);
+    }
+
+    private static boolean sameJsonProjectionValue(JsonValue left, JsonValue right, boolean normalizeRuntimeFields) {
+        if (left == null || right == null) return left == right;
+        if (left.isObject() || right.isObject()) {
+            if (!left.isObject() || !right.isObject()) return false;
+            int leftCount = 0, rightCount = 0;
+            for (JsonValue child = left.child; child != null; child = child.next) {
+                if (normalizeRuntimeFields && isRuntimeBundleField(child.name)) continue;
+                leftCount++;
+                JsonValue other = right.get(child.name);
+                if (other == null) return false;
+                if ("serializedBundle".equals(child.name) && child.isString() && other.isString()) {
+                    if (!sameEncodedBundleValue(child, other)) return false;
+                } else if (!sameJsonProjectionValue(child, other, normalizeRuntimeFields)) {
+                    return false;
+                }
+            }
+            for (JsonValue child = right.child; child != null; child = child.next) {
+                if (normalizeRuntimeFields && isRuntimeBundleField(child.name)) continue;
+                rightCount++;
+            }
+            return leftCount == rightCount;
+        }
+        if (left.isArray() || right.isArray()) {
+            if (!left.isArray() || !right.isArray() || left.size != right.size) return false;
+            JsonValue a = left.child, b = right.child;
+            while (a != null && b != null) {
+                if (!sameJsonProjectionValue(a, b, normalizeRuntimeFields)) return false;
+                a = a.next;
+                b = b.next;
+            }
+            return a == null && b == null;
+        }
+        if (left.isString() || right.isString()) return left.isString() && right.isString()
+                && left.asString().equals(right.asString());
+        if (left.isNumber() || right.isNumber()) return left.isNumber() && right.isNumber()
+                && Double.compare(left.asDouble(), right.asDouble()) == 0;
+        if (left.isBoolean() || right.isBoolean()) return left.isBoolean() && right.isBoolean()
+                && left.asBoolean() == right.asBoolean();
+        return left.isNull() && right.isNull();
     }
 
     private static String extractHeroStateJson(String levelJson) {

@@ -87,6 +87,15 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### Batch 4 guest Native Hero bootstrap - 2026-12-03 (partial; LAN gameplay remains gated)
+
+- The production `SPDNativeRoomAuthorityPort` now accepts a guest READY proof only for a connected member in the server-authored room roster and only when the proof class matches the member's selected class and the bounded Native Hero preflight succeeds. The host restores the guest into an isolated candidate `RemoteHero`, checks the restored Native projection against the supplied proof, then commits the candidate; an invalid candidate is cleaned up without replacing the current replica. Repeated proof cannot replace a verified remote Hero.
+- Room-state roster reconciliation creates only `RemotePlayer` metadata; it does not fabricate Hero Actors. Host snapshots omit guest rows until their Native Hero is authenticated and bootstrapped. A restored remote Hero is marked verified only after validation and proof round-trip.
+- Remote proof equivalence ignores process-local Actor IDs/times and item quickslot positions, plus the sending device's run-global potion/scroll knowledge and QuickSlot UI projection. It continues to compare owned item bundles/index/economy, combat statistics, Buff bundles/cooldowns, and Native class. Local-player proof continues to check its process-local status/QuickSlot fields.
+- Belongings restore is nested-safe and records the restoring Hero owner; Item restore can no longer let a guest replica overwrite the host's global `Dungeon.quickslot`.
+- Verification: complete Core suite 389/389 across 44 JUnit XML reports (0 failures/errors/skips); focused Native proof/authority/real Hero round-trip tests pass; `:android:assembleDebug` passes in the same Gradle invocation (49 tasks, 6 executed, 43 up-to-date). APK is 37,171,617 bytes, SHA-256 `3AC094D8324F6AC232CE8FD422BEE5DC8CAB92D84712C347EE32CEE4241AACFF`; v1/v2 signature verification passes. No device or two-client LAN test.
+- **Still OPEN:** authenticated typed Native gameplay command/commit and ordered event generation/delivery, guest runtime state convergence after the initial proof, secure reconnect/resume challenge-secret lifecycle, publisher handoff, in-match leave/disconnect, and two-device LAN acceptance. `HeroSelectScene` must keep the LAN gameplay-unavailable gate. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 stays user-led.
+
 ### Batch 3 local room authority foundation ` 2026-12-01 (partial architecture milestone; all gameplay phases retain their existing status)
 
 - A transport-independent command-port boundary, in-process local authority state machine, authenticated invitation/session primitives, bounded requestId replay protection, native-commit contracts, shared Java/Worker policy fixture and unified typed authority routing are implemented locally on the sole permitted branch. Parent HEAD at start: `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.
