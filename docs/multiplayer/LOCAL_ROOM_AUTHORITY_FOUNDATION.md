@@ -564,3 +564,17 @@ A separate invocation with --rerun-tasks failed before test execution in
 :core:test invocation then passed. Treat forced full recompilation/classpath as
 an outstanding Gradle verification issue, not as a failing test. The follow-up is
 test-only; Android APK evidence above remains current for production code.
+
+### Verification addendum - 2026-12-02 (lobby LEAVE replay contract)
+
+`LocalRoomAuthorityTest.lobbyGuestLeaveUsesNativeCleanupWithoutWorldTickOrEvent` now covers the real authority LEAVE path in the LOBBY state. It asserts the native port is called once with `inMatch=false`, no `EVENT_BATCH` or sequence increment occurs, only remaining room members receive `PLAYER_LEFT`, the departing peer is removed from the room projection, and the authenticated connection remains available for an idempotent request retry (without rerunning cleanup).
+
+The targeted `LocalRoomAuthorityTest` run passed 18/18. The resulting full JUnit XML set contains 42 reports / 378 tests / zero failures, errors or skips. Gradle's test-result finalization then failed to find its transient in-progress binary; a later retry could not initialize the FileLockContentionHandler because of a local bind collision. These are runner/reporting issues after or before test execution, not failed JUnit cases; preserve this caveat when citing the aggregate result. The Android Debug APK remains verified at 37,162,255 bytes, SHA-256 `88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02`.
+
+### Verification addendum - 2026-12-03 (real TCP/UDP transport integration)
+
+LANLocalRoomAuthoritySocketIntegrationTest now exercises the real LAN socket transport against LocalRoomAuthority: two guest TCP sockets complete the server SESSION handshake and out-of-band invitation challenge/proof/acceptance, send authenticated JOIN_ROOM frames, receive correlated ACKs and recipient-keyed signed ROOM_STATE, and demonstrate that a non-member cannot receive another member's roster. The test then sends an unsigned READY frame and verifies only that peer is removed while the host and second guest remain active. The UDP integration sends a real datagram from the announcer seam and checks that the bounded discovery receiver decodes the host advertisement.
+
+The complete normal :core:test invocation passed: 43 JUnit XML reports / 380 cases / zero failures, errors or skips. The new socket integration passed 2/2. Android Debug assembly also succeeded (46 actionable tasks: 1 executed, 45 up-to-date); APK size 37,162,255 bytes and SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
+
+This validates the loopback TCP/UDP socket seam, not cross-device Wi-Fi broadcast. It does not create Native gameplay events or prove snapshot restoration, RemoteHero materialization, publisher handoff, or in-match leave. Keep LAN Start disabled pending those Native gameplay phases and real two-device validation.

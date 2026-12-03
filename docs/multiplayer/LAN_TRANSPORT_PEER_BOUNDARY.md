@@ -324,3 +324,18 @@ tests executed because the compiler could not resolve a wide set of main-project
 classes. The ordinary complete :core:test run subsequently passed. Keep this as
 a forced Gradle recompilation/classpath issue. The added change is test-only; the
 previous Android APK still reflects the latest production sources.
+
+### Verification addendum - 2026-12-02 (lobby LEAVE authority contract)
+
+- Added a `LocalRoomAuthorityTest` contract regression for explicit non-publisher guest leave while still in the lobby. It proves the request invokes Native cleanup exactly once, no `EVENT_BATCH` is fabricated, the Native world sequence remains unchanged, remaining peers receive `PLAYER_LEFT`, and the authenticated TCP session remains valid only for cached idempotent leave replay.
+- `LocalRoomAuthorityTest`: 18/18. The complete JUnit output contains 42 reports / 378 test cases / 0 failures / 0 errors / 0 skipped. Gradle raised `NoSuchFileException` while aggregating a transient `in-progress-results` binary after writing all XML reports; a follow-up invocation could not start because `FileLockContentionHandler` hit a local `BindException`. All resulting XML reports contain no failed test cases.
+- Android `:android:assembleDebug`: BUILD SUCCESSFUL; 46 tasks (1 executed, 45 up-to-date). APK 37,162,255 bytes; SHA-256 `88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02`.
+- This adds lifecycle-contract coverage only. Authenticated Native gameplay actions/events, snapshot restore, publisher handoff and in-match leave remain open. Batch 4 stays OPEN; Batch 5 is not started.
+
+### Verification addendum - 2026-12-03 (live LAN socket integration)
+
+- Added LANLocalRoomAuthoritySocketIntegrationTest. The TCP integration runs a real loopback host listener with two guest sockets and exercises SESSION, challenge/proof/acceptance, authenticated JOIN_ROOM, request-correlated ACK, HMAC-protected recipient-bound ROOM_STATE, membership isolation, and rejection of a raw unsigned READY frame. The rejected connection is removed while the host and the other guest remain connected.
+- A second integration sends a real UDP datagram from the announcer through an injected loopback destination and verifies the live discovery receiver decodes its name, source address and TCP port. This exercises the wire codec and receiver, but does not replace a two-device Wi-Fi broadcast test.
+- Full normal :core:test: BUILD SUCCESSFUL; 43 XML reports / 380 tests / 0 failures / 0 errors / 0 skipped. The new socket integration passed 2/2.
+- Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (1 executed, 45 up-to-date). APK: 37,162,255 bytes; SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02.
+- This adds LAN transport integration evidence only. It does not activate authenticated Native gameplay, event/snapshot replication, RemoteHero restore, publisher handoff, or in-match leave. Batch 4 stays OPEN; LAN Start stays disabled; no physical-device/two-device test was run.
