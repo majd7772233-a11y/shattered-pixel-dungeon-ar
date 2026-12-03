@@ -441,3 +441,43 @@ ordered authoritative `EVENT_BATCH` generation and delivery, ongoing guest state
 Native publisher handoff, transactional in-match leave/disconnect and two-device acceptance
 remain OPEN. `HeroSelectScene` must keep the LAN gameplay-unavailable gate. Batch 4 and Phases
 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
+
+
+## 2026-12-03 - Current production wiring and Native gameplay execution audit
+
+This addendum supersedes earlier statements in this document that the local host authority or
+SetupScene wiring had no production callsite:
+
+- `MultiplayerSetupScene.startMultiplayerSession()` configures the production local LAN host
+  through `MultiplayerManager.configureLocalLanHost(...)` before starting the LAN server.
+- `MultiplayerManager.onConnected()` activates the local host by pinning the native seed,
+  installing `LocalRoomAuthorityCommandPort`, and issuing CREATE_ROOM through the authority.
+- Guest Setup consumes the out-of-band `LanRoomInvitation`; `WndMultiplayerLobby` creates and
+  copies a fresh one-use invitation containing the local host addresses and authority ticket.
+- The existing peer listener binds authenticated Sessions to host-generated connection IDs,
+  checks HMAC envelopes, and sends signed deliveries only to the exact recipient.
+
+The missing playable component is now precisely the Native gameplay execution path. SPD's
+`Hero.act()` is scoped to the singleton `Dungeon.hero`; `MultiplayerActionDispatcher` also
+resolves its actor from `Dungeon.hero`; `RemoteHero.act()` is intentionally passive and only
+spends `TICK`. `SPDNativeRoomAuthorityPort` has no guest-action commit method and no producer
+for committed gameplay `EVENT_BATCH` rows. Executing a RemoteHero by directly queuing its
+`HeroAction` would not invoke the same correct actor-scoped Native rules and can run validation
+against the host Hero. Swapping `Dungeon.hero` temporarily is not accepted as a shortcut because
+that global is used by combat, FOV, UI, item and actor paths.
+
+The client EVENT_BATCH consumer is already strict: maximum 128 rows, safe positive integer
+sequences, identical-only duplicate tolerance, contiguous new sequence range, envelope-tail
+match, supported event/action validation, rollback baseline before each event, and sequence
+commit only after Native reconciliation. Local authority correctly rejects client ACTION,
+LEVEL_DATA, LEVEL_READY, COMBAT_REQUEST, EVENT_BATCH, SNAPSHOT and ACTION_ACCEPTED today.
+Do not weaken these checks before an actual actor-scoped Native action commit exists.
+
+The next implementation boundary is an actor-scoped Native executor (first action family only),
+server-side precondition validation against the authenticated member and already-verified
+RemoteHero, actual Native execution and rollback, event-batch production with contiguous world
+sequences, per-session request idempotency, sender-only ACTION_ACCEPTED, recipient-bound
+EVENT_BATCH fan-out, and client reconciliation using the existing MessageRouter. The detailed
+acceptance gate and test matrix are in
+`docs/multiplayer/LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md`. LAN Start must remain disabled until
+that complete path passes.

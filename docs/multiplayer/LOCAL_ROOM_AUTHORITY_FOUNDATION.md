@@ -606,3 +606,29 @@ passed. No emulator/ADB, physical-device or two-client LAN run was performed.
 This does not close the Native gameplay action/event bridge, live remote-Hero gameplay convergence,
 secure reconnect/resume, publisher handoff, or in-match leave/disconnect. LAN Start stays blocked;
 Batch 4 remains OPEN.
+
+
+## Addendum - 2026-12-03 - production LAN host wiring now present; Native gameplay still absent
+
+The 2026-12-01 Batch 3/adapter snapshots above are historical. Their statements that no
+SetupScene callsite installs the local authority or that the production Native adapter is not
+wired have been superseded by the current source:
+
+- `MultiplayerSetupScene.startMultiplayerSession()` calls `configureLocalLanHost(...)` before
+  the host TCP server starts.
+- `MultiplayerManager.onConnected()` calls the local-host activation path, pins the Native seed,
+  installs `LocalRoomAuthorityCommandPort`, and creates the room through the in-process authority.
+- `WndMultiplayerLobby` exposes a host invitation-copy action; Guest Setup parses the invitation
+  and enters through the authenticated LAN peer listener.
+- `SPDNativeRoomAuthorityPort` now provides real lobby/world/READY/snapshot Native integration,
+  and guest Hero bootstrap is validated before the remote replica becomes authoritative.
+
+The remaining missing production contract is not transport setup; it is Native execution of a
+remote member's gameplay intent. The current `Hero.act()`/`MultiplayerActionDispatcher` path is
+bound to `Dungeon.hero`, while `RemoteHero.act()` deliberately remains passive. There is no
+`commitNativeAction`/equivalent method in `NativeRoomAuthorityPort`, and no local-authority Native
+producer for the existing ordered EVENT_BATCH consumer. Do not permit raw ACTION or trust a
+client-supplied post-action Hero state. See `docs/multiplayer/LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md`
+for the required actor-scoped execution, rollback, sequence/event, recipient delivery and test
+contract. Until it passes, local LAN gameplay and Start remain disabled; in-match leave and
+publisher handoff also remain fail-closed.

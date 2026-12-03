@@ -1,0 +1,128 @@
+# LAN Native Gameplay Execution Gate
+
+**Checkpoint:** 2026-12-03
+**Branch:** `multiplayer-framework-core-14118577486727081892`
+**Status:** Batch 4 OPEN ? authenticated room transport and guest Native Hero bootstrap exist; authoritative guest gameplay execution does not. Keep the LAN gameplay-unavailable gate enabled.
+
+## 1. Correct current integration state
+
+The production host/lobby wiring is present; older Batch 3 notes that say there is no SetupScene callsite are historical and superseded by the current source:
+
+- `scenes/MultiplayerSetupScene.startMultiplayerSession()` calls `MultiplayerManager.configureLocalLanHost(lan, playerId)` before `LANTransport.startServer(...)`. The host listener therefore exists before the TCP socket begins accepting peers.
+- `MultiplayerManager.onConnected()` activates the prepared LAN host: it selects/pins the Native Dungeon seed, installs `LocalRoomAuthorityCommandPort`, and creates the room through the in-process authority.
+- Guest Setup parses the out-of-band `LanRoomInvitation`, selects its endpoint, configures the one-use invitation ticket, then starts the LAN session.
+- `windows/WndMultiplayerLobby` exposes the host-only ?copy LAN invite? action. It calls `createLocalLanHostInvitationTicket()`, packages the ticket with local host addresses/port, and copies the invitation to the clipboard.
+- `LANLocalRoomAuthorityPeerListener` binds a host-generated socket connection ID to an authenticated `LocalRoomAuthority.Session`; it verifies HMAC-authenticated frames and sends recipient-bound signed deliveries. Worker-thread peer callbacks are dispatched to the game/render thread.
+- `SPDNativeRoomAuthorityPort` is the production adapter for the implemented Native lobby/readiness/snapshot boundary. It is not a gameplay action executor.
+
+Therefore, transport bootstrap, ticket sharing, authenticated guest membership, Native guest Hero bootstrap, and lobby UI are not the current missing seams. This is still not a playable LAN match.
+
+## 2. Why an authenticated ACTION frame is not enough
+
+The current SPD runtime exposes a single local-player execution context:
+
+1. `Hero.act()` marks multiplayer tracking active only when `this == Dungeon.hero`.
+2. The action dispatcher entry point and its validation/mutation helpers read `Dungeon.hero` directly rather than accepting the acting `Hero` as an argument.
+3. `RemoteHero.act()` intentionally overrides the base implementation and only spends `TICK`; it does not invoke Native `HeroAction` execution.
+4. Calling the base `Hero.act()` for a `RemoteHero` is not a safe shortcut. It would still enter global dungeon observation, UI/indicator and action-dispatch paths; the dispatcher would validate against the host's `Dungeon.hero`, and the base action path is not designed as an independent second player context.
+5. `LocalRoomAuthority.NativeRoomAuthorityPort` currently has lifecycle/readiness/snapshot/leave/publisher methods but no Native guest-action commit method. No production method accepts a guest intent, executes the actual SPD rule, and returns the committed world transition.
+
+A guest-supplied `heroStateJson`, `from`/`to`, action cost, item bundle, or event list cannot substitute for that missing execution. Those values are claims from an untrusted client. The authenticated HMAC proves which session sent a request; it does not make the requested gameplay outcome authoritative.
+
+Do not temporarily overwrite `Dungeon.hero` with a `RemoteHero` as a shortcut. That global is consumed by combat, action validation, observations, UI state, item/economy hooks and other Native code. The full call graph must be made actor-scoped and tested before any such execution is considered.
+
+## 3. Existing EVENT_BATCH consumer contract
+
+`MessageRouter.handleEventBatchMessage()` already provides the client-side ordered application boundary:
+
+- payload must be an array of at most 128 rows;
+- every row has a safe positive integer sequence;
+- duplicate sequence rows are tolerated only when byte-equivalent after JSON normalization;
+- new rows must form the complete contiguous range beginning at `lastAppliedSequence + 1`;
+- the envelope sequence must match the highest new row / batch tail;
+- supported event types and event-specific action payloads are validated before application;
+- each state-changing event is applied against a captured `WorldSnapshot` rollback baseline;
+- the applied-world watermark and manager sequence are committed only after successful Native reconciliation;
+- invalid, conflicting, missing or out-of-order rows request resynchronization rather than advancing sequence;
+- `EVENT_SKIPPED` may consume a valid sequence without changing world state.
+
+The consumer understands event families such as `PLAYER_MOVED`, `PLAYER_ATTACKED`, `PLAYER_DAMAGED`, `MOB_MOVED`, `MOB_ATTACKED`, `CHAR_DAMAGED`, `CHAR_DIED`, `PLAYER_REVIVED`, `HERO_BUFF_TICKED`, `NATIVE_WORLD_MUTATION`, `ITEM_PICKED_UP`, `CHEST_OPENED`, `LEVEL_TRANSITION`, `LEVEL_TRANSITION_ABORTED`, `MATCH_END` and `PLAYER_LEFT`.
+
+That is a consumer, not a producer. The local LAN authority currently rejects client `ACTION`, `LEVEL_DATA`, `LEVEL_READY`, `RESYNC`, `RECONNECT` and `COMBAT_REQUEST`, and rejects client-forged `EVENT_BATCH`, `SNAPSHOT`, `ACTION_ACCEPTED` and publisher-change messages. Preserve this boundary until a real Native transaction produces those outputs.
+
+## 4. Required architecture before accepting a guest action
+
+### 4.1 Actor-scoped Native execution
+
+Introduce a narrowly scoped execution context that identifies the authenticated room member and its already-bootstrapped `RemoteHero`, while retaining the one shared Native Dungeon/Level as the world. The executor must not resolve the acting player through `Dungeon.hero` implicitly.
+
+The first implementation should support one minimal Native action family only (movement is the candidate), and should execute the existing SPD rules rather than duplicating pathing, collision, traps, doors, plants, wells, speed, rooted/paralysis, cooldown or Mob AI rules in a second simulator. If the Native code cannot execute that action with a per-actor context, stop and extract the relevant engine routine into an actor-scoped API; do not emulate it in the multiplayer layer.
+
+### 4.2 Request contract and preconditions
+
+The authenticated command should contain only intent and concurrency preconditions, such as:
+
+- protocol version and unique request ID;
+- expected room seed and current world sequence;
+- a whitelisted Native action type;
+- minimal typed intent (for example destination cell for MOVE).
+
+The server binds player ID to the authenticated session. It resolves the `RemoteHero`, class, inventory and current state from its own room roster/Native world. It must ignore or reject client-supplied post-action Hero state, world deltas, event rows, cooldown/action-cost claims and item results.
+
+Require: connected member, verified Native bootstrap, alive Hero, matching seed/sequence, active supported mode, no transition/level lock, one outstanding action per player, and request-ID idempotency. A request against a stale world sequence must return a direct resync/rejection without Native mutation.
+
+### 4.3 Atomic Native commit and event production
+
+A production `NativeRoomAuthorityPort` action-commit method must:
+
+1. capture a complete rollback baseline for the authoritative Native world and acting RemoteHero;
+2. validate intent against current server-side Native state;
+3. execute the real SPD action and all native side effects on the game thread;
+4. capture the resulting Hero, inventory, Buff, Mob, heap, terrain, transition, cooldown and world state affected by that action;
+5. create server-authored event rows with contiguous sequence numbers starting at the previous sequence + 1;
+6. ensure the batch envelope sequence equals the final event sequence and that every event carries stable player/item/mob identifiers needed by clients;
+7. roll back the complete Native baseline if any validation, effect capture, event construction or commit step fails;
+8. commit request receipt, new world sequence, Native world state and event batch as one logical transaction.
+
+The authority then sends a correlated `ACTION_ACCEPTED` only to the requesting member and recipient-bound ordered `EVENT_BATCH` deliveries to every connected room member, including the local host. No null-recipient transport broadcast is permitted. Exact retries replay the original receipt without re-executing the Native action or re-broadcasting a second event batch.
+
+### 4.4 Client reconciliation and recovery
+
+Every peer, including the host-local view, must apply the same authoritative event stream. The existing `MessageRouter` rollback/sequence contract is the target; do not add a second EVENT_BATCH path through `RemotePlayerActionReceiver`. If an action produces a Native side effect that cannot be represented by a supported event, return a committed full snapshot or fail/roll back the action. Never advance the sequence without a representable commit.
+
+### 4.5 Acceptance before enabling Start
+
+Minimum automated coverage before the UI gate may change:
+
+- authentic guest can submit only the whitelisted typed intent; raw/forged ACTION, LEVEL_DATA, EVENT_BATCH and SNAPSHOT remain rejected;
+- identity is bound to the authenticated player and the bootstrapped RemoteHero, not HELLO or client JSON;
+- valid movement obeys Native pathing, collision, speed, rooted/paralysis, doors/traps/plants and Mob scheduling;
+- invalid/stale target, sequence mismatch, disconnected/dead/unverified player, unsupported action and replay leave the Native world unchanged;
+- exact retry is idempotent and conflicting request-ID reuse is rejected;
+- host and all guests apply each committed event exactly once, in contiguous order;
+- snapshot fallback restores the same world after a deliberately unsupported event effect;
+- rollback restores Hero/RemoteHero, Mobs, items, heaps, Buffs, Actor scheduler and sequence if event construction fails;
+- publisher loss/rebase, guest leave and match-end remain fail-closed until their Native transactions are implemented.
+
+Only after these tests, the existing in-game UI may expose Ready/Start for the specifically implemented action/mode scope. A successful socket, lobby or Hero bootstrap is not gameplay acceptance.
+
+## 5. Current safe behavior ? keep it
+
+- `MultiplayerActionDispatcher.shouldRejectUncommittedLocalLanAction(true)` remains true.
+- `RemoteHero.act()` remains passive until an actor-scoped Native executor exists.
+- `LocalRoomAuthority` continues rejecting legacy raw gameplay commands and client-forged authority output.
+- `HeroSelectScene` / lobby gameplay-unavailable gating remains active; `WndMultiplayerLobby` exposes only invitation copy and disabled LAN Start.
+- `EmbeddedMatchAuthority` is not a production fallback and must not be used to simulate gameplay.
+- Physical LAN, Wi-Fi and two-device validation remains deferred to the planned device phase.
+
+## 6. Evidence references
+
+- `scenes/MultiplayerSetupScene.java`: production host/guest LAN setup callsites.
+- `windows/WndMultiplayerLobby.java`: invitation copy and disabled LAN Start.
+- `MultiplayerManager.java`: host activation, `LocalRoomAuthorityCommandPort` installation and legacy gameplay transport gate.
+- `SPDNativeRoomAuthorityPort.java`: current production Native lobby/readiness/snapshot implementation; no Native action-commit method yet.
+- `actors/hero/Hero.java`: local `Dungeon.hero`-scoped action path.
+- `actors/hero/RemoteHero.java`: passive remote replica `act()` override.
+- `MultiplayerActionDispatcher.java`: reads `Dungeon.hero` instead of an explicit acting-hero context and rejects uncommitted local LAN actions.
+- `MessageRouter.java`: validated contiguous EVENT_BATCH consumer; no local authority batch producer exists yet.
+- `LocalRoomAuthorityTest.authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames`: regression proving gameplay output/legacy commands remain rejected before a Native commit implementation exists.

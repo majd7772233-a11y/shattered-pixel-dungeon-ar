@@ -1,6 +1,14 @@
 # Multiplayer Engineering Documentation
 
-## Current continuation checkpoint - 2026-12-01 - Batch 4 Native SPD adapter slice (partial; Phases 15/20 remain OPEN)
+## Current continuation checkpoint - 2026-12-03 - lobby resume committed; Native gameplay execution gate open
+
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; branch: `multiplayer-framework-core-14118577486727081892`. Current code parent `487ba2f7b2814e602b161ee463f73c6097abe0a5`; lobby-only resume implementation `f9cdd81dbed262cc604f4baa6c18bbe734c3649e`; continuation checkpoint `47a398e58d19be9ace4e264b9baa910a36080d82`. These are local commits; no push, PR, merge or deploy.
+- Production LAN host/guest wiring now exists: Setup installs the local host authority before TCP server start; host connection activates Native seed/command-port/room creation; Guest Setup parses `LanRoomInvitation`; `WndMultiplayerLobby` copies a one-use invitation with host addresses and authority ticket. The 2026-12-01 checkpoint below is historical and its ?no SetupScene/invite wiring? statement is superseded.
+- Authenticated lobby and guest Native Hero bootstrap are implemented. Lobby-only reconnect uses a fresh challenge and HMAC bound to stable player identity, with one-active-session enforcement, 24-hour disconnected token expiry, 60-second previous-token grace and secret zeroization. Guest token and authority hashes are process-memory only; app/host restart and in-match resume are unsupported.
+- Full Core verification: 392 tests / 44 JUnit reports / 0 failures/errors/skips; `:core:test :android:assembleDebug` BUILD SUCCESSFUL. Debug APK: 37,176,808 bytes; SHA-256 `B8FD17EEB6EA989297BEC254692CC9209ABB0E46468FCA6ACD6C464F2B53A272`; APK v1/v2 signatures verified. No ADB/emulator/Wi-Fi/two-device acceptance was run.
+- **Gameplay remains disabled:** `Hero.act()` and `MultiplayerActionDispatcher` use the singleton `Dungeon.hero`; `RemoteHero.act()` is passive. There is no actor-scoped Native action executor or production `NativeRoomAuthorityPort` action commit / EVENT_BATCH producer. `MessageRouter` already has the strict ordered/rollback EVENT_BATCH consumer. Preserve the LAN gameplay-unavailable/Start gate until the full Native producer path and tests pass. See `LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md`.
+
+## Historical checkpoint - 2026-12-01 - Batch 4 Native SPD adapter slice (superseded by 2026-12-03 audit)
 
 - Parent HEAD at this slice start: `bda3d98649fbbc7559bafeede0b84fcdccf53421` on `multiplayer-framework-core-14118577486727081892`. Batch 3 remains committed locally; the current Native adapter work is local/unpushed with no PR, merge or deployment.
 - Current local Native adapter commit: `489a2847e` (`Implement fail-closed SPD room authority adapter`); branch is ahead 36 and remains unpushed.
@@ -65,7 +73,8 @@ All engineering pages in this set are written in English for consistency with so
 22. PHASE20_C_ROOM_LOBBY.md - validated room-code submission, authoritative lobby presentation, localized states and final local test/build evidence.
 23. PHASE21_A_LOCALIZATION_RESPONSIVE_LAYOUT.md - EN/AR setup copy, Arabic-capable text rendering, LTR identifiers, responsive controls and local acceptance.
 24. PHASE21_B_VISUAL_NAVIGATION_ACCESSIBILITY.md - shared game-menu styling, portrait/landscape visual acceptance, Back/Leave lifecycle cleanup, tests and remaining acceptance gaps.
-25. LAN_TRANSPORT_PEER_BOUNDARY.md - partial Batch 4 TCP peer callbacks, host-generated connection identity, trust/thread boundaries, pre-world lifecycle constraint and remaining authentication/native integration.
+25. LAN_TRANSPORT_PEER_BOUNDARY.md - current production host/guest wiring, authenticated peer sessions, invitation/resume boundaries, pre-world lifecycle constraint and remaining Native gameplay integration.
+26. LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md - actor-scoped Native gameplay execution, authenticated action commits, ordered EVENT_BATCH production, rollback and acceptance gates before enabling LAN Start.
 
 ## Historical checkpoint — 2026-11-25 — Phase 18 closeout (superseded by the Phase 20-A continuation checkpoint above)
 
