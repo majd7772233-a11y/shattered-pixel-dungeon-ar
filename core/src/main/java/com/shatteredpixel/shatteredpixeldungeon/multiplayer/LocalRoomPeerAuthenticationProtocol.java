@@ -6,6 +6,7 @@ import com.badlogic.gdx.utils.JsonValue;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -26,14 +27,21 @@ public final class LocalRoomPeerAuthenticationProtocol {
     public static final class Proof {
         private final LocalRoomAuthority.InviteChallenge challenge;
         private final String proof;
+        private final String credentialType;
+        private final String resumePlayerId;
 
-        private Proof(LocalRoomAuthority.InviteChallenge challenge, String proof) {
+        private Proof(LocalRoomAuthority.InviteChallenge challenge, String proof,
+                      String credentialType, String resumePlayerId) {
             this.challenge = challenge;
             this.proof = proof;
+            this.credentialType = credentialType;
+            this.resumePlayerId = resumePlayerId;
         }
 
         public LocalRoomAuthority.InviteChallenge getChallenge() { return challenge; }
         public String getProof() { return proof; }
+        public boolean isResumeAuthentication() { return "RESUME".equals(credentialType); }
+        public String getResumePlayerId() { return resumePlayerId; }
     }
 
     public static NetworkMessage createChallengeMessage(
@@ -87,6 +95,26 @@ public final class LocalRoomPeerAuthenticationProtocol {
         return message;
     }
 
+    /** Builds a challenge-bound resume proof; the resume credential itself is never serialized. */
+    public static NetworkMessage createResumeProofMessage(
+            LocalRoomAuthority.InviteChallenge challenge, String resumeCredential,
+            String playerId, String guestTransportPlayerId) {
+        requireTransportPlayerId(guestTransportPlayerId);
+        if (challenge == null) throw new IllegalArgumentException("ROOM_CHALLENGE_REQUIRED");
+        String proof = LocalRoomAuthority.createResumeProof(resumeCredential, playerId, challenge);
+        Map<String, String> payload = new LinkedHashMap<>();
+        payload.put("authorityId", challenge.getAuthorityId());
+        payload.put("connectionId", challenge.getConnectionId());
+        payload.put("challengeId", challenge.getChallengeId());
+        payload.put("nonce", challenge.getNonce());
+        payload.put("credentialType", "RESUME");
+        payload.put("playerId", playerId);
+        payload.put("proof", proof);
+        NetworkMessage message = new NetworkMessage(MessageType.ROOM_AUTH_RESPONSE, toJson(payload));
+        message.senderId = guestTransportPlayerId;
+        return message;
+    }
+
     /** The transport adapter supplies both IDs from its actual accepted socket callback. */
     public static Proof parseProofMessage(NetworkMessage message, String actualConnectionId,
                                           String expectedTransportPlayerId) {
@@ -96,7 +124,22 @@ public final class LocalRoomPeerAuthenticationProtocol {
                 || actualConnectionId == null || actualConnectionId.trim().isEmpty()) return null;
         JsonValue payload = parseExactObject(message.payloadJson,
                 "authorityId", "connectionId", "challengeId", "nonce", "proof");
-        if (payload == null) return null;
+        String credentialType = "INVITATION";
+        String resumePlayerId = null;
+        if (payload == null) {
+            payload = parseExactObject(message.payloadJson,
+                    "authorityId", "connectionId", "challengeId", "nonce",
+                    "credentialType", "playerId", "proof");
+            if (payload == null) return null;
+            try {
+                if (!"RESUME".equals(payload.getString("credentialType"))) return null;
+                resumePlayerId = payload.getString("playerId");
+                if (resumePlayerId == null || !resumePlayerId.matches("[A-Za-z0-9._~-]{1,128}")) return null;
+                credentialType = "RESUME";
+            } catch (RuntimeException malformed) {
+                return null;
+            }
+        }
         try {
             LocalRoomAuthority.InviteChallenge challenge = LocalRoomAuthority.InviteChallenge.fromWire(
                     payload.getString("authorityId"),
@@ -107,7 +150,7 @@ public final class LocalRoomPeerAuthenticationProtocol {
             if (!actualConnectionId.equals(challenge.getConnectionId())
                     || proof == null || proof.length() < 40 || proof.length() > MAX_AUTH_TAG_LENGTH
                     || !proof.matches("[A-Za-z0-9_=-]+")) return null;
-            return new Proof(challenge, proof);
+            return new Proof(challenge, proof, credentialType, resumePlayerId);
         } catch (RuntimeException malformed) {
             return null;
         }
@@ -143,22 +186,46 @@ public final class LocalRoomPeerAuthenticationProtocol {
         return message;
     }
 
-    /**
-     * Verifies the host's proof with the invitation-derived session key before trusting the
-     * authority-assigned player ID. A forged or altered acceptance cannot establish guest identity.
-     */
+    /** Verifies the invitation-derived acceptance before trusting the authority-assigned ID. */
     public static String parseAcceptedMessage(NetworkMessage message,
                                               LocalRoomAuthority.InviteChallenge expectedChallenge,
                                               String expectedHostTransportPlayerId,
                                               String invitationTicket) {
-        if (!isControlEnvelope(message, MessageType.ROOM_AUTH_ACCEPTED)
-                || expectedChallenge == null || !isTransportPlayerId(expectedHostTransportPlayerId)
-                || !expectedHostTransportPlayerId.equals(message.senderId)
-                || invitationTicket == null || invitationTicket.length() < 40) return null;
-        JsonValue outerPayload = parseExactObject(message.payloadJson,
-                "messageJson", "authenticationTag");
-        if (outerPayload == null) return null;
+        if (expectedChallenge == null || invitationTicket == null || invitationTicket.length() < 40) return null;
+        byte[] sessionKey = LocalRoomAuthority.deriveInvitationSessionKey(invitationTicket, expectedChallenge);
+        return parseAcceptedWithSessionKey(message, expectedChallenge, expectedHostTransportPlayerId,
+                sessionKey, null);
+    }
+
+    /** Verifies a resume acceptance against the old credential and stable member identity. */
+    public static String parseResumeAcceptedMessage(NetworkMessage message,
+                                                    LocalRoomAuthority.InviteChallenge expectedChallenge,
+                                                    String expectedHostTransportPlayerId,
+                                                    String resumeCredential, String expectedPlayerId) {
+        if (expectedChallenge == null || resumeCredential == null || expectedPlayerId == null
+                || !expectedPlayerId.matches("[A-Za-z0-9._~-]{1,128}")) return null;
         try {
+            byte[] sessionKey = LocalRoomAuthority.deriveResumeSessionKey(
+                    resumeCredential, expectedPlayerId, expectedChallenge);
+            return parseAcceptedWithSessionKey(message, expectedChallenge, expectedHostTransportPlayerId,
+                    sessionKey, expectedPlayerId);
+        } catch (RuntimeException malformedCredential) {
+            return null;
+        }
+    }
+
+    private static String parseAcceptedWithSessionKey(NetworkMessage message,
+                                                       LocalRoomAuthority.InviteChallenge expectedChallenge,
+                                                       String expectedHostTransportPlayerId,
+                                                       byte[] sessionKey, String expectedPlayerId) {
+        if (sessionKey == null) return null;
+        try {
+            if (sessionKey.length < 32 || !isControlEnvelope(message, MessageType.ROOM_AUTH_ACCEPTED)
+                    || expectedChallenge == null || !isTransportPlayerId(expectedHostTransportPlayerId)
+                    || !expectedHostTransportPlayerId.equals(message.senderId)) return null;
+            JsonValue outerPayload = parseExactObject(message.payloadJson,
+                    "messageJson", "authenticationTag");
+            if (outerPayload == null) return null;
             String messageJson = outerPayload.getString("messageJson");
             String authenticationTag = outerPayload.getString("authenticationTag");
             if (messageJson == null || messageJson.length() > MAX_FRAME_JSON_LENGTH
@@ -169,11 +236,8 @@ public final class LocalRoomPeerAuthenticationProtocol {
             NetworkMessage signedAcceptance = NetworkMessage.parseJson(messageJson);
             if (!isControlEnvelope(signedAcceptance, MessageType.ROOM_AUTH_ACCEPTED)
                     || !expectedHostTransportPlayerId.equals(signedAcceptance.senderId)) return null;
-            String expectedTag = LocalRoomAuthority.createFrameAuthenticationTag(
-                    LocalRoomAuthority.deriveInvitationSessionKey(invitationTicket, expectedChallenge),
-                    signedAcceptance);
-            if (!MessageDigest.isEqual(
-                    expectedTag.getBytes(StandardCharsets.US_ASCII),
+            String expectedTag = LocalRoomAuthority.createFrameAuthenticationTag(sessionKey, signedAcceptance);
+            if (!MessageDigest.isEqual(expectedTag.getBytes(StandardCharsets.US_ASCII),
                     authenticationTag.getBytes(StandardCharsets.US_ASCII))) return null;
 
             JsonValue payload = parseExactObject(signedAcceptance.payloadJson,
@@ -183,10 +247,13 @@ public final class LocalRoomPeerAuthenticationProtocol {
             if (!expectedChallenge.getAuthorityId().equals(payload.getString("authorityId"))
                     || !expectedChallenge.getConnectionId().equals(payload.getString("connectionId"))
                     || !expectedChallenge.getChallengeId().equals(payload.getString("challengeId"))
-                    || playerId == null || !playerId.matches("[A-Za-z0-9._~-]{1,80}")) return null;
+                    || playerId == null || !playerId.matches("[A-Za-z0-9._~-]{1,128}")
+                    || (expectedPlayerId != null && !expectedPlayerId.equals(playerId))) return null;
             return playerId;
         } catch (RuntimeException malformed) {
             return null;
+        } finally {
+            Arrays.fill(sessionKey, (byte) 0);
         }
     }
 

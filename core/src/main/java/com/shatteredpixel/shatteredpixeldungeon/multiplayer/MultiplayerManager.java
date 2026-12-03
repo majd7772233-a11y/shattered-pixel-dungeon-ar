@@ -64,6 +64,10 @@ public class MultiplayerManager implements TransportCallback {
    private volatile RoomAuthorityCommandPort roomAuthorityCommandPort;
    /** Ticket is accepted out-of-band and is never copied into a NetworkMessage. */
    private volatile String localLanGuestInvitationTicket;
+   /** Memory-only lobby credential retained across an unexpected LAN transport loss. */
+   private volatile String localLanGuestResumeCredential;
+   private volatile String localLanGuestResumePlayerId;
+   private volatile boolean localLanClearResumeAfterLeave;
    /** The LAN HELLO identity remains stable even after the authority assigns a room player ID. */
    private volatile String localLanTransportPlayerId;
    private volatile LocalRoomPeerClientSession localLanPeerSession;
@@ -649,6 +653,35 @@ public class MultiplayerManager implements TransportCallback {
     * Supplies the one-use invitation ticket for the next LAN guest connection. Call before
     * startSession(); the manager transfers it into LocalRoomPeerClientSession on first challenge.
     */
+   /** Configures an explicit lobby-only reconnect using the last authority-issued member token. */
+   public synchronized void configureLocalLanGuestResumeCredential(String playerId, String credential) {
+      if (sessionState != SessionState.DISCONNECTED && sessionState != SessionState.FAILED) {
+         throw new IllegalStateException("SESSION_ALREADY_ACTIVE");
+      }
+      if (playerId == null || !playerId.matches("[A-Za-z0-9._~-]{1,128}")
+              || credential == null || !credential.matches("[A-Za-z0-9_-]{43}")) {
+         throw new IllegalArgumentException("ROOM_RESUME_CREDENTIAL_INVALID");
+      }
+      prepareLocalLanCoopMode();
+      localLanGuestInvitationTicket = null;
+      localLanGuestResumePlayerId = playerId;
+      localLanGuestResumeCredential = credential;
+   }
+
+   public synchronized String getLocalLanGuestResumePlayerId() {
+      return localLanGuestResumePlayerId;
+   }
+
+   public synchronized String getLocalLanGuestResumeCredential() {
+      return localLanGuestResumeCredential;
+   }
+
+   private synchronized void clearLocalLanGuestResumeCredential() {
+      localLanGuestResumeCredential = null;
+      localLanGuestResumePlayerId = null;
+      localLanClearResumeAfterLeave = false;
+   }
+
    /** The current LAN authority adapter implements Co-op only; never inherit a previous Internet mode. */
    private void prepareLocalLanCoopMode() {
       currentGameMode = new CoopMode();
@@ -662,6 +695,7 @@ public class MultiplayerManager implements TransportCallback {
          throw new IllegalArgumentException("ROOM_INVITATION_TICKET_INVALID");
       }
       prepareLocalLanCoopMode();
+      clearLocalLanGuestResumeCredential();
       localLanGuestInvitationTicket = invitationTicket;
    }
 
@@ -825,7 +859,10 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       this.localLanPeerSession = null;
       boolean localLanGuest = transport instanceof LANTransport && !createRoom;
       this.localLanTransportPlayerId = localLanGuest ? this.localPlayerId : null;
-      if (!localLanGuest) this.localLanGuestInvitationTicket = null;
+      if (!localLanGuest) {
+         this.localLanGuestInvitationTicket = null;
+         clearLocalLanGuestResumeCredential();
+      }
       this.sessionToken = null;
       this.initialSessionHandshakePending = false;
       this.reconnectHandshakePending = false;
@@ -936,6 +973,7 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       // A user-initiated session teardown is a voluntary room departure, not a recoverable disconnect.
       // Preserve protocol ordering by sending LEAVE before clearing pending CREATE/JOIN state or closing transport.
       leaveRoom();
+      clearLocalLanGuestResumeCredential();
       sessionGeneration++;
       cancelSessionHandshakeTimeout();
       cancelReconnectRetry();
@@ -1373,7 +1411,9 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       if (!this.roomMembership && !hasPendingRoomEntryOperation()) return false;
       RoomAuthorityCommandPort commandPort = this.roomAuthorityCommandPort;
       if (commandPort == null || !commandPort.isAvailable()) return false;
-      return this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
+      boolean sent = this.sendRoomLifecycleOperation(MessageType.LEAVE, "{}");
+      if (sent && localLanGuestResumeCredential != null) localLanClearResumeAfterLeave = true;
+      return sent;
    }
 
    /**
@@ -1440,7 +1480,29 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
             completed = true;
          }
       }
+      commitLocalLanResumeCredentialAfterJoin();
       if (completed) notifyRoomLobbyStateChanged();
+   }
+
+   private void commitLocalLanResumeCredentialAfterJoin() {
+      LocalRoomPeerClientSession peerSession = localLanPeerSession;
+      String playerId = localPlayerId;
+      if (peerSession == null || playerId == null || !roomMembership
+              || !peerSession.isAuthenticated()) return;
+      boolean confirmedMember = false;
+      for (RoomMemberInfo member : RoomLobbyState.getMembers()) {
+         if (member != null && member.isConnected() && playerId.equals(member.getPlayerId())) {
+            confirmedMember = true;
+            break;
+         }
+      }
+      if (!confirmedMember || !peerSession.commitResumeCredential()) return;
+      String rotated = peerSession.getResumeCredential();
+      if (rotated != null && rotated.matches("[A-Za-z0-9_-]{43}")) {
+         localLanGuestResumePlayerId = playerId;
+         localLanGuestResumeCredential = rotated;
+         localLanClearResumeAfterLeave = false;
+      }
    }
 
    public void markWorldSynchronized() {
@@ -1617,6 +1679,7 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
 
             if ((closed != null && closed.isBoolean() && closed.asBoolean())
                     || "CLOSED".equals(this.roomStatus)) {
+               clearLocalLanGuestResumeCredential();
                this.sessionState = MultiplayerManager.SessionState.FAILED;
                this.roomLifecycleError = "ROOM_CLOSED";
             } else if ("ENDED".equals(this.roomStatus)) {
@@ -1651,6 +1714,9 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
                this.sessionState = MultiplayerManager.SessionState.WORLD_SYNCED;
             } else {
                this.sessionState = MultiplayerManager.SessionState.ROOM_JOINED;
+            }
+            if (localLanClearResumeAfterLeave && !this.roomMembership) {
+               clearLocalLanGuestResumeCredential();
             }
             if (this.roomMembership) {
                completePendingRoomHeroClassSelectionsAfterRoomState();
@@ -2541,8 +2607,11 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
       }
 
       if (message.messageType == MessageType.ROOM_AUTH_CHALLENGE) {
-         if (localLanPeerSession != null || localLanGuestInvitationTicket == null) {
-            failInitialSession(localLanGuestInvitationTicket == null
+         boolean invitationAvailable = localLanGuestInvitationTicket != null;
+         boolean resumeAvailable = localLanGuestResumeCredential != null
+                 && localLanGuestResumePlayerId != null;
+         if (localLanPeerSession != null || (!invitationAvailable && !resumeAvailable)) {
+            failInitialSession((!invitationAvailable && !resumeAvailable)
                     ? "LOCAL_ROOM_INVITATION_REQUIRED" : "LOCAL_ROOM_UNEXPECTED_CHALLENGE");
             return true;
          }
@@ -2552,9 +2621,13 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
             return true;
          }
          try {
-            LocalRoomPeerClientSession peerSession = new LocalRoomPeerClientSession(
-                    expectedHostTransportId, localLanTransportPlayerId, localLanGuestInvitationTicket);
-            localLanGuestInvitationTicket = null;
+            LocalRoomPeerClientSession peerSession = invitationAvailable
+                    ? new LocalRoomPeerClientSession(expectedHostTransportId,
+                            localLanTransportPlayerId, localLanGuestInvitationTicket)
+                    : new LocalRoomPeerClientSession(expectedHostTransportId,
+                            localLanTransportPlayerId, localLanGuestResumePlayerId,
+                            localLanGuestResumeCredential);
+            if (invitationAvailable) localLanGuestInvitationTicket = null;
             NetworkMessage proof = peerSession.respondToChallenge(message);
             if (proof == null) {
                peerSession.close();

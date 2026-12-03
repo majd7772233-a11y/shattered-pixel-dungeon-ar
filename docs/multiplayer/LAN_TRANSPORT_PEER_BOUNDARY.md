@@ -380,3 +380,64 @@ action handling, typed Native action commits, ordered event generation/applicati
 ongoing guest state convergence, secure reconnect resume, publisher handoff, or transactional
 in-match leave. LAN Start must remain disabled and `lan_gameplay_unavailable` must remain visible
 until those paths are complete and verified. Batch 4 remains OPEN.
+
+
+## 2026-12-03 - Lobby-only LAN resume credential rotation (local implementation; Batch 4 remains OPEN)
+
+The authenticated LAN guest session now derives a separate opaque resume credential from the
+fresh invitation-authenticated session key. The credential is never sent to the host transport.
+The first credential becomes eligible for use only after the authority accepts `JOIN_ROOM` and
+the guest receives an authenticated `ROOM_STATE` that confirms its connected roster membership.
+The authority stores only the SHA-256 hash of the credential.
+
+On an unexpected socket loss, the guest may reconnect using the same authority-assigned player
+ID and a fresh host-generated challenge. The proof is an HMAC bound to that stable member ID and
+the complete fresh challenge transcript (authority, connection, challenge ID and nonce). The host
+checks the proof against the disconnected member's current credential hash, rejects an already
+connected member or second active socket, and derives a new session key. The rotated credential
+is not committed by the authority until the returning session's `JOIN_ROOM` succeeds; the guest
+replaces its locally retained credential only after the subsequent authenticated roster state
+confirms membership. This keeps a lost JOIN/ROOM_STATE acknowledgement recoverable without
+making the credential reusable indefinitely.
+
+Resume is deliberately lobby-only. It requires an existing disconnected member, an open room,
+`gameStatus == LOBBY` and `roomStatus == LOBBY`; a running/suspended/ended match is rejected and
+must not be resumed through this path. The challenge expires after 30 seconds. A disconnected
+member's current resume credential expires after 24 hours. After a successful rotation, the
+previous credential is accepted for only 60 seconds to recover a lost membership-state
+acknowledgement. A new successful JOIN replaces the previous grace credential. The authority drops the
+session-side pending credential and the used-token copy immediately after retaining the member
+hash and independent grace copy; the old current hash is zeroed after its grace copy is secured.
+Voluntary `LEAVE` clears the guest's locally retained credential after an authenticated roster
+state confirms removal; a closed room also clears it. Transient session keys, pending credentials
+and proof derivation buffers are zeroed on teardown where represented as mutable byte/char arrays.
+
+**Persistence boundary:** the guest credential is retained by `MultiplayerManager` in process
+memory only. It is not written to disk/Android preferences, and the authority's member hashes
+are in the in-memory `LocalRoomAuthority`. This slice therefore handles an unexpected LAN socket
+reconnect while the guest app and host authority remain alive; it does not claim recovery after
+an app/process restart or host-authority restart. A future durable credential store would require
+an explicit protected-storage and revocation policy before it is enabled.
+
+The local regressions cover invitation-to-resume transcript continuity, stable player identity,
+credential non-disclosure, fresh challenge binding, one-active-session enforcement, replay
+rejection, rotation only after JOIN, 60-second previous-token grace, 24-hour disconnected-token
+expiry, manager cache commit on authenticated roster confirmation, explicit-leave erasure, and
+a real peer-listener reconnect across two socket identities.
+
+**Verification - 2026-12-03:**
+- Full Core suite: **392 tests / 44 JUnit XML reports / 0 failures / 0 errors / 0 skipped**.
+- `:core:test :android:assembleDebug`: **BUILD SUCCESSFUL**, 49 actionable tasks (7 executed,
+  42 up-to-date); `git diff --check` passes with only expected Windows LF/CRLF notices.
+- Debug APK: `android/build/outputs/apk/debug/android-debug.apk`, **37,176,808 bytes**;
+  SHA-256 `B8FD17EEB6EA989297BEC254692CC9209ABB0E46468FCA6ACD6C464F2B53A272`.
+  `apksigner verify` confirms v1 and v2 signatures; Android Debug certificate SHA-256 is
+  `5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1`.
+- No ADB, emulator, physical device, Wi-Fi or two-device LAN test was run. No Worker deploy,
+  push, PR or merge was performed.
+
+This does not complete LAN gameplay. The authenticated typed Native action/commit bridge,
+ordered authoritative `EVENT_BATCH` generation and delivery, ongoing guest state convergence,
+Native publisher handoff, transactional in-match leave/disconnect and two-device acceptance
+remain OPEN. `HeroSelectScene` must keep the LAN gameplay-unavailable gate. Batch 4 and Phases
+15/16/20/21/22 remain OPEN; Phase 23 remains user-led.

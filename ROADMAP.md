@@ -87,6 +87,15 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-03 - Batch 4 lobby-only LAN resume credential rotation (PARTIAL; gameplay remains gated)
+
+- A guest authenticated with a one-use invitation derives an opaque resume credential from the authenticated session key. The credential itself is never transmitted; the authority stores only its SHA-256 hash. The Manager retains the guest token only after a signed `ROOM_STATE` confirms that the authority-assigned identity is a connected roster member.
+- A returning guest proves possession with a fresh challenge-bound HMAC over the stable player ID and the host-generated authority/connection/challenge/nonce transcript. The host accepts only a known disconnected member in an open `LOBBY`, and rejects a concurrent active socket. Successful `JOIN_ROOM` rotates the host-side hash; the guest commits its new token only after the authenticated roster projection. A previous token remains valid for 60 seconds after rotation solely to tolerate a lost JOIN/ROOM_STATE acknowledgement.
+- Resume challenges are bounded to 30 seconds; a disconnected current credential expires after 24 hours. Explicit guest LEAVE clears the locally retained token after authenticated roster removal; room closure clears it immediately. Mutable temporary key buffers are wiped on teardown/derivation completion.
+- **Durability limit:** the guest token is held in process memory only, and authority credential hashes are in-memory. This slice handles socket reconnect while both the guest app and host authority remain alive. App restart, host restart, and in-match resume are not supported by this path.
+- Final verification: 392 Core tests across 44 XML reports, zero failures/errors/skips; combined `:core:test :android:assembleDebug` BUILD SUCCESSFUL (49 tasks, 7 executed, 42 up-to-date); APK 37,176,808 bytes, SHA-256 `B8FD17EEB6EA989297BEC254692CC9209ABB0E46468FCA6ACD6C464F2B53A272`; APK v1/v2 signatures verified. No device/ADB/Wi-Fi/two-device test was performed.
+- **Still OPEN:** authenticated typed Native gameplay action/commit and ordered event generation/delivery, ongoing guest state convergence, publisher handoff, transactional in-match leave/disconnect, durable reconnect across process restart, and two-device LAN acceptance. `HeroSelectScene` must keep the LAN gameplay-unavailable gate. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
+
 ### Batch 4 guest Native Hero bootstrap - 2026-12-03 (partial; LAN gameplay remains gated)
 
 - The production `SPDNativeRoomAuthorityPort` now accepts a guest READY proof only for a connected member in the server-authored room roster and only when the proof class matches the member's selected class and the bounded Native Hero preflight succeeds. The host restores the guest into an isolated candidate `RemoteHero`, checks the restored Native projection against the supplied proof, then commits the candidate; an invalid candidate is cleaned up without replacing the current replica. Repeated proof cannot replace a verified remote Hero.

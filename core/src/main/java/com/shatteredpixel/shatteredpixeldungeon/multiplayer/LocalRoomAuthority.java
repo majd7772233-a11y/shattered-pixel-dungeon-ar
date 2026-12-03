@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Iterator;
@@ -28,10 +29,18 @@ import java.util.UUID;
  * with Session.getIntegrityKey() before dispatching commands.
  */
 public final class LocalRoomAuthority {
+    interface TimeSource {
+        long nowMillis();
+    }
+
+    private static final TimeSource SYSTEM_TIME = System::currentTimeMillis;
     private static final int MAX_INVITATIONS = 64;
     private static final int MAX_CHALLENGES = 64;
     private static final long INVITE_TTL_MS = 300000L;
     private static final long CHALLENGE_TTL_MS = 30000L;
+    private static final long RESUME_PREVIOUS_SECRET_TTL_MS = 60000L;
+    /** A disconnected lobby member can resume for up to 24 hours while this authority lives. */
+    private static final long RESUME_CREDENTIAL_TTL_MS = 24L * 60L * 60L * 1000L;
     private static final long MAX_SAFE_INTEGER = 9007199254740991L;
     private static final int MAX_CACHED_REQUESTS_PER_SESSION = 256;
 
@@ -67,22 +76,55 @@ public final class LocalRoomAuthority {
         private final String playerId;
         private final Role role;
         private final byte[] integrityKey;
+        private final byte[] pendingResumeSecret;
+        private final byte[] resumeSecretHashUsed;
+        private final boolean resumeAuthentication;
+        private boolean transientSecretsCleared;
+        private boolean pendingResumeMaterialCleared;
         private final LinkedHashMap<String, CachedRequest> processedRequests = new LinkedHashMap<>();
         private boolean roomDepartureCommitted;
+        private boolean roomJoined;
 
         private Session(String authorityId, String connectionId, String playerId,
                         Role role, byte[] integrityKey) {
+            this(authorityId, connectionId, playerId, role, integrityKey, null, null, false);
+        }
+
+        private Session(String authorityId, String connectionId, String playerId,
+                        Role role, byte[] integrityKey, byte[] pendingResumeSecret,
+                        byte[] resumeSecretHashUsed, boolean resumeAuthentication) {
             this.authorityId = authorityId;
             this.connectionId = connectionId;
             this.playerId = playerId;
             this.role = role;
             this.integrityKey = integrityKey.clone();
+            this.pendingResumeSecret = pendingResumeSecret == null ? null : pendingResumeSecret.clone();
+            this.resumeSecretHashUsed = resumeSecretHashUsed == null ? null : resumeSecretHashUsed.clone();
+            this.resumeAuthentication = resumeAuthentication;
         }
 
         public String getPlayerId() { return playerId; }
         public String getConnectionId() { return connectionId; }
         public Role getRole() { return role; }
         public byte[] getIntegrityKey() { return integrityKey.clone(); }
+        public boolean isResumeAuthentication() { return resumeAuthentication; }
+        /** New opaque token derived from this challenge; it is never transmitted. */
+        public String getPendingResumeCredential() {
+            return transientSecretsCleared || pendingResumeMaterialCleared || pendingResumeSecret == null
+                    ? null : Base64.getUrlEncoder().withoutPadding().encodeToString(pendingResumeSecret);
+        }
+        private void clearPendingResumeMaterial() {
+            if (pendingResumeMaterialCleared) return;
+            if (pendingResumeSecret != null) Arrays.fill(pendingResumeSecret, (byte) 0);
+            if (resumeSecretHashUsed != null) Arrays.fill(resumeSecretHashUsed, (byte) 0);
+            pendingResumeMaterialCleared = true;
+        }
+        private void clearTransientSecrets() {
+            if (transientSecretsCleared) return;
+            clearPendingResumeMaterial();
+            Arrays.fill(integrityKey, (byte) 0);
+            transientSecretsCleared = true;
+        }
     }
 
     public static final class InviteChallenge {
@@ -313,6 +355,10 @@ public final class LocalRoomAuthority {
 
     private static final class Member {
         final String playerId;
+        byte[] resumeSecretHash;
+        byte[] previousResumeSecretHash;
+        long resumeSecretExpiresAt;
+        long previousResumeSecretExpiresAt;
         boolean connected = true;
         boolean ready;
         long readySeed = Long.MIN_VALUE;
@@ -331,11 +377,21 @@ public final class LocalRoomAuthority {
             readySeed = Long.MIN_VALUE;
             readySequence = Long.MIN_VALUE;
         }
+
+        void clearResumeSecrets() {
+            if (resumeSecretHash != null) Arrays.fill(resumeSecretHash, (byte) 0);
+            if (previousResumeSecretHash != null) Arrays.fill(previousResumeSecretHash, (byte) 0);
+            resumeSecretHash = null;
+            previousResumeSecretHash = null;
+            resumeSecretExpiresAt = 0L;
+            previousResumeSecretExpiresAt = 0L;
+        }
     }
 
     private final String authorityId = UUID.randomUUID().toString();
     private final SecureRandom random = new SecureRandom();
     private final NativeRoomAuthorityPort nativePort;
+    private final TimeSource timeSource;
     private final Map<String, Session> sessionsByConnection = new LinkedHashMap<>();
     private final Map<String, Invitation> invitationsByHash = new LinkedHashMap<>();
     private final Map<String, PendingChallenge> challengesById = new LinkedHashMap<>();
@@ -352,10 +408,17 @@ public final class LocalRoomAuthority {
 
     public LocalRoomAuthority(String hostPlayerId, String hostConnectionId,
                               NativeRoomAuthorityPort nativePort) {
+        this(hostPlayerId, hostConnectionId, nativePort, SYSTEM_TIME);
+    }
+
+    LocalRoomAuthority(String hostPlayerId, String hostConnectionId,
+                       NativeRoomAuthorityPort nativePort, TimeSource timeSource) {
         requireIdentifier(hostPlayerId, "LOCAL_HOST_PLAYER_ID_INVALID");
         requireIdentifier(hostConnectionId, "LOCAL_HOST_CONNECTION_REQUIRED");
         if (nativePort == null) throw new IllegalArgumentException("NATIVE_AUTHORITY_REQUIRED");
+        if (timeSource == null) throw new IllegalArgumentException("TIME_SOURCE_REQUIRED");
         this.nativePort = nativePort;
+        this.timeSource = timeSource;
         hostSession = new Session(authorityId, hostConnectionId, hostPlayerId,
                 Role.HOST, randomBytes(32));
         sessionsByConnection.put(hostConnectionId, hostSession);
@@ -375,7 +438,7 @@ public final class LocalRoomAuthority {
         String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes(32));
         byte[] secretHash = sha256(ticket.getBytes(StandardCharsets.UTF_8));
         invitationsByHash.put(base64(secretHash),
-                new Invitation(secretHash, System.currentTimeMillis() + INVITE_TTL_MS));
+                new Invitation(secretHash, timeSource.nowMillis() + INVITE_TTL_MS));
         return ticket;
     }
 
@@ -398,7 +461,7 @@ public final class LocalRoomAuthority {
             }
         }
         challengesById.put(challengeId, new PendingChallenge(challenge,
-                System.currentTimeMillis() + CHALLENGE_TTL_MS));
+                timeSource.nowMillis() + CHALLENGE_TTL_MS));
         return challenge;
     }
 
@@ -425,9 +488,54 @@ public final class LocalRoomAuthority {
             throw new IllegalArgumentException("ROOM_INVITATION_PROOF_INVALID");
         }
         byte[] secretHash = sha256(ticket.getBytes(StandardCharsets.UTF_8));
-        return hmac(secretHash, ("SPD-LOCAL-ROOM-SESSION\n"
-                + new String(challengeContext(challenge), StandardCharsets.UTF_8))
-                .getBytes(StandardCharsets.UTF_8));
+        try {
+            return hmac(secretHash, ("SPD-LOCAL-ROOM-SESSION\n"
+                    + new String(challengeContext(challenge), StandardCharsets.UTF_8))
+                    .getBytes(StandardCharsets.UTF_8));
+        } finally {
+            Arrays.fill(secretHash, (byte) 0);
+        }
+    }
+
+    /** Guest-side proof for a persisted member credential; the credential itself never goes on wire. */
+    public static String createResumeProof(String credential, String playerId, InviteChallenge challenge) {
+        if (!isResumeCredential(credential) || !isPlayerId(playerId) || challenge == null) {
+            throw new IllegalArgumentException("ROOM_RESUME_PROOF_INVALID");
+        }
+        byte[] secretHash = sha256(credential.getBytes(StandardCharsets.UTF_8));
+        try {
+            return base64(hmac(secretHash, resumeProofContext(playerId, challenge)));
+        } finally {
+            Arrays.fill(secretHash, (byte) 0);
+        }
+    }
+
+    /** Guest-side session-key derivation for the resume authentication transcript. */
+    public static byte[] deriveResumeSessionKey(
+            String credential, String playerId, InviteChallenge challenge) {
+        if (!isResumeCredential(credential) || !isPlayerId(playerId) || challenge == null) {
+            throw new IllegalArgumentException("ROOM_RESUME_PROOF_INVALID");
+        }
+        byte[] secretHash = sha256(credential.getBytes(StandardCharsets.UTF_8));
+        try {
+            return hmac(secretHash, resumeSessionContext(playerId, challenge));
+        } finally {
+            Arrays.fill(secretHash, (byte) 0);
+        }
+    }
+
+    /** Guest-side rotation derives the next credential from the fresh authenticated transcript. */
+    public static String derivePendingResumeCredential(
+            byte[] sessionKey, String playerId, InviteChallenge challenge) {
+        if (sessionKey == null || sessionKey.length < 32 || !isPlayerId(playerId) || challenge == null) {
+            throw new IllegalArgumentException("ROOM_RESUME_CREDENTIAL_DERIVATION_INVALID");
+        }
+        byte[] nextCredential = hmac(sessionKey, resumeCredentialContext(playerId, challenge));
+        try {
+            return base64(nextCredential);
+        } finally {
+            Arrays.fill(nextCredential, (byte) 0);
+        }
     }
 
     /** Verifies a fresh challenge, consumes the one-use ticket and assigns an authority-owned ID. */
@@ -464,8 +572,95 @@ public final class LocalRoomAuthority {
         byte[] frameKey = hmac(matchedSecret,
                 ("SPD-LOCAL-ROOM-SESSION\n" + new String(context, StandardCharsets.UTF_8))
                         .getBytes(StandardCharsets.UTF_8));
-        Session session = new Session(authorityId, supplied.connectionId,
-                assignedPlayerId, Role.GUEST, frameKey);
+        byte[] pendingResumeSecret = hmac(frameKey, resumeCredentialContext(assignedPlayerId, supplied));
+        Session session;
+        try {
+            session = new Session(authorityId, supplied.connectionId,
+                    assignedPlayerId, Role.GUEST, frameKey, pendingResumeSecret, null, false);
+        } finally {
+            Arrays.fill(frameKey, (byte) 0);
+            Arrays.fill(pendingResumeSecret, (byte) 0);
+            Arrays.fill(matchedSecret, (byte) 0);
+        }
+        sessionsByConnection.put(session.connectionId, session);
+        return session;
+    }
+
+    /**
+     * Authenticates a returning room member. Resumption is intentionally limited to the lobby:
+     * in-match resume requires a validated Native world restore and remains unavailable.
+     * The member's saved hash is not rotated until JOIN_ROOM commits on this connection.
+     */
+    public synchronized Session authenticateResumePeer(
+            InviteChallenge supplied, String playerId, String proof) {
+        if (supplied == null || !isPlayerId(playerId) || proof == null) return null;
+        if (!proof.matches("[A-Za-z0-9_-]{43}")) {
+            challengesById.remove(supplied.challengeId);
+            return null;
+        }
+        purgeExpiredCredentials();
+        PendingChallenge pending = challengesById.get(supplied.challengeId);
+        if (pending == null || !sameChallenge(pending.challenge, supplied)
+                || sessionsByConnection.containsKey(supplied.connectionId)) return null;
+
+        Member member = members.get(playerId);
+        if (member == null || member.connected || member.resumeSecretHash == null
+                || !roomCreated || roomClosed || !"LOBBY".equals(gameStatus)
+                || !"LOBBY".equals(storedRoomStatus)) {
+            challengesById.remove(supplied.challengeId);
+            return null;
+        }
+        for (Session active : sessionsByConnection.values()) {
+            if (playerId.equals(active.playerId)) {
+                challengesById.remove(supplied.challengeId);
+                return null;
+            }
+        }
+
+        byte[] response;
+        try {
+            response = Base64.getUrlDecoder().decode(proof);
+        } catch (IllegalArgumentException malformed) {
+            challengesById.remove(supplied.challengeId);
+            return null;
+        }
+        byte[] context = resumeProofContext(playerId, supplied);
+        long now = timeSource.nowMillis();
+        byte[] matchedSecretHash = member.resumeSecretHash;
+        boolean matched = false;
+        if (matchedSecretHash != null
+                && (member.resumeSecretExpiresAt <= 0L || now <= member.resumeSecretExpiresAt)) {
+            byte[] expected = hmac(matchedSecretHash, context);
+            try {
+                matched = MessageDigest.isEqual(expected, response);
+            } finally {
+                Arrays.fill(expected, (byte) 0);
+            }
+        }
+        if (!matched && member.previousResumeSecretHash != null
+                && now <= member.previousResumeSecretExpiresAt) {
+            matchedSecretHash = member.previousResumeSecretHash;
+            byte[] expected = hmac(matchedSecretHash, context);
+            try {
+                matched = MessageDigest.isEqual(expected, response);
+            } finally {
+                Arrays.fill(expected, (byte) 0);
+            }
+        }
+        challengesById.remove(supplied.challengeId);
+        if (!matched) return null;
+
+        byte[] frameKey = hmac(matchedSecretHash, resumeSessionContext(playerId, supplied));
+        byte[] nextCredential = hmac(frameKey, resumeCredentialContext(playerId, supplied));
+        Session session;
+        try {
+            session = new Session(authorityId, supplied.connectionId,
+                    playerId, Role.GUEST, frameKey, nextCredential, matchedSecretHash, true);
+        } finally {
+            Arrays.fill(frameKey, (byte) 0);
+            Arrays.fill(nextCredential, (byte) 0);
+            Arrays.fill(response, (byte) 0);
+        }
         sessionsByConnection.put(session.connectionId, session);
         return session;
     }
@@ -608,13 +803,17 @@ public final class LocalRoomAuthority {
             sessionsByConnection.clear();
             invitationsByHash.clear();
             challengesById.clear();
+            principal.clearTransientSecrets();
             return accepted(deliveries);
         }
 
         Member member = members.get(principal.playerId);
+        principal.clearTransientSecrets();
         if (member == null) return emptyResult(true, null);
         member.connected = false;
         member.clearReady();
+        member.resumeSecretExpiresAt = member.resumeSecretHash == null ? 0L
+                : timeSource.nowMillis() + RESUME_CREDENTIAL_TTL_MS;
         WorldState world = currentWorld();
         if (world == null) return rejected(null, null, "NATIVE_AUTHORITY_UNAVAILABLE");
 
@@ -762,21 +961,56 @@ public final class LocalRoomAuthority {
         if (roomClosed || !"LOBBY".equals(gameStatus) || !"LOBBY".equals(storedRoomStatus)) {
             return rejected(command, principal.playerId, roomClosed ? "ROOM_CLOSED" : "ROOM_NOT_JOINABLE");
         }
-        if (members.containsKey(principal.playerId)) {
+        Member existing = members.get(principal.playerId);
+        if (existing != null && existing.connected && principal.roomJoined) {
             List<Delivery> repeated = new ArrayList<>();
             addDirect(repeated, principal.playerId, acknowledgement(command, "JOIN_ROOM"));
             appendDirectRoomState(repeated, principal.playerId, "ALREADY_MEMBER");
             return accepted(repeated);
         }
+        if (existing != null && (!principal.resumeAuthentication || existing.connected)) {
+            return rejected(command, principal.playerId, "ROOM_MEMBER_ALREADY_CONNECTED");
+        }
+        if (existing == null && principal.resumeAuthentication) {
+            return rejected(command, principal.playerId, "ROOM_RESUME_MEMBER_NOT_FOUND");
+        }
+        if (principal.pendingResumeSecret == null || principal.pendingResumeSecret.length != 32) {
+            return rejected(command, principal.playerId, "ROOM_RESUME_CREDENTIAL_UNAVAILABLE");
+        }
         RoomAuthorityRules.ModeRules rules = RoomAuthorityRules.forMode(gameMode);
         if (rules == null) return rejected(command, principal.playerId, "UNSUPPORTED_GAME_MODE");
-        if (members.size() >= rules.getMaxPlayers()) return rejected(command, principal.playerId, "ROOM_FULL");
-        members.put(principal.playerId, new Member(principal.playerId));
-        WorldState world = currentWorld();
-        if (world == null) {
-            members.remove(principal.playerId);
-            return rejected(command, principal.playerId, "NATIVE_AUTHORITY_UNAVAILABLE");
+        if (existing == null && members.size() >= rules.getMaxPlayers()) {
+            return rejected(command, principal.playerId, "ROOM_FULL");
         }
+        WorldState world = currentWorld();
+        if (world == null) return rejected(command, principal.playerId, "NATIVE_AUTHORITY_UNAVAILABLE");
+
+        Member joined = existing == null ? new Member(principal.playerId) : existing;
+        if (existing != null) {
+            joined.connected = true;
+            joined.clearReady();
+        }
+        if (existing != null) {
+            if (joined.previousResumeSecretHash != null) {
+                Arrays.fill(joined.previousResumeSecretHash, (byte) 0);
+            }
+            joined.previousResumeSecretHash = principal.resumeSecretHashUsed == null
+                    ? joined.resumeSecretHash.clone() : principal.resumeSecretHashUsed.clone();
+            joined.previousResumeSecretExpiresAt = timeSource.nowMillis()
+                    + RESUME_PREVIOUS_SECRET_TTL_MS;
+        }
+        String nextResumeCredential = principal.getPendingResumeCredential();
+        if (nextResumeCredential == null || !isResumeCredential(nextResumeCredential)) {
+            return rejected(command, principal.playerId, "ROOM_RESUME_CREDENTIAL_UNAVAILABLE");
+        }
+        byte[] rotatedResumeSecretHash = sha256(
+                nextResumeCredential.getBytes(StandardCharsets.US_ASCII));
+        if (joined.resumeSecretHash != null) Arrays.fill(joined.resumeSecretHash, (byte) 0);
+        joined.resumeSecretHash = rotatedResumeSecretHash;
+        joined.resumeSecretExpiresAt = 0L;
+        members.put(principal.playerId, joined);
+        principal.clearPendingResumeMaterial();
+        principal.roomJoined = true;
         List<Delivery> deliveries = new ArrayList<>();
         addDirect(deliveries, principal.playerId, acknowledgement(command, "JOIN_ROOM"));
         // ROOM_STATE is the authoritative lobby membership projection. Do not fabricate a
@@ -1048,7 +1282,9 @@ public final class LocalRoomAuthority {
             return rejected(command, principal.playerId, "NATIVE_AUTHORITY_PUBLISHER_HANDOFF_REQUIRED");
         }
 
-        members.remove(principal.playerId);
+        Member departed = members.remove(principal.playerId);
+        if (departed != null) departed.clearResumeSecrets();
+        principal.clearPendingResumeMaterial();
         WorldState afterLeave = commit.world;
         if (commit.matchEndEventBatch != null) {
             gameStatus = "ENDED";
@@ -1079,8 +1315,15 @@ public final class LocalRoomAuthority {
         roomClosed = true;
         storedRoomStatus = "CLOSED";
         gameStatus = "ENDED";
+        for (Member member : members.values()) member.clearResumeSecrets();
+        for (Session session : sessionsByConnection.values()) {
+            if (session.role == Role.GUEST) session.clearPendingResumeMaterial();
+        }
         members.clear();
         ownerId = null;
+        for (Invitation invitation : invitationsByHash.values()) {
+            Arrays.fill(invitation.secretHash, (byte) 0);
+        }
         invitationsByHash.clear();
         challengesById.clear();
     }
@@ -1374,12 +1617,29 @@ public final class LocalRoomAuthority {
     }
 
     private void purgeExpiredCredentials() {
-        long now = System.currentTimeMillis();
+        long now = timeSource.nowMillis();
         for (Iterator<Map.Entry<String, Invitation>> it = invitationsByHash.entrySet().iterator(); it.hasNext();) {
-            if (it.next().getValue().expiresAt < now) it.remove();
+            Invitation invitation = it.next().getValue();
+            if (invitation.expiresAt < now) {
+                Arrays.fill(invitation.secretHash, (byte) 0);
+                it.remove();
+            }
         }
         for (Iterator<Map.Entry<String, PendingChallenge>> it = challengesById.entrySet().iterator(); it.hasNext();) {
             if (it.next().getValue().expiresAt < now) it.remove();
+        }
+        for (Member member : members.values()) {
+            if (!member.connected && member.resumeSecretHash != null
+                    && member.resumeSecretExpiresAt > 0L && now > member.resumeSecretExpiresAt) {
+                Arrays.fill(member.resumeSecretHash, (byte) 0);
+                member.resumeSecretHash = null;
+                member.resumeSecretExpiresAt = 0L;
+            }
+            if (member.previousResumeSecretHash != null && now > member.previousResumeSecretExpiresAt) {
+                Arrays.fill(member.previousResumeSecretHash, (byte) 0);
+                member.previousResumeSecretHash = null;
+                member.previousResumeSecretExpiresAt = 0L;
+            }
         }
     }
 
@@ -1388,6 +1648,32 @@ public final class LocalRoomAuthority {
                 && left.connectionId.equals(right.connectionId)
                 && left.challengeId.equals(right.challengeId)
                 && left.nonce.equals(right.nonce);
+    }
+
+    private static byte[] resumeProofContext(String playerId, InviteChallenge challenge) {
+        return ("SPD-LOCAL-ROOM-RESUME-PROOF\n" + playerId + "\n"
+                + new String(challengeContext(challenge), StandardCharsets.UTF_8))
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] resumeSessionContext(String playerId, InviteChallenge challenge) {
+        return ("SPD-LOCAL-ROOM-RESUME-SESSION\n" + playerId + "\n"
+                + new String(challengeContext(challenge), StandardCharsets.UTF_8))
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] resumeCredentialContext(String playerId, InviteChallenge challenge) {
+        return ("SPD-LOCAL-ROOM-RESUME-CREDENTIAL\n" + playerId + "\n"
+                + new String(challengeContext(challenge), StandardCharsets.UTF_8))
+                .getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static boolean isResumeCredential(String value) {
+        return value != null && value.matches("[A-Za-z0-9_-]{43}");
+    }
+
+    private static boolean isPlayerId(String value) {
+        return value != null && value.matches("[A-Za-z0-9._~-]{1,128}");
     }
 
     private static byte[] challengeContext(InviteChallenge challenge) {

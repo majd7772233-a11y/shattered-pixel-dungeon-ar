@@ -231,6 +231,104 @@ public class LocalRoomPeerAuthenticationProtocolTest {
         authority.disconnect(guest);
     }
 
+    @Test
+    public void guestCanResumeWithStableIdentityUsingFreshChallengeAndRotatedCredential() {
+        LocalRoomAuthority authority = createAuthority();
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, createRoomCommand(host.getPlayerId())).isAccepted());
+
+        String invitation = authority.createInvitation(host);
+        LocalRoomAuthority.InviteChallenge firstChallenge =
+                authority.beginPeerAuthentication("resume-protocol-first-socket");
+        LocalRoomPeerClientSession firstClient = new LocalRoomPeerClientSession(
+                "host-transport", "guest-transport-first", invitation);
+        NetworkMessage firstProofWire = firstClient.respondToChallenge(
+                LocalRoomPeerAuthenticationProtocol.createChallengeMessage(firstChallenge, "host-transport"));
+        LocalRoomPeerAuthenticationProtocol.Proof firstProof =
+                LocalRoomPeerAuthenticationProtocol.parseProofMessage(
+                        NetworkMessage.parseLanJson(firstProofWire.toJson()),
+                        "resume-protocol-first-socket", "guest-transport-first");
+        Assert.assertNotNull(firstProof);
+        LocalRoomAuthority.Session firstSession = authority.authenticatePeer(
+                firstProof.getChallenge(), firstProof.getProof());
+        Assert.assertNotNull(firstSession);
+        Assert.assertTrue(firstClient.acceptAcceptance(
+                LocalRoomPeerAuthenticationProtocol.createAcceptedMessage(
+                        firstSession, firstChallenge, "host-transport")));
+        String firstCredential = firstClient.getPendingResumeCredential();
+        Assert.assertNotNull(firstCredential);
+        Assert.assertNull("A newly derived token is not committed before authoritative JOIN_ROOM",
+                firstClient.getResumeCredential());
+
+        NetworkMessage firstJoin = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        firstJoin.requestId = "resume-protocol-first-join";
+        firstJoin.senderId = firstSession.getPlayerId();
+        Assert.assertTrue(authority.handle(firstSession, firstJoin).isAccepted());
+        Assert.assertTrue(firstClient.commitResumeCredential());
+        String playerId = firstClient.getAssignedPlayerId();
+        Assert.assertEquals(firstCredential, firstClient.getResumeCredential());
+        Assert.assertTrue(authority.disconnect(firstSession).isAccepted());
+
+        LocalRoomAuthority.InviteChallenge resumeChallenge =
+                authority.beginPeerAuthentication("resume-protocol-second-socket");
+        LocalRoomPeerClientSession resumedClient = new LocalRoomPeerClientSession(
+                "host-transport", "guest-transport-second", playerId, firstCredential);
+        NetworkMessage resumeProofWire = resumedClient.respondToChallenge(
+                LocalRoomPeerAuthenticationProtocol.createChallengeMessage(resumeChallenge, "host-transport"));
+        Assert.assertNotNull(resumeProofWire);
+        Assert.assertFalse("The stored resume credential must never be sent over the wire",
+                resumeProofWire.payloadJson.contains(firstCredential));
+        LocalRoomPeerAuthenticationProtocol.Proof resumeProof =
+                LocalRoomPeerAuthenticationProtocol.parseProofMessage(
+                        NetworkMessage.parseLanJson(resumeProofWire.toJson()),
+                        "resume-protocol-second-socket", "guest-transport-second");
+        Assert.assertNotNull(resumeProof);
+        Assert.assertTrue(resumeProof.isResumeAuthentication());
+        Assert.assertEquals(playerId, resumeProof.getResumePlayerId());
+
+        LocalRoomAuthority.Session resumedSession = authority.authenticateResumePeer(
+                resumeProof.getChallenge(), resumeProof.getResumePlayerId(), resumeProof.getProof());
+        Assert.assertNotNull(resumedSession);
+        Assert.assertEquals("Resume must restore the same room member, not mint a new identity",
+                playerId, resumedSession.getPlayerId());
+        Assert.assertTrue(resumedSession.isResumeAuthentication());
+        Assert.assertTrue(resumedClient.acceptAcceptance(
+                LocalRoomPeerAuthenticationProtocol.createAcceptedMessage(
+                        resumedSession, resumeChallenge, "host-transport")));
+        String nextCredential = resumedClient.getPendingResumeCredential();
+        Assert.assertNotNull(nextCredential);
+        Assert.assertNotEquals(firstCredential, nextCredential);
+        Assert.assertEquals("The prior token remains local until the room state confirms membership",
+                firstCredential, resumedClient.getResumeCredential());
+
+        LocalRoomAuthority.InviteChallenge concurrentChallenge =
+                authority.beginPeerAuthentication("resume-protocol-concurrent-socket");
+        String concurrentProof = LocalRoomAuthority.createResumeProof(
+                firstCredential, playerId, concurrentChallenge);
+        Assert.assertNull("An active resumed member cannot authenticate a second socket",
+                authority.authenticateResumePeer(concurrentChallenge, playerId, concurrentProof));
+        Assert.assertNull("The accepted challenge cannot be replayed",
+                authority.authenticateResumePeer(resumeChallenge, playerId, resumeProof.getProof()));
+
+        NetworkMessage resumedJoin = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        resumedJoin.requestId = "resume-protocol-second-join";
+        resumedJoin.senderId = playerId;
+        LocalRoomAuthority.Result joinResult = authority.handle(resumedSession, resumedJoin);
+        Assert.assertTrue(joinResult.getErrorCode(), joinResult.isAccepted());
+        Assert.assertTrue(resumedClient.commitResumeCredential());
+        Assert.assertEquals(nextCredential, resumedClient.getResumeCredential());
+        Assert.assertNotEquals("The committed resume token is rotated after the authoritative roster update",
+                firstCredential, resumedClient.getResumeCredential());
+
+        firstClient.close();
+        resumedClient.close();
+        Assert.assertNull("Closing the client erases its retained resume credential",
+                resumedClient.getResumeCredential());
+        Assert.assertNull("Closing the client erases a pending rotated credential",
+                resumedClient.getPendingResumeCredential());
+        Assert.assertTrue(authority.disconnect(resumedSession).isAccepted());
+    }
+
     private static LocalRoomAuthority createAuthority() {
         return new LocalRoomAuthority("host-player", "host-local-session", new PreWorldNativePort());
     }

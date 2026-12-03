@@ -160,6 +160,9 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         Assert.assertTrue(joined.getErrorCode(), joined.isAccepted());
         deliverToGuest(joined, guest, manager);
 
+        Assert.assertEquals("The manager caches the rotated credential only after signed ROOM_STATE",
+                guest.getPlayerId(), manager.getLocalLanGuestResumePlayerId());
+        Assert.assertNotNull(manager.getLocalLanGuestResumeCredential());
         Assert.assertTrue(manager.isRoomMember());
         Assert.assertTrue(manager.isLocalLanSession());
         Assert.assertTrue("The default roster class comes from ROOM_STATE",
@@ -204,6 +207,21 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
         }
         Assert.assertEquals("The only accepted class change is reflected by the authoritative roster",
                 "MAGE", authoritativeGuestClass);
+
+        int leaveFrameIndex = transport.sent.size();
+        Assert.assertTrue("The authenticated guest can leave explicitly", manager.leaveRoom());
+        NetworkMessage leaveFrame = transport.sent.get(leaveFrameIndex);
+        NetworkMessage leaveCommand = LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                leaveFrame, "socket-guest-hero-selection", "guest-transport", authority, guest);
+        Assert.assertNotNull(leaveCommand);
+        Assert.assertEquals(MessageType.LEAVE, leaveCommand.messageType);
+        LocalRoomAuthority.Result left = authority.handle(guest, leaveCommand);
+        Assert.assertTrue(left.getErrorCode(), left.isAccepted());
+        deliverToGuest(left, guest, manager);
+        Assert.assertFalse(manager.isRoomMember());
+        Assert.assertNull("A validated ROOM_STATE after voluntary leave erases the resume credential",
+                manager.getLocalLanGuestResumeCredential());
+        Assert.assertNull(manager.getLocalLanGuestResumePlayerId());
 
         authority.disconnect(guest);
         } finally {
@@ -373,7 +391,10 @@ public class MultiplayerManagerLocalLanAuthenticationTest {
                                                List<LocalRoomAuthority.MemberView> roster) { return false; }
         @Override public NetworkMessage buildCurrentSnapshotMessage() { return null; }
         @Override public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
-                String playerId, long expectedSeed, long expectedSequence, boolean inMatch) { return null; }
+                String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
+            if (inMatch || expectedSeed != world.seed || expectedSequence != world.sequence) return null;
+            return new LocalRoomAuthority.PlayerLeaveCommit(world, null, null, null, true);
+        }
         @Override public LocalRoomAuthority.PublisherDisconnectCommit commitPublisherDisconnect(
                 String disconnectedPlayerId, long expectedSeed, long expectedSequence,
                 long expectedPublisherTerm, boolean roomOwnerDisconnected, boolean lobby, boolean inMatch) {

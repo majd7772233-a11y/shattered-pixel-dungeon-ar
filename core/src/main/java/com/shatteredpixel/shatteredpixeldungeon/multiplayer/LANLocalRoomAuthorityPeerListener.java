@@ -232,8 +232,10 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
                 rejectPeer(connectionId, "LOCAL_ROOM_PEER_PROOF_INVALID");
                 return;
             }
-            LocalRoomAuthority.Session session = authority.authenticatePeer(
-                    proof.getChallenge(), proof.getProof());
+            LocalRoomAuthority.Session session = proof.isResumeAuthentication()
+                    ? authority.authenticateResumePeer(
+                            proof.getChallenge(), proof.getResumePlayerId(), proof.getProof())
+                    : authority.authenticatePeer(proof.getChallenge(), proof.getProof());
             if (session == null || !connectionId.equals(session.getConnectionId())
                     || session.getRole() != LocalRoomAuthority.Role.GUEST) {
                 rejectPeer(connectionId, "LOCAL_ROOM_PEER_AUTHENTICATION_FAILED");

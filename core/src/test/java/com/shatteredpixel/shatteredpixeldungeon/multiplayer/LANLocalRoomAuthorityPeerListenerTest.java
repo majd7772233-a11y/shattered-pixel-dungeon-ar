@@ -162,6 +162,76 @@ public class LANLocalRoomAuthorityPeerListenerTest {
     }
 
     @Test
+    public void listenerAuthenticatesLobbyResumeOnFreshSocketAndKeepsSameMemberIdentity() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("resume-socket-a", "guest-transport-a");
+        LocalRoomPeerClientSession firstClient = fixture.authenticateGuest(
+                "resume-socket-a", "guest-transport-a", fixture.ticket);
+        String playerId = firstClient.getAssignedPlayerId();
+
+        NetworkMessage firstJoin = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        firstJoin.requestId = "listener-resume-first-join";
+        NetworkMessage signedFirstJoin = firstClient.wrapCommand(firstJoin);
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "resume-socket-a", "guest-transport-a", signedFirstJoin));
+        fixture.dispatcher.drain();
+        Assert.assertEquals(1, fixture.events.authorityResults.size());
+        Assert.assertTrue(fixture.events.authorityResults.get(0).isAccepted());
+        Assert.assertTrue(firstClient.commitResumeCredential());
+        String resumeCredential = firstClient.getResumeCredential();
+        Assert.assertNotNull(resumeCredential);
+
+        fixture.fromWorker(() -> fixture.adapter.onPeerDisconnected(
+                "resume-socket-a", "guest-transport-a"));
+        fixture.dispatcher.drain();
+        Assert.assertEquals(1, fixture.events.disconnections.size());
+        Assert.assertTrue(fixture.events.disconnections.get(0).isAccepted());
+
+        fixture.connect("resume-socket-b", "guest-transport-b");
+        LocalRoomPeerClientSession resumedClient = new LocalRoomPeerClientSession(
+                "host-transport", "guest-transport-b", playerId, resumeCredential);
+        NetworkMessage resumeProof = resumedClient.respondToChallenge(
+                fixture.connections.lastSent("resume-socket-b"));
+        Assert.assertNotNull(resumeProof);
+        Assert.assertFalse("The stored secret is not disclosed to the host transport",
+                resumeProof.payloadJson.contains(resumeCredential));
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "resume-socket-b", "guest-transport-b", resumeProof));
+        fixture.dispatcher.drain();
+
+        LocalRoomAuthority.Session resumedSession = fixture.events.authenticatedSession;
+        Assert.assertNotNull(resumedSession);
+        Assert.assertEquals("A resumed socket maps back to the original room member",
+                playerId, resumedSession.getPlayerId());
+        NetworkMessage accepted = fixture.connections.lastSent("resume-socket-b");
+        Assert.assertEquals(MessageType.ROOM_AUTH_ACCEPTED, accepted.messageType);
+        Assert.assertTrue(resumedClient.acceptAcceptance(accepted));
+        String rotatedCredential = resumedClient.getPendingResumeCredential();
+        Assert.assertNotNull(rotatedCredential);
+        Assert.assertNotEquals(resumeCredential, rotatedCredential);
+
+        NetworkMessage resumedJoin = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        resumedJoin.requestId = "listener-resume-second-join";
+        NetworkMessage signedResumedJoin = resumedClient.wrapCommand(resumedJoin);
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "resume-socket-b", "guest-transport-b", signedResumedJoin));
+        fixture.dispatcher.drain();
+        Assert.assertEquals(2, fixture.events.authorityResults.size());
+        Assert.assertTrue(fixture.events.authorityResults.get(1).isAccepted());
+        Assert.assertTrue("The client commits token rotation only after the authoritative JOIN result",
+                resumedClient.commitResumeCredential());
+        Assert.assertEquals(rotatedCredential, resumedClient.getResumeCredential());
+        Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
+
+        firstClient.close();
+        resumedClient.close();
+        fixture.fromWorker(() -> fixture.adapter.onPeerDisconnected(
+                "resume-socket-b", "guest-transport-b"));
+        fixture.dispatcher.drain();
+    }
+
+    @Test
     public void invalidProofClosesOnlyThatPeerAndCancelsItsPendingChallenge() throws Exception {
         Fixture fixture = new Fixture();
         fixture.createRoom();

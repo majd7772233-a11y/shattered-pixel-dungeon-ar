@@ -638,6 +638,92 @@ public class LocalRoomAuthorityTest {
         }
     }
 
+    @Test
+    public void lobbyResumeRotatesCredentialAndExpiresPreviousAndDisconnectedSecrets() {
+        FakeTimeSource clock = new FakeTimeSource();
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority(
+                "host-player", "host-connection", port, clock);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "resume-create", null)).isAccepted());
+
+        LocalRoomAuthority.Session first = connectGuest(authority, host, "resume-first-connection");
+        String firstCredential = first.getPendingResumeCredential();
+        Assert.assertNotNull(firstCredential);
+        Assert.assertTrue(authority.handle(first, command(MessageType.JOIN_ROOM, "{}",
+                "resume-first-join", null)).isAccepted());
+        Assert.assertNull("The authority keeps only the member's credential hash after JOIN",
+                first.getPendingResumeCredential());
+        String playerId = first.getPlayerId();
+        Assert.assertTrue(authority.disconnect(first).isAccepted());
+        Assert.assertNull("A closed authority session cannot expose its cleared pending credential",
+                first.getPendingResumeCredential());
+
+        LocalRoomAuthority.InviteChallenge resumeChallenge =
+                authority.beginPeerAuthentication("resume-second-connection");
+        String resumeProof = LocalRoomAuthority.createResumeProof(
+                firstCredential, playerId, resumeChallenge);
+        LocalRoomAuthority.Session resumed = authority.authenticateResumePeer(
+                resumeChallenge, playerId, resumeProof);
+        Assert.assertNotNull("A disconnected lobby member can resume", resumed);
+        Assert.assertEquals("Resume preserves the authority-owned player ID", playerId, resumed.getPlayerId());
+        String rotatedCredential = resumed.getPendingResumeCredential();
+        Assert.assertNotNull(rotatedCredential);
+        Assert.assertNotEquals("Every successful authentication rotates the next credential",
+                firstCredential, rotatedCredential);
+
+        LocalRoomAuthority.InviteChallenge concurrentChallenge =
+                authority.beginPeerAuthentication("resume-concurrent-connection");
+        Assert.assertNull("A member cannot create a second active authenticated session",
+                authority.authenticateResumePeer(concurrentChallenge, playerId,
+                        LocalRoomAuthority.createResumeProof(firstCredential, playerId, concurrentChallenge)));
+
+        Assert.assertTrue(authority.handle(resumed, command(MessageType.JOIN_ROOM, "{}",
+                "resume-second-join", null)).isAccepted());
+        Assert.assertNull("A rotated session drops its transient copy once the member hash is committed",
+                resumed.getPendingResumeCredential());
+        Assert.assertTrue(authority.disconnect(resumed).isAccepted());
+        Assert.assertNull("A resumed session's transient credential is erased on disconnect",
+                resumed.getPendingResumeCredential());
+
+        LocalRoomAuthority.InviteChallenge graceChallenge =
+                authority.beginPeerAuthentication("resume-grace-connection");
+        LocalRoomAuthority.Session graceSession = authority.authenticateResumePeer(
+                graceChallenge, playerId,
+                LocalRoomAuthority.createResumeProof(firstCredential, playerId, graceChallenge));
+        Assert.assertNotNull("The immediately previous token has a bounded lost-ACK grace window",
+                graceSession);
+        Assert.assertTrue(authority.disconnect(graceSession).isAccepted());
+
+        clock.advance(60001L);
+        LocalRoomAuthority.InviteChallenge expiredPreviousChallenge =
+                authority.beginPeerAuthentication("resume-expired-previous-connection");
+        Assert.assertNull("The previous credential is rejected after its 60-second grace period",
+                authority.authenticateResumePeer(expiredPreviousChallenge, playerId,
+                        LocalRoomAuthority.createResumeProof(firstCredential, playerId, expiredPreviousChallenge)));
+
+        LocalRoomAuthority.InviteChallenge currentChallenge =
+                authority.beginPeerAuthentication("resume-current-connection");
+        LocalRoomAuthority.Session current = authority.authenticateResumePeer(currentChallenge, playerId,
+                LocalRoomAuthority.createResumeProof(rotatedCredential, playerId, currentChallenge));
+        Assert.assertNotNull("The current rotated token remains valid inside its disconnected TTL", current);
+        Assert.assertTrue(authority.disconnect(current).isAccepted());
+
+        clock.advance(24L * 60L * 60L * 1000L + 1L);
+        LocalRoomAuthority.InviteChallenge expiredCurrentChallenge =
+                authority.beginPeerAuthentication("resume-expired-current-connection");
+        Assert.assertNull("The disconnected resume credential expires after 24 hours",
+                authority.authenticateResumePeer(expiredCurrentChallenge, playerId,
+                        LocalRoomAuthority.createResumeProof(rotatedCredential, playerId, expiredCurrentChallenge)));
+    }
+
+    private static final class FakeTimeSource implements LocalRoomAuthority.TimeSource {
+        private long now = 100000L;
+        @Override public long nowMillis() { return now; }
+        void advance(long millis) { now += millis; }
+    }
+
     private static LocalRoomAuthority.Session connectGuest(LocalRoomAuthority authority,
             LocalRoomAuthority.Session host, String connectionId) {
         String invitation = authority.createInvitation(host);
