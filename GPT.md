@@ -1,3 +1,17 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 9 ACTOR-OWNED FOV + FAIL-CLOSED MOVE PREFLIGHT; NO MOVE EXECUTOR)
+
+- WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
+- Repository D:\MyApps\shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e. Changes are local only; no push, PR, merge, deploy or main operation.
+- RemoteHero.refreshNativeFieldOfView() now recalculates the actor's FOV into its own Char.fieldOfView array. It does not call Hero.act(), Dungeon.observe(), UI updates or write Level.heroFOV. It must be called on the game/render thread and after verifying the RemoteHero belongs to the active level/session.
+- EyeOfNewt.visionRangeMultiplier(Hero) calculates the trinket modifier from the supplied Hero's own belongings. Level.updateFieldOfView uses this actor overload for Hero instances; local Hero behavior remains covered. MindVision and heroMindFov branches remain explicitly local-Hero-only; Item.buffedLvl still has existing Dungeon.hero-based Degrade semantics.
+- NativeMoveStepPreflight is a read-only, fail-closed preflight. It requires active Dungeon.level, registered/live/unrooted/unparalyzed RemoteHero, source and target on EMPTY/EMPTY_SP floor, adjacent visible target, no other Char, trap, plant, heap or active Blob at the target. It refreshes the actor-owned FOV before accepting. It does not call Char.move, change position, spend scheduler time, press a cell, create events, advance sequence or perform rollback.
+- Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMovePreflight* --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt --no-daemon --console=plain --max-workers=1. Result: BUILD SUCCESSFUL; 5 tests / 0 failures / 0 errors / 0 skipped.
+- Full class regression: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1. Result: BUILD SUCCESSFUL in 2m 1s; 104 tests / 0 failures / 0 errors / 0 skipped. This is the full NativeCombatRuntimeIntegrationTest class only, not the entire Core suite.
+- No actual Native MOVE execution, scheduler action, occupancy mutation, rollback journal, Native event producer or room delivery exists. SPDNativeRoomAuthorityPort does not override commitMove; LocalRoomAuthority still rejects ACTION; keep RemoteHero.act passive, raw ACTION rejected and LAN Start/gameplay disabled.
+- No Android APK, Worker suite, emulator/ADB, device/two-peer LAN or exact-head CI was run in Batch 9. Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and unstaged.
+- Next: design the complete actor-scoped mutation journal and exact Native scheduler/occupancy rollback boundary around this narrow preflight. Do not execute RemoteHero.move or wire ACTION until rollback, event creation and recipient delivery are implemented and tested.
+
+---
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 8 NATIVE MOVE COMMIT CONTRACT; EXECUTOR STILL FAIL-CLOSED)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.

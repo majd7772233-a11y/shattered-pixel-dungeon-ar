@@ -87,6 +87,14 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - Actor-owned FOV and fail-closed Native MOVE preflight (Batch 9; no execution)
+
+- Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e on multiplayer-framework-core-14118577486727081892. This work is local only and does not complete any gameplay phase.
+- RemoteHero gained refreshNativeFieldOfView(), which calculates visibility into the RemoteHero's own Char.fieldOfView without changing Level.heroFOV or invoking Hero.act()/Dungeon.observe(). EyeOfNewt gained an owner-aware multiplier; Level.updateFieldOfView resolves the trinket from the Hero whose vision is being calculated.
+- Added NativeMoveStepPreflight as a read-only allow/deny boundary for direct adjacent visible EMPTY/EMPTY_SP cells only. It rejects invalid/unregistered/dead/rooted/paralyzed actors, unsupported source/destination terrain, unseen/non-adjacent/occupied targets, traps, plants, heaps and active Blob effects.
+- Focused five-test preflight/FOV selection passed 5/5. Full NativeCombatRuntimeIntegrationTest class passed 104/104 with zero failures/errors/skips. Exact commands and evidence are in docs/multiplayer/TEST_MATRIX.md.
+- This is still not a movement executor: no Char.move/occupyCell, actor scheduler spend, rollback, world event/sequence or room delivery is performed. MindVision remains local-Hero-only and Item.buffedLvl retains existing global Degrade behavior. ACTION remains excluded and LAN Start/gameplay stays disabled.
+- No complete Core suite, Android APK, Worker, emulator/device, two-peer LAN or exact-head CI acceptance is claimed.
 ### 2026-12-04 - Native MOVE commit contract scaffold (Batch 8; no executor or ACTION admission)
 
 - Batch 8 started from HEAD 4d742cb147920a89a3c325f8951ebba53430e3c9 on multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only).

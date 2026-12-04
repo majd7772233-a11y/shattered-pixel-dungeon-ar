@@ -21,6 +21,7 @@
 
 package com.shatteredpixel.shatteredpixeldungeon.items.trinkets;
 
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.sprites.ItemSpriteSheet;
 
@@ -51,6 +52,18 @@ public class EyeOfNewt extends Trinket {
 
 	public static float visionRangeMultiplier(){
 		return visionRangeMultiplier(trinketLevel(EyeOfNewt.class));
+	}
+
+	/**
+	 * Uses the supplied Hero inventory instead of the process-global Dungeon.hero.
+	 * This is required for independent Native RemoteHero field-of-view calculations.
+	 */
+	public static float visionRangeMultiplier(Hero owner){
+		if (owner == null || owner.belongings == null){
+			return visionRangeMultiplier(-1);
+		}
+		EyeOfNewt trinket = owner.belongings.getItem(EyeOfNewt.class);
+		return visionRangeMultiplier(trinket == null ? -1 : trinket.buffedLvl());
 	}
 
 	public static float visionRangeMultiplier( int level ){

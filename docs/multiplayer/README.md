@@ -1,5 +1,14 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - actor-owned RemoteHero FOV and Native MOVE preflight; no move execution
+
+- Batch 9 started at 03bdd47bb6dc668618767e441f8c171227448f3e on branch multiplayer-framework-core-14118577486727081892. Source/test/docs changes are local only.
+- RemoteHero.refreshNativeFieldOfView() calculates a private actor FOV array through Level.updateFieldOfView. It does not alias or mutate Level.heroFOV, run Hero.act(), call Dungeon.observe() or update UI. Invoke it only on the game/render thread for an authenticated RemoteHero bound to the active level.
+- EyeOfNewt.visionRangeMultiplier(Hero) resolves from the supplied Hero's inventory; Level.updateFieldOfView passes the Hero being observed. MindVision/heroMindFov remain local-Hero-only; existing Item.buffedLvl Degrade handling still reads Dungeon.hero.
+- NativeMoveStepPreflight is read-only and allows only one adjacent visible EMPTY/EMPTY_SP step from a registered/live/unrooted/unparalyzed RemoteHero. It rejects all other terrain and targets with other actors, traps, plants, heaps or active Blob effects.
+- Focused five-test selection passes 5/5; full NativeCombatRuntimeIntegrationTest passes 104/104, zero failures/errors/skips. See TEST_MATRIX.md for commands and test reports.
+- Preflight does not move, tick the scheduler, invoke occupyCell, mutate the world, commit sequence/events, roll back or deliver anything. No producer or action handler calls it. Keep raw ACTION and LAN Start/gameplay disabled.
+
 ## Current continuation checkpoint - 2026-12-04 - Native MOVE commit contract scaffold; executor still fail-closed
 
 - Batch 8 started at 4d742cb147920a89a3c325f8951ebba53430e3c9 on branch multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only; no push/PR/merge/deploy).

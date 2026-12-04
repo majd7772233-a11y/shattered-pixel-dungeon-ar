@@ -130,6 +130,8 @@ The package has 49 Java files at the Phase16B local-acceptance checkpoint:
 | NativeItemUse.java | Item-use preflight and fail-closed allowlist |
 | NativeMobCombatDelta.java | Secondary native Mob delta capture |
 | NativeMoveTransaction.java | Request/Commit validator for a one-event Native PLAYER_MOVED transaction; validates world identity, receipt and event-batch envelope but does not execute movement or rollback. |
+| EyeOfNewt.java | Owner-aware visionRangeMultiplier(Hero) resolves the trinket using the Hero supplied by Level.updateFieldOfView; no-argument legacy helper preserved. |
+| NativeMoveStepPreflight.java | Read-only admission guard for a direct adjacent visible EMPTY/EMPTY_SP move. Rejects unsupported terrain/effects and performs no world mutation or action commit. |
 | NetworkActionBridge.java | Native HeroAction → network action mapping |
 | NetworkActionType.java | Gameplay action enum |
 | NetworkMessage.java | Outer envelope and parser |
@@ -163,10 +165,10 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/Actor.java | Scheduler, Actor time/cooldown, shared actor gating and deferred result publication |
 | actors/Char.java | Native shared combat/buff/damage behavior inherited by Hero and Mob |
 | actors/hero/Hero.java | Main local player action, native combat, item mutation, death/revival and action publisher hooks |
-| actors/hero/RemoteHero.java | Delegated native Hero representation; passive act() remains gated pending actor-scoped Native execution |
+| actors/hero/RemoteHero.java | Delegated native Hero representation with passive act(); refreshNativeFieldOfView() calculates an actor-owned Char.fieldOfView array without aliasing Level.heroFOV. |
 | actors/hero/Talent.java | Hero talent definitions and Buff presentation; Rejuvenating Steps cooldown projection resolves from Buff.target Hero |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
-| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze, Rejuvenating Steps and cell-triggered Trap.trigger(Hero) to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
+| levels/Level.java | Native world geometry/metadata, respawner, cell occupancy and actor-based FOV. updateFieldOfView uses the supplied Hero for EyeOfNewt range; cell occupancy/traps/Chasm remain only partially actor-scoped. |
 | levels/features/Door.java | Native shared DOOR/OPEN_DOOR terrain changes; server movement validation permits opening at MOVE target and closing at MOVE source only |
 | levels/features/Chasm.java | Native jump prompt, room-wide FALL and landing; heroFall/heroLand remain bound to local Dungeon.hero |
 | multiplayer/MessageRouter.java | PLAYER_MOVED updates remote position/sprite without invoking occupancy; LEVEL_TRANSITION applies shared floor transitions to each peer local Hero |
@@ -485,3 +487,16 @@ Batch 8 starts from 4d742cb147920a89a3c325f8951ebba53430e3c9; implementation/tes
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveTransactionTest.java | Tests well-formed synthetic one-event commits, malformed/mismatched outputs, world/publisher drift and the fail-closed default port. |
 
 Final combined focused Gradle run: BUILD SUCCESSFUL in 53s; NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19, zero failures/errors/skips. This validates the synthetic output contract and the existing gameplay rejection guard only. No full suite, Android APK, Worker, device, two-peer LAN or exact-head CI result is claimed.
+## Batch 9 - Actor-owned FOV and fail-closed Native MOVE preflight (2026-12-04)
+
+Batch 9 starts from 03bdd47bb6dc668618767e441f8c171227448f3e. It adds actor-identity prerequisites only; no native movement is executed.
+
+| Source path | Current behavior / limitation |
+|---|---|
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/RemoteHero.java | refreshNativeFieldOfView() creates/resizes the actor's own FOV buffer and asks the active Level to calculate into it. Does not run Hero.act(), Dungeon.observe() or alter Level.heroFOV. Caller must be on the render thread and validate session/level identity. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/items/trinkets/EyeOfNewt.java | Owner overload looks up Eye of Newt in the supplied Hero's belongings; no-argument legacy overload remains. Item.buffedLvl still has global Dungeon.hero-based Degrade behavior. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/levels/Level.java | updateFieldOfView now uses the supplied Hero's Eye of Newt range, so a RemoteHero no longer inherits the host's trinket. MindVision/heroMindFov branches remain exact-local-Hero-only. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveStepPreflight.java | Read-only rejection/allow decision for an adjacent visible EMPTY/EMPTY_SP cell. Verifies active level, registered/live actor, rooted/paralysed state, plain source/destination floor, passability, FOV, occupancy, traps, plants, heaps and all per-cell Blob volumes. No position/actor/world/scheduler mutation. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Four new preflight regressions and one actor-owned FOV regression. Focused selection passes 5/5; full class passes 104/104, 0 failures/errors/skips. |
+
+This does not invoke Char.move(), occupyCell(), Hero.getCloser(), Actor.spend() or any scheduler tick. It does not capture rollback, create a server-authoritative sequence/event or deliver messages. No ACTION handler invokes this preflight. Full-Core, Android APK, Worker, emulator/device, LAN peer and exact-head CI were not run for Batch 9.

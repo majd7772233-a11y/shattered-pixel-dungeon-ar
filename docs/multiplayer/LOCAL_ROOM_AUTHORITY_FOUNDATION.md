@@ -897,3 +897,13 @@ NativeMoveTransaction.Request binds the authenticated player/request identity to
 This is a result-envelope contract, not a native execution or rollback mechanism. It cannot prove the actor was really moved or that all SPD side effects were restored on failure. The production port still needs a verified RemoteHero lookup, actor-owned FOV, pre-mutation hazard admission, a complete mutation journal/rollback boundary, server-authored event construction and recipient-bound delivery. Until then no gameplay ACTION is admitted and the LAN Start/gameplay gate remains closed.
 
 Focused verification: NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19 pass together, zero failures/errors/skips. This addendum makes no claim for full Core, Android APK, Worker, device, two-peer LAN or exact-head CI acceptance.
+
+## 12. Addendum - 2026-12-04 - actor-owned FOV and read-only MOVE preflight (no executor)
+
+RemoteHero now has refreshNativeFieldOfView(), which invokes the real Level.updateFieldOfView() using a dedicated Char.fieldOfView buffer. It does not call Hero.act(), observe the local hero, or mutate Level.heroFOV. The caller must run on the game/render thread and must already have authenticated and bound the RemoteHero to the active Native level.
+
+Level.updateFieldOfView now asks EyeOfNewt.visionRangeMultiplier(Hero) for Hero vision. The overload resolves the trinket from the passed Hero's own belongings, avoiding host inventory leakage into remote FOV. MindVision/heroMindFov remain local-Hero-only, and Item.buffedLvl still contains the original Dungeon.hero-based Degrade behavior.
+
+NativeMoveStepPreflight is a pure read-only precondition check for a single adjacent visible EMPTY/EMPTY_SP floor cell from plain floor to plain floor. It denies unsupported actor state, non-adjacency, unsupported terrain, unseen/occupied cells, traps, plants, heaps and active Blob effects. It does not invoke the Native move or occupancy pipeline, spend scheduler time, mutate position/world, capture rollback, advance sequence or construct event output. It is not yet called by LocalRoomAuthority or SPDNativeRoomAuthorityPort.
+
+Verification: focused preflight/FOV tests 5/5; full NativeCombatRuntimeIntegrationTest class 104/104, zero failures/errors/skips. This is not movement acceptance. Raw ACTION and LAN Start/gameplay remain disabled pending actor-scoped Native execution, complete mutation journal/rollback, event/sequence commit and recipient-bound delivery.

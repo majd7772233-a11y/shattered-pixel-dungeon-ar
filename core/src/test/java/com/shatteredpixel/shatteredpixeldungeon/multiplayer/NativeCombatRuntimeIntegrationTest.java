@@ -9,6 +9,7 @@ import com.badlogic.gdx.utils.JsonValue;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.Statistics;
 import com.shatteredpixel.shatteredpixeldungeon.items.rings.Ring;
+import com.shatteredpixel.shatteredpixeldungeon.items.trinkets.EyeOfNewt;
 import com.shatteredpixel.shatteredpixeldungeon.levels.rooms.secret.SecretRoom;
 import com.shatteredpixel.shatteredpixeldungeon.levels.rooms.special.SpecialRoom;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
@@ -129,6 +130,124 @@ public class NativeCombatRuntimeIntegrationTest {
                 new HeadlessPlatformSupport());
     }
 
+    @Test
+    public void nativeMovePreflightAllowsVisibleAdjacentPlainFloorOnly() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NOT_ADJACENT,
+                NativeMoveStepPreflight.evaluate(remote, level, target + level.width() * 2));
+
+        remote.rooted = true;
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_ROOTED,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+    @Test
+    public void nativeMovePreflightRejectsUnsupportedTerrainAndTrapCells() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        level.setTestTerrain(Terrain.HIGH_GRASS, target);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_TERRAIN_UNSUPPORTED,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        level.setTestTerrain(Terrain.EMPTY, target);
+        level.traps.put(target, new CountingTrap());
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_TRAP_PRESENT,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+
+    @Test
+    public void nativeMovePreflightRejectsPlantAndHeapCells() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        level.plants.put(target, new Firebloom());
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_PLANT_PRESENT,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        level.plants = new SparseArray<Plant>();
+        level.heaps.put(target, new Heap());
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_HEAP_PRESENT,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+
+    @Test
+    public void nativeMovePreflightRejectsOccupiedCellsAndBlobEffects() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        Rat blocker = new Rat();
+        blocker.pos = target;
+        Actor.add(blocker);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_OCCUPIED,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        blocker.pos = target + level.width();
+        level.blobs.put(Fire.class, new Fire());
+        Fire fire = (Fire) level.blobs.get(Fire.class);
+        fire.cur = new int[level.length()];
+        fire.cur[target] = 1;
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.TARGET_BLOB_EFFECT_PRESENT,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+    @Test
+    public void remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        EyeOfNewt hostVision = new EyeOfNewt();
+        hostVision.level(1);
+        hero.belongings.backpack.items.add(hostVision);
+
+        Assert.assertEquals("The local Hero keeps the equipped Eye of Newt range",
+                0.75f, EyeOfNewt.visionRangeMultiplier(hero), 0.0001f);
+        Assert.assertEquals("A RemoteHero must not borrow the host's Eye of Newt",
+                1.0f, EyeOfNewt.visionRangeMultiplier(remote), 0.0001f);
+
+        boolean[] hostFov = level.heroFOV;
+        boolean[] hostFovBefore = hostFov.clone();
+
+        Assert.assertTrue(remote.refreshNativeFieldOfView());
+        Assert.assertNotSame("RemoteHero must own a separate FOV array", hostFov, remote.fieldOfView);
+        Assert.assertEquals(level.length(), remote.fieldOfView.length);
+        Assert.assertTrue("The actor's own cell must be visible in its Native FOV",
+                remote.fieldOfView[remote.pos]);
+        Assert.assertArrayEquals("Refreshing remote visibility must not mutate host visibility",
+                hostFovBefore, level.heroFOV);
+
+        boolean[] remoteFovBeforeDeath = remote.fieldOfView.clone();
+        remote.HP = 0;
+        Assert.assertFalse("A dead RemoteHero must not refresh movement FOV",
+                remote.refreshNativeFieldOfView());
+        Assert.assertArrayEquals(remoteFovBeforeDeath, remote.fieldOfView);
+        Assert.assertArrayEquals(hostFovBefore, level.heroFOV);
+    }
     @Test
     public void remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts() {
         RemoteHero remote = new RemoteHero();
@@ -1430,6 +1549,7 @@ public class NativeCombatRuntimeIntegrationTest {
             plant.pos = i;
             level.plants.put(plant.pos, plant);
         }
+
         level.blobs.put(Fire.class, new Fire());
         level.blobs.put(ToxicGas.class, new ToxicGas());
         for (int i = 0; i < 20; i++) hero.belongings.backpack.items.add(new Ankh());

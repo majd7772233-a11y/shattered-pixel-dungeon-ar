@@ -1,6 +1,18 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - Actor-owned FOV and fail-closed Native MOVE preflight (Batch 9; no execution)
+
+- Source parent: 03bdd47bb6dc668618767e441f8c171227448f3e. New file: NativeMoveStepPreflight.java. Modified RemoteHero.java, EyeOfNewt.java, Level.java and NativeCombatRuntimeIntegrationTest.java.
+- Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMovePreflight* --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt --no-daemon --console=plain --max-workers=1.
+- Focused result: BUILD SUCCESSFUL; NativeCombatRuntimeIntegrationTest selection 5 tests / 0 failures / 0 errors / 0 skipped. The selection covers an allowed adjacent visible plain-floor step and rejects non-adjacent, rooted, unsupported terrain, trap, plant, heap, occupied and Blob-affected cells, plus host/remote FOV independence.
+- Full class command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1.
+- Full class result: BUILD SUCCESSFUL in 2m 1s; 104 tests / 0 failures / 0 errors / 0 skipped. This validates the entire NativeCombatRuntimeIntegrationTest class, not the complete Core suite.
+- RemoteHero.refreshNativeFieldOfView() calculates FOV into actor.fieldOfView and leaves Level.heroFOV unchanged. EyeOfNewt's owner overload is applied to the Hero being viewed. MindVision/heroMindFov remain local-Hero-only and Item.buffedLvl keeps its existing Dungeon.hero-based Degrade check.
+- NativeMoveStepPreflight performs read-only checks only. It allows direct adjacent visible EMPTY/EMPTY_SP floor cells for a registered/live/unrooted/unparalyzed RemoteHero and rejects unsupported terrain, other actors, traps, plants, heaps and active Blob effects. It does not execute movement, mutate position, spend scheduler time, call occupyCell, capture rollback, create events or deliver messages.
+- No full Core suite, Android APK, Worker, emulator/device, two-peer LAN or exact-head CI result is claimed. Keep ACTION disabled.
+
+
 ## 2026-12-04 - Native MOVE transaction output contract (Batch 8; no execution path)
 
 - Source parent: 4d742cb147920a89a3c325f8951ebba53430e3c9. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only). New files: NativeMoveTransaction.java and NativeMoveTransactionTest.java; LocalRoomAuthority.NativeRoomAuthorityPort gained a default commitMove(Request) returning null.

@@ -267,6 +267,21 @@ Batch 8 implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449
 Do not infer rollback safety from Commit validation. Before a production override exists, it must bind the authenticated session to a verified RemoteHero on the render thread, validate world identity and actor position, execute real SPD movement with actor-owned FOV, fence unsupported occupancy/effects before mutation, capture and restore every changed Native object on failure, and construct the event/result only after success. It must also deliver the request receipt and event batch to the correct room recipients. Until those steps are integrated and tested, raw ACTION and LAN Start/gameplay remain disabled.
 
 
+### 2.8 Actor-owned RemoteHero FOV and fail-closed MOVE preflight (2026-12-04; no execution)
+
+Batch 9 introduces two Native preconditions without enabling gameplay:
+
+- RemoteHero.refreshNativeFieldOfView() recalculates the remote actor's own Char.fieldOfView array through Level.updateFieldOfView(this, fieldOfView). It does not alias Level.heroFOV, call Hero.act(), invoke Dungeon.observe() or mutate discovery/UI state. It must be invoked on the game/render thread after the caller verifies that this RemoteHero is authenticated and bound to the active level.
+- EyeOfNewt.visionRangeMultiplier(Hero) resolves the trinket from the supplied Hero's belongings. Level.updateFieldOfView passes the Hero being evaluated, preventing a RemoteHero from borrowing the host's Eye of Newt range.
+- NativeMoveStepPreflight is read-only. It allows only one adjacent visible EMPTY/EMPTY_SP step from a registered, live, unrooted and unparalyzed RemoteHero whose source is also plain floor. The target must be passable, non-avoid, non-solid and non-pit, with no other Char, trap, plant, heap or active Blob effect. Anything else is rejected before a movement caller can mutate the world.
+- The focused selection passes 5/5; the full NativeCombatRuntimeIntegrationTest class passes 104/104 with zero failures/errors/skips (see TEST_MATRIX.md).
+
+This is not movement execution. NativeMoveStepPreflight never calls Char.move(), Level.occupyCell() or Hero.getCloser(); it does not spend Actor scheduler time, capture/restore a mutation journal, advance world sequence, create PLAYER_MOVED/EVENT_BATCH or deliver a room message. No production port or authority handler invokes it yet.
+
+Remaining FOV boundaries: Level's MindVision/heroMindFov handling is still exact-local-Dungeon.hero-only. Item.buffedLvl retains its existing Dungeon.hero-based Degrade check, so the new EyeOfNewt owner lookup is not a claim that every item/buff modifier has been actor-scoped. Do not infer full vision parity or enable guest pathfinding from this prerequisite.
+
+Keep RemoteHero.act() passive, raw ACTION rejected and LAN Start/gameplay disabled. Before any movement execution, implement Native scheduler timing, actor-scoped movement/occupancy effects, complete rollback, event/sequence commit and recipient-bound delivery to every peer.
+
 ## 3. Existing EVENT_BATCH consumer contract
 
 `MessageRouter.handleEventBatchMessage()` already provides the client-side ordered application boundary:
