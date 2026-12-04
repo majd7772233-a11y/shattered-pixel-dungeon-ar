@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-12-04 - actor-aware trap activation; Native gameplay still gated
 
-- Branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; implementation base 80fc1c8d774c9b8db5641048f451f7f55f7b9c58. Changes remain local only.
+- Branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; implementation/test/docs commit 52c48936440b586bd140b4c42f2572993e74cc6f (local only).
 - Trap.trigger(Hero) now preserves the Hero that caused cell activation; legacy trigger() still uses Dungeon.hero. The default actor hook falls back to the original activation method.
 - Cell entry, delayed TimeFreeze and TimeBubble presses, CursingTrap, GuardianTrap and PitfallTrap now preserve the activating Hero for their opted-in effects. GeyserTrap treats any Hero as a Hero for safe knockback; GrimTrap's 90%-HT cap applies to all Heroes while game-over handling remains host-only.
 - Regressions cover remote trap actor identity, old direct cell-press fallback and RemoteHero delayed-pit ownership. Full Core: 402 tests / 45 XML / 0 failures/errors/skips. Android Debug build PASS; APK 37,177,136 bytes, SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355; v1/v2 verified.

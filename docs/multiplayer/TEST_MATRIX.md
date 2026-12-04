@@ -3,7 +3,7 @@
 
 ## 2026-12-04 - actor-aware trap activation (partial; no Native MOVE)
 
-Implementation/test/docs base: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58; current changes are local only.
+Base HEAD before slice: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58. Implementation/test/docs commit: 52c48936440b586bd140b4c42f2572993e74cc6f (local only).
 
 - NativeCombatRuntimeIntegrationTest.remoteHeroCellEntryPassesItsIdentityToTrapActivation proves that a RemoteHero entering a trap cell is the exact actor passed to Trap.activate(Hero) and that Dungeon.hero remains unchanged.
 - NativeCombatRuntimeIntegrationTest.legacyDirectCellPressKeepsTheLocalHeroTrapContext proves the public Level.pressCell(int) path still supplies the local Hero context.

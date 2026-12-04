@@ -726,6 +726,8 @@ This addendum records static source/callsite analysis only. No dedicated boss-le
 
 ## Addendum - 2026-12-04 - actor-aware cell-triggered trap activation
 
+Implementation/test/docs commit: 52c48936440b586bd140b4c42f2572993e74cc6f (local only; not pushed).
+
 The base cell-entry path now forwards the occupying Hero into Trap.trigger(Hero). The no-argument
 trigger() remains a compatibility entry point that delegates with Dungeon.hero; the default
 activate(Hero) hook calls the pre-existing abstract activate(), so non-opted-in traps preserve

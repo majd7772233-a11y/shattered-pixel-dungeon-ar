@@ -1,6 +1,7 @@
 # LAN Native Gameplay Execution Gate
 
 **Checkpoint:** 2026-12-04 (actor-aware trap activation, floor-cell effects, delayed-pitfall guard and boss occupancy audit; remote floor fall and Native action execution remain blocked)
+**Actor-aware trap activation commit:** 52c48936440b586bd140b4c42f2572993e74cc6f (local only)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`

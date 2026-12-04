@@ -89,7 +89,7 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - actor-aware Native trap activation (Batch 4 PARTIAL; Native MOVE remains blocked)
 
-- Implementation/test/docs base: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58 on multiplayer-framework-core-14118577486727081892; current implementation/test/docs changes are local only. No push/PR/merge/deploy.
+- Base HEAD before slice: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58. Implementation/test/docs commit: 52c48936440b586bd140b4c42f2572993e74cc6f on multiplayer-framework-core-14118577486727081892 (local only; no push/PR/merge/deploy).
 - Trap.trigger(Hero) carries the Hero responsible for a cell activation. The old trigger() remains a compatibility entry point using Dungeon.hero, and default activate(Hero) delegates to the original abstract activate() so non-opted-in Native traps retain existing behavior.
 - Level.occupyCell(Char) forwards its existing actor context into trap activation. Delayed TimeFreeze/TimeBubble callbacks pass their Buff.target owner directly to Trap.trigger(Hero) rather than re-entering Level.pressCell() and being delayed again.
 - CursingTrap, GuardianTrap and PitfallTrap now apply player-owned effects to the triggering Hero; GeyserTrap's Hero knockback path includes RemoteHero; GrimTrap's 90%-HT damage cap applies to all Hero instances while its host death/badge branch remains local-Hero-only.
