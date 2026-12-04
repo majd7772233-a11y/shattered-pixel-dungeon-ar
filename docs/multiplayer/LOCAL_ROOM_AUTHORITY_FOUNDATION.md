@@ -708,3 +708,18 @@ handoff and unchanged Mob Chasm death. Full Core: 45 JUnit reports / 399 tests /
 
 This is a fail-closed crash guard only. It does not add remote fall support, and raw ACTION/LAN
 gameplay remain disabled.
+
+
+## Addendum - 2026-12-04 - Level subclass boss-occupancy identity audit
+
+A source/callsite audit of every Level subclass occupyCell(Char) override found five implementations:
+
+- CavesBossLevel, CityBossLevel and HallsBossLevel require exact ch == Dungeon.hero identity before calling their boss seal() paths.
+- PrisonBossLevel requires the same exact identity before calling progress() in either START or FIGHT_PAUSE. progress() directly interrupts/repositions Dungeon.hero, changes the host camera, restores allies relative to the local Hero and performs shared Tengu/level/scene/music mutations.
+- PrisonLevel updates Wandmaker quest music only when the occupant is the exact local Dungeon.hero.
+
+These guards already keep a RemoteHero from directly starting a host boss encounter or changing the host prison quest-music branch. No source edit was warranted, and the guard must not be widened to instanceof Hero. Boss seal()/progress() methods still contain process-global and shared-world effects; those need a host-authoritative event/transaction contract before any remote actor is allowed to trigger them.
+
+Each override still delegates to super.occupyCell(ch). The base Level actor context is partial, not a complete movement transaction: selected talent/trap-delay checks are tied to the occupying Hero, while base chasm/fall remains unsupported for non-local Heroes and shared terrain/trap/door effects remain world mutations.
+
+This addendum records static source/callsite analysis only. No dedicated boss-level runtime test was added, and the existing base Level occupancy tests do not prove generated boss-level encounter behavior. No build, device test or exact-head CI is claimed for this documentation-only audit. Raw ACTION and LAN gameplay remain disabled.

@@ -87,6 +87,16 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - boss-level cell-occupancy guard audit (source-only; Native MOVE remains blocked)
+
+- Audit base: b93161c9865a53da2834136dcad943d6486a2955 on multiplayer-framework-core-14118577486727081892. Documentation-only result; no Java source/tests changed and no push/PR/merge/deploy.
+- Reviewed every Level subclass override: CavesBossLevel, CityBossLevel, HallsBossLevel and PrisonBossLevel gate boss sealing/progression on exact ch == Dungeon.hero; PrisonLevel gates Wandmaker quest-music updates the same way.
+- The exact-identity gates are necessary. CityBossLevel.seal() and PrisonBossLevel.progress() directly consume Dungeon.hero and host camera/input state. Do not broaden these guards to ch instanceof Hero or execute boss progress on a RemoteHero.
+- The encounter methods still contain shared-world effects (boss creation, terrain/doors, statistics, music, observations and some spawn-cell displacement). These need a host-authoritative event/transaction contract before remote movement can rely on them.
+- All overrides delegate normal cell occupancy to Level.occupyCell(ch), whose actor context remains partial: Rejuvenating Steps and trap/plant delay ownership are actor-specific, while chasm/fall and other shared cell effects are not a complete per-actor movement transaction.
+- No dedicated boss-level runtime tests exist in this slice; existing NativeCombatRuntimeIntegrationTest covers base Level actor context only. This is a source/callsite audit, not runtime acceptance.
+- Native MOVE and LAN gameplay remain blocked. Next bounded audit: trace Trap.trigger(), Door and Chasm paths for implicit process-local Hero reads and actor/world-event ownership.
+
 ### 2026-12-04 - PitfallTrap delayed-victim type guard (Batch 4 PARTIAL; remote floor fall still unsupported)
 
 - Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no push/PR/merge/deploy).
@@ -105,7 +115,7 @@ The historical documentation batches established the technical references now in
 - Native HighGrass.trample() remains authoritative for final terrain: Huntress keeps FURROWED_GRASS; Warrior leaves GRASS. Shared Regeneration.regenOn() floor-lock behavior remains shared-world state. Direct public pressCell(int) and non-Hero occupancy keep the local-Hero fallback.
 - Added remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown and remoteHeroCannotBorrowLocalRejuvenatingStepsTalent. NativeCombatRuntimeIntegrationTest now has 97 @Test declarations. The headless fixture supplies a Noosa Game without an active Scene, restores prior globals, and uses cursed Native Naturalism to suppress random loot in these tests only.
 - Full local acceptance: :core:test PASS, 44 JUnit XML reports / 396 tests / 0 failures / 0 errors / 0 skipped. Isolated LanHostAnnouncerTest PASS after a one-off timing failure during an earlier full-suite attempt. :android:assembleDebug PASS (46 tasks: 5 executed, 41 up-to-date). APK 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464; v1/v2 signature verification passed; Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
-- This remains a single actor-scoped cell-effect prerequisite, not movement support. Chasm/fall and boss-level occupancy overrides, Hero.act(), dispatcher, authoritative action transaction/rollback and EVENT_BATCH production remain open. Raw ACTION remains rejected and LAN Start remains disabled.
+- This remains a single actor-scoped cell-effect prerequisite, not movement support. Base Chasm/fall remains unsupported; boss-level occupancy entry guards have since been source-audited as exact local-Hero checks, while their shared encounter effects still lack an actor-scoped authority transaction. Hero.act(), dispatcher, authoritative action transaction/rollback and EVENT_BATCH production remain open. Raw ACTION remains rejected and LAN Start remains disabled.
 - No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
 
 ### 2026-12-04 - actor-scoped floor-cell effect foundation; Native MOVE and LAN gameplay remain blocked (Batch 4 PARTIAL)

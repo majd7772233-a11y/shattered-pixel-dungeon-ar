@@ -1,3 +1,17 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 BOSS-LEVEL OCCUPANCY GUARD AUDIT; NATIVE MOVE STILL BLOCKED)
+
+- Current WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not call submit_result, terminate or close unless explicitly requested.
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892. Audit base HEAD: b93161c9865a53da2834136dcad943d6486a2955. All work remains local; no push, PR, merge, deploy or main-branch operation.
+- Source audit covered all five Level subclass occupyCell(Char) overrides: CavesBossLevel, CityBossLevel, HallsBossLevel, PrisonBossLevel and PrisonLevel. The four boss encounter/sequence triggers require exact identity ch == Dungeon.hero; PrisonLevel updates Wandmaker quest music under the same local-Hero check. No remote Hero can directly call these transition/music branches through occupancy.
+- Do not widen the guards to ch instanceof Hero. CityBossLevel.seal() and PrisonBossLevel.progress() explicitly use Dungeon.hero for ally restoration/beckoning, interruption, repositioning and camera movement. CavesBossLevel/HallsBossLevel seals create global boss/world effects; HallsBossLevel can displace an occupant of the Yog spawn cell as a shared-world operation.
+- PrisonBossLevel.progress() is called from the START and FIGHT_PAUSE occupancy branches, both behind the exact local-Hero guard. The boss-specific checks run before super.occupyCell(ch); all five overrides still delegate ordinary cell effects to the base Level implementation.
+- Base Level occupancy is only partially actor-contextual: Hero talent and trap/plant delay checks use the occupying Hero, but chasm/fall remains fail-closed for non-local Hero actors and shared terrain/trap effects are not yet a complete actor-scoped authority transaction. Existing NativeCombatRuntimeIntegrationTest covers the base cell context, not dedicated boss-level trigger behavior.
+- Decision: no Java source/test change was justified because the audited boss entry guards already fail closed for RemoteHero. This is a source/callsite audit only, not a dedicated runtime test of boss-level generation or encounter sequences. No build was run for this documentation-only slice.
+- Next bounded investigation: trace Trap.trigger() and Door/Chasm occupancy side effects for implicit Dungeon.hero assumptions and define the smallest actor-scoped world-event contract before attempting Native MOVE. Keep raw ACTION rejected, RemoteHero.act() passive and LAN gameplay-unavailable/Start gate enabled.
+- Preserve protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ untouched and unstaged. No emulator/ADB, physical-device, Wi-Fi/two-device test or exact-head CI was run.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 PITFALL DELAYED-VICTIM TYPE GUARD; REMOTE FLOOR FALL STILL UNSUPPORTED)
 
 - Current WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not call submit_result, terminate or close unless explicitly requested.

@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (trap/plant, Rejuvenating Steps and delayed-pitfall type guard; remote floor fall and Native action execution remain blocked)
+**Checkpoint:** 2026-12-04 (trap/plant, Rejuvenating Steps, delayed-pitfall guard and boss occupancy audit; remote floor fall and Native action execution remain blocked)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
@@ -112,6 +112,26 @@ This is only a type-safety/crash guard. Chasm.heroFall(), Chasm.heroLand() and I
 still operate on Dungeon.hero. Level.occupyCell chasm handling and pitfall-induced remote floor
 transition remain unsupported. Do not interpret this as remote fall support or MOVE support; keep
 raw ACTION rejected and LAN Start disabled.
+
+### 2.4 Boss-level occupancy guard audit (2026-12-04; host-only entry remains intentional)
+
+The source audit enumerated every Level subclass occupyCell(Char) override. It found five:
+
+| Override | Entry-side condition | Actor/global effects behind the condition |
+|---|---|---|
+| CavesBossLevel | ch == Dungeon.hero, plus pylon/gate checks | seal() closes the entrance, relocates an entrance occupant, creates DM300 and changes shared scene/music/statistics state. |
+| CityBossLevel | ch == Dungeon.hero, plus door-position checks | seal() restores allies relative to Dungeon.hero.pos, creates Dwarf King and beckons it toward the local Hero. |
+| HallsBossLevel | ch == Dungeon.hero, plus entrance/exit/distance checks | seal() creates Yog and may displace a Char occupying the boss spawn cell as a shared-world operation. |
+| PrisonBossLevel | ch == Dungeon.hero before START/FIGHT_PAUSE progression checks | progress() interrupts/repositions the local Hero, moves the camera and mutates the Tengu encounter, level geometry, allies, statistics and music. Its two occupancy call sites are behind this guard. |
+| PrisonLevel | ch == Dungeon.hero | Wandmaker quest-music transition is updated only for the process-local Hero. |
+
+No source change was justified: these guards already prevent a RemoteHero from directly triggering the host boss encounter or the prison quest-music branch. Do not replace exact identity with ch instanceof Hero. In particular, CityBossLevel.seal() and PrisonBossLevel.progress() contain explicit Dungeon.hero assumptions and are unsafe to call as remote-actor entry points.
+
+All five overrides still call super.occupyCell(ch), so ordinary cell effects continue through the base occupancy pipeline. That pipeline has actor context for selected Hero-owned talent and delay effects, but it is not a complete actor-scoped movement/authority transaction; chasm/fall remains fail-closed for RemoteHero, and shared map/trap/door effects still require authority/event handling.
+
+This was a source/callsite audit only. No dedicated boss-level runtime test or generated-encounter test was added, and no build/device/CI result is claimed for this documentation-only audit. Existing NativeCombatRuntimeIntegrationTest coverage for base occupancy must not be presented as boss-level acceptance.
+
+Before Native MOVE can be enabled, future work must preserve the current local-Hero behavior while introducing an explicit host-authoritative shared-world event/transaction for any boss encounter, geometry, spawn displacement, statistics, scene or music effects. Raw ACTION and LAN Start remain gated.
 
 ## 3. Existing EVENT_BATCH consumer contract
 

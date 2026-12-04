@@ -1,5 +1,14 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - boss-level occupancy guards audited; Native gameplay still gated
+
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; audit base HEAD b93161c9865a53da2834136dcad943d6486a2955. Documentation-only; no Java source/tests changed, no push or deploy.
+- All five Level subclass occupyCell(Char) overrides were inspected. CavesBossLevel, CityBossLevel, HallsBossLevel and PrisonBossLevel require exact local Dungeon.hero identity before boss seal/progression; PrisonLevel applies the same rule to Wandmaker quest music.
+- The existing guards correctly prevent RemoteHero from directly starting these host-specific scene/encounter effects. Do not widen to instanceof Hero: CityBossLevel.seal() and PrisonBossLevel.progress() read/mutate Dungeon.hero, scene and camera state.
+- This is a source/callsite audit, not a boss-level runtime test. Existing base occupancy tests do not prove boss encounter generation or progression. Shared effects still need an authority/event transaction.
+- Base chasm/fall remains unsupported for RemoteHero; selected trap-delay and Rejuvenating Steps effects use actor context, but the overall occupancy pipeline is not a complete Native movement transaction. Keep raw ACTION rejected and LAN Start/gameplay unavailable.
+- Next bounded investigation: audit Trap.trigger(), Door and Chasm paths for implicit process-local Hero assumptions before any Native MOVE work.
+
 ## Current continuation checkpoint - 2026-12-04 - delayed pitfall victim type guard; remote floor fall still gated
 
 - Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; parent checkpoint 753813ceaeb2da2450d867f212afda9506ebdf2a.
@@ -17,7 +26,7 @@
 - Level.occupyCell(Char) and Talent.RejuvenatingStepsCooldown.iconFadePercent() now resolve Rejuvenating Steps ownership, talent points, cooldown and icon projection from the actual Hero, including a RemoteHero. Native HighGrass.trample() and shared floor-lock Regeneration.regenOn() are preserved.
 - Regressions cover a two-point Remote Huntress (furrow count 1, cooldown 5, icon fade 1, own Buffs), and prove a RemoteHero without the talent cannot borrow the host's talent. NativeCombatRuntimeIntegrationTest has 97 declarations.
 - Full Core: 396 tests / 44 JUnit reports / 0 failures/errors/skips. Android Debug build PASS; APK 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464, v1/v2 verified.
-- This is not Native movement execution. Chasm/fall and boss-level occupancy overrides remain unscoped; Hero.act()/dispatcher still use Dungeon.hero; no authority action commit, rollback or EVENT_BATCH producer exists. Keep raw ACTION rejected and LAN Start/gameplay unavailable.
+- This is not Native movement execution. Base Chasm/fall remains unsupported for RemoteHero; boss-level occupancy guards have since been source-audited and remain host-only, while their shared encounter effects still lack an actor-scoped authority transaction. Hero.act()/dispatcher still use Dungeon.hero; no authority action commit, rollback or EVENT_BATCH producer exists. Keep raw ACTION rejected and LAN Start/gameplay unavailable.
 - No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 remains PARTIAL/OPEN. See LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md.
 
 ## Current continuation checkpoint - 2026-12-04 - partial actor-scoped floor-cell context; Native gameplay still gated

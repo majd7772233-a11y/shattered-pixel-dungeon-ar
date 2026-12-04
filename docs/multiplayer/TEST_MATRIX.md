@@ -1,6 +1,17 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - boss-level occupancy guard audit (source-only; no new runtime tests)
+
+Audit base HEAD: b93161c9865a53da2834136dcad943d6486a2955. Documentation-only; no Java source or test files changed.
+
+- Source review covered all five Level subclass overrides: CavesBossLevel, CityBossLevel, HallsBossLevel, PrisonBossLevel and PrisonLevel.
+- The four boss entry/progression branches and the PrisonLevel quest-music branch all use exact ch == Dungeon.hero identity. RemoteHero therefore cannot directly invoke these host-only branches through occupyCell.
+- PrisonBossLevel.progress() is reached from the START/FIGHT_PAUSE occupancy paths after the identity guard; its implementation uses Dungeon.hero for interruption, position, sprite and camera operations.
+- All overrides call the base Level.occupyCell(ch) afterward. Existing NativeCombatRuntimeIntegrationTest cases verify selected base-level actor context (TimeBubble, trap interruption and Rejuvenating Steps), not boss-level generation, seal or progress behavior.
+- No dedicated boss-level runtime test was added because the current behavior was already guarded and safely changing/triggering generated boss encounter state would broaden this audit. This is source inspection, not runtime acceptance.
+- No build/device/exact-head CI claim is made for this documentation-only audit. Native MOVE and LAN Start remain blocked.
+
 ## 2026-12-04 - PitfallTrap delayed-victim type guard (partial; remote floor fall disabled)
 
 Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no exact-head CI).
