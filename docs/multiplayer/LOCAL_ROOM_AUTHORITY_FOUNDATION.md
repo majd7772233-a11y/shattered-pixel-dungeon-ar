@@ -665,6 +665,8 @@ Batch 4 remains OPEN.
 
 ## Addendum - 2026-12-04 - actor-owned Rejuvenating Steps in base Level occupancy
 
+Implementation/test/documentation commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; not pushed).
+
 The base Level.occupyCell(Char) Rejuvenating Steps branch now derives talent admission and point
 counts from the Hero that actually occupies the cell. Furrow counter gain and cooldown duration
 are actor-owned. Talent.RejuvenatingStepsCooldown.iconFadePercent() likewise resolves the Hero

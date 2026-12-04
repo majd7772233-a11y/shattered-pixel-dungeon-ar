@@ -3,6 +3,7 @@
 ## Current continuation checkpoint - 2026-12-04 - actor-owned Rejuvenating Steps foundation; Native gameplay still gated
 
 - Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; parent checkpoint 36c37e28e253d65a0e394ccbcfaa4e3ed530ff55. Source/test/docs changes for this slice are local only.
+- Implementation/test/permanent-documents commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; no push).
 - Level.occupyCell(Char) and Talent.RejuvenatingStepsCooldown.iconFadePercent() now resolve Rejuvenating Steps ownership, talent points, cooldown and icon projection from the actual Hero, including a RemoteHero. Native HighGrass.trample() and shared floor-lock Regeneration.regenOn() are preserved.
 - Regressions cover a two-point Remote Huntress (furrow count 1, cooldown 5, icon fade 1, own Buffs), and prove a RemoteHero without the talent cannot borrow the host's talent. NativeCombatRuntimeIntegrationTest has 97 declarations.
 - Full Core: 396 tests / 44 JUnit reports / 0 failures/errors/skips. Android Debug build PASS; APK 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464, v1/v2 verified.

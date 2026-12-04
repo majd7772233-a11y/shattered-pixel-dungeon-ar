@@ -89,6 +89,8 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - actor-owned Rejuvenating Steps and cooldown projection (Batch 4 PARTIAL; gameplay still gated)
 
+- Implementation/test/deep-documentation commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; no push/PR/merge/deploy).
+
 - Level.occupyCell(Char) resolves Rejuvenating Steps admission and talent points from the Hero that actually occupies the cell, including a RemoteHero. Furrow counter gain (3 - points) and cooldown duration (15 - 5 * points) use that actor. Talent.RejuvenatingStepsCooldown.iconFadePercent() reads the Hero owning the Buff through target.
 - Native HighGrass.trample() remains authoritative for final terrain: Huntress keeps FURROWED_GRASS; Warrior leaves GRASS. Shared Regeneration.regenOn() floor-lock behavior remains shared-world state. Direct public pressCell(int) and non-Hero occupancy keep the local-Hero fallback.
 - Added remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown and remoteHeroCannotBorrowLocalRejuvenatingStepsTalent. NativeCombatRuntimeIntegrationTest now has 97 @Test declarations. The headless fixture supplies a Noosa Game without an active Scene, restores prior globals, and uses cursed Native Naturalism to suppress random loot in these tests only.

@@ -3,6 +3,8 @@
 
 ## 2026-12-04 - actor-owned Rejuvenating Steps floor-cell foundation (partial; LAN gameplay disabled)
 
+Implementation/test commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; no exact-head CI).
+
 - NativeCombatRuntimeIntegrationTest.remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown verifies a two-point Remote Huntress receives the Native furrow count of 1, five-turn Rejuvenating Steps cooldown and owner-specific cooldown icon projection, without leaking talent Buffs to the local Hero. Final terrain is FURROWED_GRASS, as preserved by Native HighGrass.trample().
 - NativeCombatRuntimeIntegrationTest.remoteHeroCannotBorrowLocalRejuvenatingStepsTalent gives the local Hero the talent while the RemoteHero has none; the RemoteHero must leave grass unchanged and receive no talent Buffs, while the local Warrior retains Native behavior and final GRASS terrain.
 - Level.occupyCell derives talent admission, points, furrow counter and cooldown from the actual occupying Hero. Talent.RejuvenatingStepsCooldown.iconFadePercent() resolves the owner from Buff.target. The shared Regeneration.regenOn() floor-lock check and Native HighGrass.trample() are unchanged.
