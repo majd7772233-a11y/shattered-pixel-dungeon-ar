@@ -96,7 +96,7 @@ public class GrimTrap extends Trap {
 					int damage = Math.round(finalTarget.HT/2f + finalTarget.HP/2f);
 
 					//can't do more than 90% HT for the hero specifically
-					if (finalTarget == Dungeon.hero){
+					if (finalTarget instanceof Hero){
 						damage = (int)Math.min(damage, finalTarget.HT*0.9f);
 					}
 

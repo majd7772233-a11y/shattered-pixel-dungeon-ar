@@ -23,6 +23,7 @@ package com.shatteredpixel.shatteredpixeldungeon.levels.traps;
 
 import com.shatteredpixel.shatteredpixeldungeon.Assets;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.FlavourBuff;
 import com.shatteredpixel.shatteredpixeldungeon.journal.Bestiary;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
@@ -90,6 +91,14 @@ public abstract class Trap implements Bundlable {
 	}
 
 	public void trigger() {
+		trigger(Dungeon.hero);
+	}
+
+	/**
+	 * Triggers this trap with the Hero whose cell entry caused the activation.
+	 * Direct/legacy callers continue to use the local Dungeon.hero context.
+	 */
+	public void trigger(Hero activatingHero) {
 		if (active) {
 			if (Dungeon.level.heroFOV[pos]) {
 				Sample.INSTANCE.play(Assets.Sounds.TRAP);
@@ -98,11 +107,19 @@ public abstract class Trap implements Bundlable {
 			Dungeon.level.discover(pos);
 			Bestiary.setSeen(getClass());
 			Bestiary.countEncounter(getClass());
-			activate();
+			activate(activatingHero == null ? Dungeon.hero : activatingHero);
 		}
 	}
 
 	public abstract void activate();
+
+	/**
+	 * Actor-aware activation hook. Existing traps retain their native activation
+	 * behavior unless they explicitly need the triggering Hero.
+	 */
+	public void activate(Hero activatingHero) {
+		activate();
+	}
 
 	public void disarm(){
 		active = false;

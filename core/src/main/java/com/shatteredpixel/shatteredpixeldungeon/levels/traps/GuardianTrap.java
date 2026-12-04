@@ -23,6 +23,7 @@ package com.shatteredpixel.shatteredpixeldungeon.levels.traps;
 
 import com.shatteredpixel.shatteredpixeldungeon.Assets;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Statue;
 import com.shatteredpixel.shatteredpixeldungeon.effects.CellEmitter;
@@ -44,6 +45,12 @@ public class GuardianTrap extends Trap {
 
 	@Override
 	public void activate() {
+		activate(Dungeon.hero);
+	}
+
+	@Override
+	public void activate(Hero activatingHero) {
+		Hero targetHero = activatingHero == null ? Dungeon.hero : activatingHero;
 
 		for (Mob mob : Dungeon.level.mobs) {
 			mob.beckon( pos );
@@ -63,7 +70,7 @@ public class GuardianTrap extends Trap {
 			guardian.pos = Dungeon.level.randomRespawnCell( guardian );
 			if (guardian.pos != -1) {
 				GameScene.add(guardian);
-				guardian.beckon(Dungeon.hero.pos);
+				guardian.beckon(targetHero.pos);
 			}
 		}
 

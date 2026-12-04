@@ -1379,7 +1379,7 @@ public abstract class Level implements Bundlable {
 				if (activatingHero == Dungeon.hero && Dungeon.hero.pos == cell) {
 					Dungeon.hero.interrupt();
 				}
-				trap.trigger();
+				trap.trigger(activatingHero);
 
 			}
 		}

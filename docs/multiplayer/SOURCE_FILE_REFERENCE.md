@@ -150,8 +150,8 @@ For line/method responsibilities, use COMPONENT_AND_FILE_MAP.md and the Phase 10
 | Test path | Current source evidence |
 |---|---|
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NetworkProtocolParityTest.java | 15 JVM tests for canonical envelope parser/serializer, strict required and optional fields, version/sequence, malformed JSON, unknown types, scoped LAN/Bluetooth legacy compatibility, HeroAction Optional mapping and transport framing/action parsing. |
-| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 97 declarations. Current additions cover RemoteHero trap TimeBubble ownership/non-interruption, non-Hero fallback, Rejuvenating Steps talent-point/cooldown/icon ownership, and denial of host-talent borrowing. |
-| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/levels/traps/PitfallTrapTest.java | 3 tests: RemoteHero delayed-pit type guard/no host fall, local-Hero fall flag preservation and Mob Chasm death preservation |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 99 declarations. Current additions cover RemoteHero trap TimeBubble ownership/non-interruption, actor-aware Trap.trigger identity, legacy local press fallback, non-Hero fallback, Rejuvenating Steps talent-point/cooldown/icon ownership, and denial of host-talent borrowing. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/levels/traps/PitfallTrapTest.java | 4 tests: RemoteHero delayed-pit type guard/no host fall, local-Hero fall flag preservation, Mob Chasm death preservation and guest-owned delayed-pit Buff |
 
 These are automated JVM tests. They do not prove a production Worker deployment or a physical two-device session.
 
@@ -165,8 +165,15 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/hero/RemoteHero.java | Delegated native Hero representation; passive act() remains gated pending actor-scoped Native execution |
 | actors/hero/Talent.java | Hero talent definitions and Buff presentation; Rejuvenating Steps cooldown projection resolves from Buff.target Hero |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
-| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze and Rejuvenating Steps talent/cooldown to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
-| levels/traps/PitfallTrap.java | DelayedPit victim dispatch is type-safe: local Hero retains room-wide fall, Mob retains Native Chasm death, RemoteHero is left in place until actor-scoped floor transitions exist |
+| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze, Rejuvenating Steps and cell-triggered Trap.trigger(Hero) to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
+| levels/traps/Trap.java | Legacy trigger() retains Dungeon.hero context; actor-aware trigger(Hero) forwards explicit cell activator; default activate(Hero) falls back to existing activate() implementations |
+| levels/traps/CursingTrap.java | Curses the activating Hero when it occupies the trap cell; shared heap-item curse remains |
+| levels/traps/GuardianTrap.java | Beckons newly spawned Guardians toward the activating Hero; Mob/world spawn changes remain shared |
+| levels/traps/GeyserTrap.java | Uses the Hero-safe knockback direction selection for all Hero subclasses |
+| levels/traps/GrimTrap.java | Applies the Native 90%-HT safety cap to any Hero while preserving host-only death/game-over handling |
+| plants/Swiftthistle.java | TimeBubble delayed trap presses retain their owner when Trap.trigger is finally called |
+| items/artifacts/TimekeepersHourglass.java | TimeFreeze delayed trap presses retain their owner when Trap.trigger is finally called |
+| levels/traps/PitfallTrap.java | DelayedPit Buff belongs to the activating Hero; victim dispatch remains type-safe: local Hero retains room-wide fall, Mob retains Native Chasm death, RemoteHero remains on the current floor until actor-scoped transitions exist |
 | Dungeon.java | Run seed, generation, depth and floor lifecycle; seed is injected before generation through HeroSelectScene |
 | scenes/TitleScene.java | Multiplayer entry point |
 | scenes/MultiplayerTransportScene.java | Shared game-menu visual system; responsive portrait cards and three-column landscape transport selector |

@@ -31,6 +31,19 @@ public class PitfallTrapTest {
     }
 
     @Test
+    public void pitfallDelayIsOwnedByTheHeroThatTriggeredTheTrap() {
+        RemoteHero remote = new RemoteHero();
+        remote.HP = remote.HT = 20;
+
+        PitfallTrap.DelayedPit delayed = PitfallTrap.scheduleDelayedPit(remote);
+
+        Assert.assertSame("The RemoteHero must own its delayed pit effect",
+                delayed, remote.buff(PitfallTrap.DelayedPit.class));
+        Assert.assertNull("Scheduling a remote pit must not attach the delay to the host",
+                localHero.buff(PitfallTrap.DelayedPit.class));
+    }
+
+    @Test
     public void remoteHeroIsNotCastToMobOrSentThroughHostFallTransition() {
         RemoteHero remote = new RemoteHero();
         remote.HP = remote.HT = 20;

@@ -50,6 +50,11 @@ public class CursingTrap extends Trap {
 
 	@Override
 	public void activate() {
+		activate(Dungeon.hero);
+	}
+
+	@Override
+	public void activate(Hero activatingHero) {
 		if (Dungeon.level.heroFOV[ pos ]) {
 			CellEmitter.get(pos).burst(ShadowParticle.UP, 5);
 			Sample.INSTANCE.play(Assets.Sounds.CURSED);
@@ -63,8 +68,8 @@ public class CursingTrap extends Trap {
 			}
 		}
 
-		if (Dungeon.hero.pos == pos && !Dungeon.hero.flying){
-			curse(Dungeon.hero);
+		if (activatingHero != null && activatingHero.pos == pos && !activatingHero.flying){
+			curse(activatingHero);
 		}
 	}
 

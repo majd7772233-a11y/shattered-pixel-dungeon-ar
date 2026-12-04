@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (trap/plant, Rejuvenating Steps, delayed-pitfall guard and boss occupancy audit; remote floor fall and Native action execution remain blocked)
+**Checkpoint:** 2026-12-04 (actor-aware trap activation, floor-cell effects, delayed-pitfall guard and boss occupancy audit; remote floor fall and Native action execution remain blocked)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
@@ -132,6 +132,59 @@ All five overrides still call super.occupyCell(ch), so ordinary cell effects con
 This was a source/callsite audit only. No dedicated boss-level runtime test or generated-encounter test was added, and no build/device/CI result is claimed for this documentation-only audit. Existing NativeCombatRuntimeIntegrationTest coverage for base occupancy must not be presented as boss-level acceptance.
 
 Before Native MOVE can be enabled, future work must preserve the current local-Hero behavior while introducing an explicit host-authoritative shared-world event/transaction for any boss encounter, geometry, spawn displacement, statistics, scene or music effects. Raw ACTION and LAN Start remain gated.
+
+### 2.5 Actor-aware floor-cell trap activation (2026-12-04; partial, not Native MOVE)
+
+The cell-entry path used to preserve Hero identity for trap-delay admission but discard it at
+Trap.trigger(). That made actor-sensitive trap implementations fall back to the process-local
+Dungeon.hero, even when a RemoteHero had entered the trap cell.
+
+The bounded extraction now carries actor identity through the trap activation boundary:
+
+- Trap.trigger(Hero) accepts the Hero responsible for the cell press. The legacy no-argument
+  trigger() continues to pass Dungeon.hero.
+- The default activate(Hero) hook delegates to the existing abstract activate(). Traps that do
+  not explicitly opt into actor-owned behavior therefore retain their old Native activation path.
+- Level.occupyCell(Char) sends its already-resolved activatingHero to trap.trigger(...).
+  Public Level.pressCell(int) and its local-Hero fallback remain unchanged.
+- CursingTrap curses the Hero that occupied the trigger cell; GuardianTrap beckons spawned
+  Guardians toward that Hero; and PitfallTrap attaches DelayedPit to that Hero.
+- GeyserTrap now selects its Hero-safe knockback direction for any Hero, including RemoteHero.
+  GrimTrap applies the Native 90%-HT damage cap to any Hero, while its death/badge/run-ending
+  branch remains restricted to exact Dungeon.hero.
+- The TimeFreeze and TimeBubble delayed-press callbacks pass their owning Buff.target to
+  Trap.trigger(Hero) directly. They do not route through Level.pressCell() again: that would
+  re-enter the delay admission path and could defer the same trap a second time.
+- Other trap implementations inherit the default actor hook and have not been silently converted
+  to guest behavior. In particular, DisarmingTrap still depends on process-global quickslot
+  state; WarpingTrap still checks Dungeon.hero and clears shared exploration maps; projectile,
+  rockfall and explosive traps retain local-Hero-only game-over/badge handling where required.
+
+Regression coverage:
+NativeCombatRuntimeIntegrationTest.remoteHeroCellEntryPassesItsIdentityToTrapActivation
+proves the exact RemoteHero reaches the trap; legacyDirectCellPressKeepsTheLocalHeroTrapContext
+preserves the original public press behavior; and
+PitfallTrapTest.pitfallDelayIsOwnedByTheHeroThatTriggeredTheTrap proves delayed pit ownership.
+Full Core passes: 45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped.
+NativeCombatRuntimeIntegrationTest has 99 tests and PitfallTrapTest has 4.
+
+Android Debug build passes (:android:assembleDebug, 46 tasks: 7 executed, 39 up-to-date).
+APK: 37,177,136 bytes; SHA-256
+4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355.
+apksigner v1/v2 verification passes; Debug certificate SHA-256 remains
+5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+No repository local.properties was created.
+
+This remains a narrow activation-context extraction, not a complete actor-scoped movement transaction.
+Door opening/closing, shared terrain/trap mutations, process-global inventory/exploration state,
+Chasm transitions and boss encounter effects remain world/host operations. The earlier delayed-pit
+type guard still leaves a RemoteHero on the current floor: Chasm.heroFall(), heroLand() and
+InterlevelScene remain local-Dungeon.hero-bound. Do not temporarily swap Dungeon.hero.
+
+Hero.act() and MultiplayerActionDispatcher remain singleton-bound. There is no actor-scoped
+Native MOVE transaction, rollback or production EVENT_BATCH producer. Keep raw ACTION rejected
+and LAN Start/gameplay disabled. No emulator/ADB install, physical device, two-peer LAN or exact-head
+CI test was run.
 
 ## 3. Existing EVENT_BATCH consumer contract
 

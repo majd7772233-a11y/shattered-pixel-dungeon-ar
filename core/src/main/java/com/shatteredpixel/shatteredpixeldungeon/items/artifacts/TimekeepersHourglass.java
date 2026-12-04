@@ -404,7 +404,7 @@ public class TimekeepersHourglass extends Artifact {
 						}
 						Trap t = Dungeon.level.traps.get(cell);
 						if (t != null){
-							t.trigger();
+							t.trigger(target instanceof Hero ? (Hero)target : Dungeon.hero);
 						}
 					}
 					Actor.remove(this);

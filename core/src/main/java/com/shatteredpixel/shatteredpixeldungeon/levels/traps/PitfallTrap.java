@@ -24,6 +24,7 @@ package com.shatteredpixel.shatteredpixeldungeon.levels.traps;
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.FlavourBuff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
@@ -49,15 +50,18 @@ public class PitfallTrap extends Trap {
 
 	@Override
 	public void activate() {
-		
+		activate(Dungeon.hero);
+	}
+
+	@Override
+	public void activate(Hero activatingHero) {
 		if( Dungeon.bossLevel() || Dungeon.depth > 25 || Dungeon.branch != 0){
 			GLog.w(Messages.get(this, "no_pit"));
 			return;
 		}
 
-		DelayedPit p = Buff.append(Dungeon.hero, DelayedPit.class, 1);
-		p.depth = Dungeon.depth;
-		p.branch = Dungeon.branch;
+		Hero targetHero = activatingHero == null ? Dungeon.hero : activatingHero;
+		DelayedPit p = scheduleDelayedPit(targetHero);
 
 		ArrayList<Integer> positions = new ArrayList<>();
 		for (int i : PathFinder.NEIGHBOURS9){
@@ -68,12 +72,18 @@ public class PitfallTrap extends Trap {
 		}
 		p.setPositions(positions);
 
-		if (pos == Dungeon.hero.pos){
+		if (pos == targetHero.pos){
 			GLog.n(Messages.get(this, "triggered_hero"));
 		} else if (Dungeon.level.heroFOV[pos]){
 			GLog.n(Messages.get(this, "triggered"));
 		}
+	}
 
+	static DelayedPit scheduleDelayedPit(Hero targetHero) {
+		DelayedPit p = Buff.append(targetHero, DelayedPit.class, 1);
+		p.depth = Dungeon.depth;
+		p.branch = Dungeon.branch;
+		return p;
 	}
 
 	public static class DelayedPit extends FlavourBuff {

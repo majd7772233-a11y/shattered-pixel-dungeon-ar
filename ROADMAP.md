@@ -87,6 +87,18 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - actor-aware Native trap activation (Batch 4 PARTIAL; Native MOVE remains blocked)
+
+- Implementation/test/docs base: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58 on multiplayer-framework-core-14118577486727081892; current implementation/test/docs changes are local only. No push/PR/merge/deploy.
+- Trap.trigger(Hero) carries the Hero responsible for a cell activation. The old trigger() remains a compatibility entry point using Dungeon.hero, and default activate(Hero) delegates to the original abstract activate() so non-opted-in Native traps retain existing behavior.
+- Level.occupyCell(Char) forwards its existing actor context into trap activation. Delayed TimeFreeze/TimeBubble callbacks pass their Buff.target owner directly to Trap.trigger(Hero) rather than re-entering Level.pressCell() and being delayed again.
+- CursingTrap, GuardianTrap and PitfallTrap now apply player-owned effects to the triggering Hero; GeyserTrap's Hero knockback path includes RemoteHero; GrimTrap's 90%-HT damage cap applies to all Hero instances while its host death/badge branch remains local-Hero-only.
+- Added three regressions: remote Hero identity reaches trap activation, legacy direct press still uses local Hero, and delayed pitfall Buff attaches to its triggering Hero. NativeCombatRuntimeIntegrationTest has 99 declarations; PitfallTrapTest has 4.
+- Full Core: 45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped; :core:test PASS. Focused Native/Pitfall reports: 99/99 and 4/4.
+- Android Debug: :android:assembleDebug PASS, 46 actionable tasks (7 executed, 39 up-to-date). APK 37,177,136 bytes, SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355; apksigner v1/v2 verification passed. Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1. No local.properties was created; SDK was passed through environment variables.
+- Actor context remains partial. DisarmingTrap depends on process-global quickslot state; WarpingTrap reads Dungeon.hero and mutates shared visited/mapped state; several projectile/rockfall/explosive traps preserve host-only game-over/badge logic. Door and Chasm shared-world behavior is not made actor-scoped. Remote Pitfall attaches its delay to the guest, but remote floor transition remains unsupported.
+- Do not treat this as Native MOVE or open multiplayer gameplay. Hero.act()/dispatcher remain Dungeon.hero-bound; no actor-scoped action transaction/rollback or production EVENT_BATCH producer exists. Raw ACTION remains rejected and LAN Start/gameplay stays disabled. No device/emulator/ADB/two-peer or exact-head CI acceptance was run.
+
 ### 2026-12-04 - boss-level cell-occupancy guard audit (source-only; Native MOVE remains blocked)
 
 - Audit base: b93161c9865a53da2834136dcad943d6486a2955 on multiplayer-framework-core-14118577486727081892. Documentation-only result; no Java source/tests changed and no push/PR/merge/deploy.

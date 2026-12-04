@@ -1,6 +1,21 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - actor-aware trap activation (partial; no Native MOVE)
+
+Implementation/test/docs base: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58; current changes are local only.
+
+- NativeCombatRuntimeIntegrationTest.remoteHeroCellEntryPassesItsIdentityToTrapActivation proves that a RemoteHero entering a trap cell is the exact actor passed to Trap.activate(Hero) and that Dungeon.hero remains unchanged.
+- NativeCombatRuntimeIntegrationTest.legacyDirectCellPressKeepsTheLocalHeroTrapContext proves the public Level.pressCell(int) path still supplies the local Hero context.
+- PitfallTrapTest.pitfallDelayIsOwnedByTheHeroThatTriggeredTheTrap proves the delayed pit Buff is attached to RemoteHero and not the host.
+- Existing Native/Pitfall suites: 99/99 and 4/4 PASS. Full Core: 45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped; :core:test BUILD SUCCESSFUL.
+- Actor-aware trap behavior is deliberately opt-in through the default Trap.activate(Hero) fallback. CursingTrap, GuardianTrap and PitfallTrap use the activating Hero; GeyserTrap includes Hero subclasses in its safe knockback branch; GrimTrap applies the Hero-specific 90%-HT cap to all Hero instances but retains exact-local-Hero death handling.
+- TimeFreeze and TimeBubble pass their owning Buff target directly into Trap.trigger(Hero) when releasing a delayed press. This avoids re-entering Level.pressCell() and being deferred again.
+- Android Debug: :android:assembleDebug BUILD SUCCESSFUL (46 tasks; 7 executed, 39 up-to-date). APK 37,177,136 bytes; SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355; apksigner v1/v2 verified. Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1. SDK was passed through process environment; no local.properties was created.
+- This does not make every trap actor-scoped: DisarmingTrap still depends on global quickslot state; WarpingTrap depends on Dungeon.hero/shared exploration state; projectile/rockfall/explosive traps retain host-only game-over behavior. Door and Chasm remain shared-world/host operations. Remote pitfall Buff ownership does not support remote floor transitions.
+- No emulator/device/ADB, two-peer LAN or exact-head CI test is claimed. Raw ACTION and LAN Start/gameplay remain gated.
+
+
 ## 2026-12-04 - boss-level occupancy guard audit (source-only; no new runtime tests)
 
 Audit base HEAD: b93161c9865a53da2834136dcad943d6486a2955. Documentation-only; no Java source or test files changed.

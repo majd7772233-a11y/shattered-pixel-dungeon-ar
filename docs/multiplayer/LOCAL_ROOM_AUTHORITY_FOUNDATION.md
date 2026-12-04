@@ -723,3 +723,37 @@ These guards already keep a RemoteHero from directly starting a host boss encoun
 Each override still delegates to super.occupyCell(ch). The base Level actor context is partial, not a complete movement transaction: selected talent/trap-delay checks are tied to the occupying Hero, while base chasm/fall remains unsupported for non-local Heroes and shared terrain/trap/door effects remain world mutations.
 
 This addendum records static source/callsite analysis only. No dedicated boss-level runtime test was added, and the existing base Level occupancy tests do not prove generated boss-level encounter behavior. No build, device test or exact-head CI is claimed for this documentation-only audit. Raw ACTION and LAN gameplay remain disabled.
+
+## Addendum - 2026-12-04 - actor-aware cell-triggered trap activation
+
+The base cell-entry path now forwards the occupying Hero into Trap.trigger(Hero). The no-argument
+trigger() remains a compatibility entry point that delegates with Dungeon.hero; the default
+activate(Hero) hook calls the pre-existing abstract activate(), so non-opted-in traps preserve
+their old Native behavior.
+
+The opted-in effects are deliberately narrow:
+
+- CursingTrap curses the Hero that occupied the trigger cell.
+- GuardianTrap directs newly spawned Guardians toward that Hero.
+- PitfallTrap attaches its DelayedPit Buff to the activating Hero.
+- GeyserTrap recognizes RemoteHero as a Hero for its safe knockback direction selection.
+- GrimTrap applies its 90%-HT cap to all Heroes; local-only sound/death/badge flow remains gated on
+  exact Dungeon.hero.
+- TimeFreeze and TimeBubble delayed callbacks pass their owner from Buff.target directly to the
+  trap trigger. Calling Level.pressCell() again would re-enter delay admission and can defer the
+  same trap again.
+
+Tests: remoteHeroCellEntryPassesItsIdentityToTrapActivation,
+legacyDirectCellPressKeepsTheLocalHeroTrapContext, and
+pitfallDelayIsOwnedByTheHeroThatTriggeredTheTrap. Full Core: 45 reports / 402 tests /
+0 failures / 0 errors / 0 skipped. Android Debug build passes; APK 37,177,136 bytes,
+SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355;
+v1/v2 signature verification passes. No emulator/device/two-peer run or exact-head CI is claimed.
+
+The actor hook is not a general promise that every trap is safe for RemoteHero. DisarmingTrap uses
+process-global quickslot state; WarpingTrap reads Dungeon.hero and resets shared visited/mapped
+state; several projectile/rockfall/explosive traps keep local-Hero-only death/badge effects.
+Door/terrain mutations and Chasm floor transitions remain shared-world or host-only operations.
+Remote pit ownership is correct, but the delayed fall still does not transition a guest. No
+Dungeon.hero swap, Native MOVE, authority action transaction, rollback or EVENT_BATCH producer
+was introduced. Keep raw ACTION and LAN gameplay disabled.

@@ -209,6 +209,45 @@ public class NativeCombatRuntimeIntegrationTest {
     }
 
     @Test
+    public void remoteHeroCellEntryPassesItsIdentityToTrapActivation() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        Actor.add(remote);
+
+        int cell = 8 * level.width() + 8;
+        ActorRecordingTrap trap = installActorRecordingTrap(cell);
+        remote.pos = cell;
+
+        level.occupyCell(remote);
+
+        Assert.assertSame("Trap activation must retain the RemoteHero that entered the cell",
+                remote, trap.activatingHero);
+        Assert.assertSame("Passing a remote actor must not replace the local Hero singleton",
+                hero, Dungeon.hero);
+    }
+
+    @Test
+    public void legacyDirectCellPressKeepsTheLocalHeroTrapContext() {
+        int cell = 9 * level.width() + 9;
+        ActorRecordingTrap trap = installActorRecordingTrap(cell);
+
+        level.pressCell(cell);
+
+        Assert.assertSame("Legacy direct presses must retain their original local-Hero context",
+                hero, trap.activatingHero);
+    }
+
+    private ActorRecordingTrap installActorRecordingTrap(int cell) {
+        ActorRecordingTrap trap = new ActorRecordingTrap();
+        trap.set(cell);
+        trap.disarmedByActivation = false;
+        level.traps.put(cell, trap);
+        level.setTestTerrain(Terrain.TRAP, cell);
+        return trap;
+    }
+
+    @Test
     public void remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown() {
         RemoteHero remote = new RemoteHero();
         remote.heroClass = HeroClass.HUNTRESS;
@@ -5192,6 +5231,19 @@ public class NativeCombatRuntimeIntegrationTest {
         }
     }
 
+    private static final class ActorRecordingTrap extends Trap {
+        private Hero activatingHero;
+
+        @Override
+        public void activate() {
+            activatingHero = Dungeon.hero;
+        }
+
+        @Override
+        public void activate(Hero actor) {
+            activatingHero = actor;
+        }
+    }
     private static final class CountingTrap extends Trap {
         private int activations;
 
