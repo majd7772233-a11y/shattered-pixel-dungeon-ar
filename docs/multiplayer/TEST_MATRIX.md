@@ -3,7 +3,7 @@
 
 ## 2026-12-04 - Native MOVE transaction output contract (Batch 8; no execution path)
 
-- Source parent: 4d742cb147920a89a3c325f8951ebba53430e3c9. New files: NativeMoveTransaction.java and NativeMoveTransactionTest.java; LocalRoomAuthority.NativeRoomAuthorityPort gained a default commitMove(Request) returning null.
+- Source parent: 4d742cb147920a89a3c325f8951ebba53430e3c9. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only). New files: NativeMoveTransaction.java and NativeMoveTransactionTest.java; LocalRoomAuthority.NativeRoomAuthorityPort gained a default commitMove(Request) returning null.
 - Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeMoveTransactionTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LocalRoomAuthorityTest --no-daemon --console=plain.
 - Final combined run after adding the fail-closed default-port regression: BUILD SUCCESSFUL in 53s; NativeMoveTransactionTest 11 tests / 0 failures / 0 errors / 0 skipped; LocalRoomAuthorityTest 19 tests / 0 failures / 0 errors / 0 skipped.
 - The contract validator checks one contiguous PLAYER_MOVED event, exact actor/request/from/to fields, correlated ACTION_ACCEPTED, one matching EVENT_BATCH row, server message identity, complete post-world snapshot, matching seed/depth/branch/publisher/term, publisher readiness and no pending transition.

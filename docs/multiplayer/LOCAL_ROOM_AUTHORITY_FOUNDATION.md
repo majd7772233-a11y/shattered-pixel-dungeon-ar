@@ -888,6 +888,8 @@ exact-head CI was run in this audit.
 
 ## 11. Addendum - 2026-12-04 - Native MOVE output contract scaffold (no executor)
 
+Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only).
+
 The NativeRoomAuthorityPort now exposes commitMove(NativeMoveTransaction.Request) as a default method returning null. This preserves source compatibility for existing test fakes and keeps every unimplemented production port fail-closed. SPDNativeRoomAuthorityPort does not override it, and LocalRoomAuthority.handle does not call it. ACTION remains outside RoomAuthorityProtocol.isClientCommand() and continues to receive UNSUPPORTED_ROOM_OPERATION.
 
 NativeMoveTransaction.Request binds the authenticated player/request identity to the expected seed, sequence, depth, branch, publisher ID/term and source/destination cells. Commit accepts only a complete post-action WorldState with the same floor and publisher identity, publisherReady true, no transition pending and exactly the next sequence. It also validates a correlated SERVER ACTION_ACCEPTED and a one-row SERVER EVENT_BATCH containing the same PLAYER_MOVED actor/fromPos/pos result.

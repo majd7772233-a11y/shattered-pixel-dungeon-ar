@@ -475,7 +475,7 @@ guard coverage only. No device/two-peer LAN or exact-head CI was run.
 
 ## Batch 8 - Native MOVE result contract scaffold (2026-12-04)
 
-Batch 8 starts from 4d742cb147920a89a3c325f8951ebba53430e3c9 and adds a strict output DTO/validator plus a fail-closed Native port seam. It does not execute or admit gameplay.
+Batch 8 starts from 4d742cb147920a89a3c325f8951ebba53430e3c9; implementation/test/docs commit d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only). It adds a strict output DTO/validator plus a fail-closed Native port seam. It does not execute or admit gameplay.
 
 | Source path | Current behavior / limitation |
 |---|---|

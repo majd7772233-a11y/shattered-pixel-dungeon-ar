@@ -256,7 +256,7 @@ two-peer LAN or exact-head CI test was run.
 
 ### 2.7 Native MOVE transaction output contract scaffold (2026-12-04; no executor)
 
-Batch 8 introduces a typed contract for the first narrow local-room Native MOVE result, without admitting gameplay commands:
+Batch 8 implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only). It introduces a typed contract for the first narrow local-room Native MOVE result, without admitting gameplay commands:
 
 - NativeMoveTransaction.Request pins the authenticated player and request ID to the expected Native seed, sequence, depth, branch, publisher ID/term and from/to cells.
 - NativeMoveTransaction.Commit accepts only a complete post-action snapshot with the same seed/depth/branch/publisher/term, publisher ready, no pending transition and sequence exactly expectedSequence + 1.

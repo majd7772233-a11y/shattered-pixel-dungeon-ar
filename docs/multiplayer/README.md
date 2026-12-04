@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-12-04 - Native MOVE commit contract scaffold; executor still fail-closed
 
-- Batch 8 started at 4d742cb147920a89a3c325f8951ebba53430e3c9 on branch multiplayer-framework-core-14118577486727081892; no push/PR/merge/deploy.
+- Batch 8 started at 4d742cb147920a89a3c325f8951ebba53430e3c9 on branch multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only; no push/PR/merge/deploy).
 - NativeMoveTransaction.java adds a request/result validator for the initial one-event PLAYER_MOVED contract. It checks player/request identity, from/to positions, next sequence, complete snapshot, unchanged seed/depth/branch/publisher term, publisher readiness, no pending transition, a correlated SERVER ACTION_ACCEPTED and exactly one matching SERVER EVENT_BATCH event.
 - NativeRoomAuthorityPort.commitMove(Request) is only a default fail-closed seam returning null. SPDNativeRoomAuthorityPort has no executor override. LocalRoomAuthority command admission is unchanged; ACTION, LEVEL_DATA and LEVEL_READY remain excluded.
 - NativeMoveTransactionTest validates the success-shaped envelope and rejection cases, including the default null port. The combined focused tests are documented in TEST_MATRIX.md.

@@ -89,7 +89,7 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - Native MOVE commit contract scaffold (Batch 8; no executor or ACTION admission)
 
-- Batch 8 started from HEAD 4d742cb147920a89a3c325f8951ebba53430e3c9 on multiplayer-framework-core-14118577486727081892. Changes are local only.
+- Batch 8 started from HEAD 4d742cb147920a89a3c325f8951ebba53430e3c9 on multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: d021e53eb1471fb61e1170d4aef3ffd9d833449f (local only).
 - Added NativeMoveTransaction.Request/Commit to validate the first narrow result contract: authenticated player/request identity, expected world seed/sequence/depth/branch/publisher term, from/to positions, one contiguous PLAYER_MOVED sequence, correlated server ACTION_ACCEPTED, exactly one matching server EVENT_BATCH event, complete post-action snapshot and no pending transition.
 - Added a default NativeRoomAuthorityPort.commitMove(Request) which returns null. SPDNativeRoomAuthorityPort does not override it; LocalRoomAuthority still rejects ACTION because the command allowlist/handler was not changed.
 - NativeMoveTransactionTest passes 11/11 and LocalRoomAuthorityTest passes 19/19 (zero failures/errors/skips); the combined focused command and exact report evidence are recorded in docs/multiplayer/TEST_MATRIX.md.
