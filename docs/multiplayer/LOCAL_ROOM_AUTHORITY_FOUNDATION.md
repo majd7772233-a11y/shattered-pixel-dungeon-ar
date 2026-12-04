@@ -759,3 +759,39 @@ Door/terrain mutations and Chasm floor transitions remain shared-world or host-o
 Remote pit ownership is correct, but the delayed fall still does not transition a guest. No
 Dungeon.hero swap, Native MOVE, authority action transaction, rollback or EVENT_BATCH producer
 was introduced. Keep raw ACTION and LAN gameplay disabled.
+
+## Addendum - 2026-12-04 - shared Door and Chasm transition boundary
+
+Audit base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit:
+3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only).
+
+Door.enter/leave are global terrain changes. The complete native world snapshot contains tile
+terrain and flags; the server movement validator permits DOOR-to-OPEN_DOOR only at the destination
+cell and OPEN_DOOR-to-DOOR only at the source cell, with native Terrain.flags verification. A
+remote PLAYER_MOVED application updates the RemoteHero position/sprite without invoking
+Char.move/Level.occupyCell again, so the remote replica does not reopen/close the door locally.
+The publisher's accepted full snapshot synchronizes the shared tile.
+
+The new server test covers closing an open door when leaving its source cell. It complements the
+existing opening-door, unrelated-terrain rejection and native Chasm fall/safe-landing tests.
+Focused tests pass 3/3; full direct Vitest passes 11 files / 509 tests / 0 failures.
+
+Chasm FALL remains a shared floor transition, not individual remote falling. The authenticated
+intent is checked against trusted player/level state, a connected publisher must provide the
+destination snapshot, and all connected living participants must report compatible transition
+readiness and a safe shared landing before the server commits the next depth and player states.
+Each client then moves its own local Dungeon.hero to the common transition cell and runs the
+existing InterlevelScene fall path.
+
+Chasm jump prompt still uses static UI confirmation; heroFall/heroLand/InterlevelScene are
+Dungeon.hero-bound. RemoteHero.act remains passive and base occupancy fails closed for a remote
+pit occupant. Do not swap Dungeon.hero or change Door into a per-player action.
+
+npm test currently exits in its pre-Vitest protocol enum validator: protocol/schema.json is
+missing ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED,
+ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT values present in Java
+MessageType. Direct Vitest nevertheless passes all 509 tests. This unrelated enum/schema mismatch
+is recorded as a separate gate; no schema edit was made here.
+
+No Door/Chasm source change was necessary. Native MOVE, remote fall and LAN Start/gameplay remain
+disabled; no device or two-peer acceptance was performed.

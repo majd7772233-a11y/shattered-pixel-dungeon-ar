@@ -87,6 +87,17 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - shared Door terrain and Chasm group-transition boundary (Batch 5 audit; Native MOVE remains gated)
+
+- Base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only; no push/PR/merge/deploy).
+- Door opening is DOOR(5)->OPEN_DOOR(6) at MOVE target; closing is OPEN_DOOR(6)->DOOR(5) at MOVE source. Server validation checks exact cell and native Terrain flags, rejecting unrelated tile edits. Remote position reconciliation does not re-run Char.move/occupyCell; publisher snapshot synchronizes tile state.
+- Added source-door close regression alongside existing opening-door and remote-terrain-rejection tests. Door open + close + Chasm safe landing focused tests pass 3/3.
+- Chasm FALL is a collective floor transition. Authenticated intent is checked against trusted player position and level snapshot; destination snapshot must have a safe landing; every connected living player must provide compatible transition readiness before server commits shared depth/player state. Each peer uses its local Dungeon.hero through the existing InterlevelScene flow.
+- No independent RemoteHero fall: Chasm jump confirmation is static UI state, heroFall/heroLand/InterlevelScene remain Dungeon.hero-bound, and RemoteHero.act remains passive. No hero swap.
+- Full direct server Vitest: 11 files / 509 tests / 0 failures. npm test wrapper stops before Vitest because validate-phase10-protocol-enums.mjs finds protocol/schema.json missing five ROOM_AUTH_* values and HERO_SELECT present in Java MessageType. This separate protocol/schema issue was not modified.
+- Core remains 45 JUnit reports / 402 tests / 0 failures/errors/skips; Android Debug build and APK v1/v2 signature were verified in prior source batch. No device/two-peer or exact-head CI run.
+- Keep raw ACTION rejected and LAN Start/gameplay disabled. Door/Chasm audit does not enable Native MOVE.
+
 ### 2026-12-04 - actor-aware Native trap activation (Batch 4 PARTIAL; Native MOVE remains blocked)
 
 - Base HEAD before slice: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58. Implementation/test/docs commit: 52c48936440b586bd140b4c42f2572993e74cc6f on multiplayer-framework-core-14118577486727081892 (local only; no push/PR/merge/deploy).

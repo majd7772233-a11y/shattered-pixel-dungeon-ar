@@ -1,5 +1,13 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - Door and Chasm shared-world boundary; Native gameplay still gated
+
+- Branch multiplayer-framework-core-14118577486727081892. Door closure regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only); actor-aware trap commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9.
+- Door is a shared tile mutation. Server movement validation accepts opening at MOVE target (DOOR 5 -> OPEN_DOOR 6) and closing at MOVE source (OPEN_DOOR 6 -> DOOR 5), validates native terrain flags and rejects unrelated map edits. Remote PLAYER_MOVED reconciliation does not re-run occupancy; the publisher snapshot syncs the door tile.
+- Chasm FALL is a shared room transition. Server validates trusted intent and safe landing, then waits for all connected living players to be ready before committing the depth and player states. This is not individual RemoteHero falling: Chasm/InterlevelScene still operate on local Dungeon.hero.
+- Door open + close + Chasm safe landing tests pass 3/3. Full direct Vitest: 11 files / 509 tests / 0 failures. The npm test wrapper currently fails before Vitest because protocol/schema.json lacks ROOM_AUTH_* and HERO_SELECT values found in Java MessageType; the unrelated schema was not edited.
+- No Door/Chasm source change was required. Keep remote pit fall unsupported, raw ACTION rejected and LAN Start/gameplay disabled. No device/two-peer LAN or exact-head CI.
+
 ## Current continuation checkpoint - 2026-12-04 - actor-aware trap activation; Native gameplay still gated
 
 - Branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; implementation/test/docs commit 52c48936440b586bd140b4c42f2572993e74cc6f (local only).

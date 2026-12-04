@@ -1,7 +1,8 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (actor-aware trap activation, floor-cell effects, delayed-pitfall guard and boss occupancy audit; remote floor fall and Native action execution remain blocked)
+**Checkpoint:** 2026-12-04 (shared Door validation and Chasm group-transition boundary audited; individual RemoteHero fall and Native action execution remain blocked)
 **Actor-aware trap activation commit:** 52c48936440b586bd140b4c42f2572993e74cc6f (local only)
+**Door closure regression commit:** 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
@@ -186,6 +187,55 @@ Hero.act() and MultiplayerActionDispatcher remain singleton-bound. There is no a
 Native MOVE transaction, rollback or production EVENT_BATCH producer. Keep raw ACTION rejected
 and LAN Start/gameplay disabled. No emulator/ADB install, physical device, two-peer LAN or exact-head
 CI test was run.
+
+### 2.6 Shared Door terrain and Chasm floor transitions (2026-12-04; source audit + validator regression; no individual remote fall)
+
+Door open/close is a shared map mutation. Native Door.enter changes a cell from DOOR (5) to
+OPEN_DOOR (6); Door.leave changes it back only when there is no heap and no other character
+remaining on the cell. These methods write Level terrain and update the shared map; they are not
+per-player visual effects.
+
+The authoritative movement snapshot carries the complete tile list. Server isValidNativeWorldMutation
+allows only the Native door transition at its expected location:
+- MOVE target: DOOR (5) to OPEN_DOOR (6);
+- MOVE source: OPEN_DOOR (6) to DOOR (5).
+
+The validator also checks resulting passable/solid/pit/LOS/flammable/secret/avoid/water flags
+against the native Terrain table. Unrelated tile edits are rejected. The new regression accepts
+the close-on-departure source-tile transition alongside the existing open-on-arrival and
+remote-terrain-rejection cases.
+
+MessageRouter remote PLAYER_MOVED handling updates RemoteHero position/sprite directly; it does
+not execute Char.move or Level.occupyCell again. It therefore does not produce a second local
+Door.enter/leave side effect. The publisher's accepted full world snapshot carries the authoritative
+terrain change to every peer.
+
+Chasm FALL is a shared room floor transition, not independent RemoteHero movement. The server
+validates the authenticated player intent against trusted player position and level snapshot,
+requires a connected publisher and no existing pending transition, and records the initiator in
+LEVEL_TRANSITION. Every receiver moves its own local Dungeon.hero to the initiator source cell
+and calls heroFallFromNetwork. The destination snapshot must provide a safe landing. The server
+waits for every connected living participant's compatible transition readiness before committing
+depth and player states together.
+
+This group transition does not create per-actor falling support:
+- Chasm.heroJump uses static confirmation/position state and a local render-thread prompt.
+- Chasm.heroFall/heroLand and InterlevelScene still read Dungeon.hero.
+- RemoteHero.act remains passive; Level.occupyCell does not route a remote pit occupant into
+  Chasm.heroFall.
+- PitfallTrap remote delayed Buff ownership does not independently transition that guest.
+
+Regression results: Door open + Door close + native Chasm safe landing = 3/3 focused tests.
+Full direct server Vitest: 11 files / 509 tests / 0 failures.
+The npm test wrapper currently fails before Vitest in validate-phase10-protocol-enums.mjs because
+protocol/schema.json omits ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED,
+ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT present in Java MessageType.
+That separate protocol/schema gate was not edited in this audit.
+
+No Door or Chasm source changes were needed. Do not add a Hero parameter to Door.enter/leave or
+pretend a shared group FALL is a RemoteHero-specific fall. The Native MOVE gate, raw ACTION
+rejection and LAN Start/gameplay disable remain in force. No emulator/ADB, physical-device,
+two-peer LAN or exact-head CI test was run.
 
 ## 3. Existing EVENT_BATCH consumer contract
 

@@ -166,6 +166,12 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/hero/Talent.java | Hero talent definitions and Buff presentation; Rejuvenating Steps cooldown projection resolves from Buff.target Hero |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
 | levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze, Rejuvenating Steps and cell-triggered Trap.trigger(Hero) to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
+| levels/features/Door.java | Native shared DOOR/OPEN_DOOR terrain changes; server movement validation permits opening at MOVE target and closing at MOVE source only |
+| levels/features/Chasm.java | Native jump prompt, room-wide FALL and landing; heroFall/heroLand remain bound to local Dungeon.hero |
+| multiplayer/MessageRouter.java | PLAYER_MOVED updates remote position/sprite without invoking occupancy; LEVEL_TRANSITION applies shared floor transitions to each peer local Hero |
+| server/src/validators/world-state.ts | Validates exact native tile terrain changes, including door open at target and close at source, and checks all Terrain flags |
+| server/src/validators/floor-transitions.ts | Resolves trusted native FALL intent and requires safe destination snapshot/landing for the room transition |
+| server/src/index.test.ts | Door open/close movement snapshot validation, unrelated terrain mutation rejection, and Chasm FALL safe-landing validation |
 | levels/traps/Trap.java | Legacy trigger() retains Dungeon.hero context; actor-aware trigger(Hero) forwards explicit cell activator; default activate(Hero) falls back to existing activate() implementations |
 | levels/traps/CursingTrap.java | Curses the activating Hero when it occupies the trap cell; shared heap-item curse remains |
 | levels/traps/GuardianTrap.java | Beckons newly spawned Guardians toward the activating Hero; Mob/world spawn changes remain shared |

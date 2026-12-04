@@ -1,6 +1,19 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - shared Door terrain and Chasm group transition audit
+
+Door validator regression commit: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only).
+
+- Existing accepts the original engine opening a door during an adjacent move covers DOOR (5) to OPEN_DOOR (6) at the move target.
+- New accepts the original engine closing an open door when leaving its source cell covers OPEN_DOOR (6) to DOOR (5) at the move source, with all native terrain flags checked.
+- Existing remote-terrain-edit test rejects unrelated tile mutations in a full movement snapshot.
+- Existing validates native pit falls separately from regular stair transitions and uses a safe landing covers the trusted pit intent and destination landing constraints.
+- Focused run: 3 tests passed (door open, door close, Chasm FALL safe landing).
+- Full direct Vitest: 11 files / 509 tests / 0 failures.
+- The npm test wrapper currently stops before Vitest at validate-phase10-protocol-enums.mjs because protocol/schema.json omits five ROOM_AUTH_* values and HERO_SELECT which Java MessageType includes. This pre-existing schema gate was not changed during this audit.
+- No Door/Chasm source was changed. The audit establishes shared terrain synchronization and group floor transition; it does not implement independent RemoteHero pit falls, client-side Chasm UI, or a Native movement transaction. No emulator/device/two-peer or exact-head CI is claimed.
+
 ## 2026-12-04 - actor-aware trap activation (partial; no Native MOVE)
 
 Base HEAD before slice: 80fc1c8d774c9b8db5641048f451f7f55f7b9c58. Implementation/test/docs commit: 52c48936440b586bd140b4c42f2572993e74cc6f (local only).

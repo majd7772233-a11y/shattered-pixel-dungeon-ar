@@ -1,3 +1,18 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 5 DOOR / CHASM SHARED-WORLD AUDIT; NATIVE MOVE BLOCKED)
+
+- WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
+- Branch multiplayer-framework-core-14118577486727081892. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; trap actor-context commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9. All local only.
+- Door enter/leave are shared tile mutations. Server movement validation allows DOOR(5)->OPEN_DOOR(6) at MOVE target and OPEN_DOOR(6)->DOOR(5) at MOVE source, verifies native tile flags, and rejects unrelated map edits. Remote PLAYER_MOVED updates remote position/sprite only; the publisher snapshot syncs the shared tile.
+- Added test for closing the open door when leaving its source cell. Focused door-open, door-close and Chasm safe-landing tests pass 3/3.
+- Chasm FALL is a room-wide transition. The server validates authenticated intent against trusted player/level state, requires a connected publisher and no pending transition, validates a safe destination, and waits for all connected living players to become transition-ready before committing depth and player states. Every peer runs the native fall path on its own local Dungeon.hero.
+- RemoteHero does not have individual fall support. Chasm jump uses static UI confirmation; heroFall/heroLand/InterlevelScene remain Dungeon.hero-bound. RemoteHero.act stays passive. Do not swap Dungeon.hero.
+- Full direct server Vitest: 11 files / 509 tests / 0 failures. npm test stops before Vitest because protocol/schema.json omits ROOM_AUTH_* and HERO_SELECT values present in Java MessageType. This separate protocol/schema gate was not changed.
+- Previous Core verification: 45 XML / 402 tests / 0 failures/errors/skips. Previous Android Debug APK 37,177,136 bytes, SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355; v1/v2 signed. No Android source changed in this audit.
+- Keep raw ACTION rejected and LAN gameplay disabled. No actor-scoped MOVE transaction, rollback or EVENT_BATCH producer exists. No physical device/two-peer or exact-head CI run.
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and unstaged.
+- Next: resolve protocol/schema enum gate separately, then continue Native MOVE actor-context work without swapping Dungeon.hero.
+
+---
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 ACTOR-AWARE TRAP ACTIVATION; NATIVE MOVE STILL BLOCKED)
 
 - WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not submit, terminate or close unless explicitly requested.
