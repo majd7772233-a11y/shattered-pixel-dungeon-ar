@@ -1,3 +1,16 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 PITFALL DELAYED-VICTIM TYPE GUARD; REMOTE FLOOR FALL STILL UNSUPPORTED)
+
+- Current WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not call submit_result, terminate or close unless explicitly requested.
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892. Parent checkpoint: 753813ceaeb2da2450d867f212afda9506ebdf2a. Source/test changes remain local; no push, PR, merge, deploy or main-branch operation.
+- Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (Guard pitfall victim dispatch for remote heroes), local only.
+- PitfallTrap.DelayedPit no longer casts every non-Dungeon.hero victim to Mob. Its handleDelayedPitVictim(Char) returns true only for the local Dungeon.hero (preserving the room-wide InterlevelScene fall), routes actual Mob instances through the original Chasm.mobFall, and leaves non-local Hero/RemoteHero instances untouched. This fixes the RemoteHero ClassCastException without pretending a remote floor transition is supported or affecting the local Hero.
+- Added PitfallTrapTest with three regressions: remote Hero cannot be cast to Mob or trigger host floor fall; local Hero still requests the Native floor-fall path; Mob still dies through Native Chasm.mobFall.
+- Full verification: :core:test PASS; 45 JUnit XML reports / 399 tests / 0 failures / 0 errors / 0 skipped. PitfallTrapTest specifically: 3/3 PASS. :android:assembleDebug PASS (46 tasks: 7 executed, 39 up-to-date). APK android/build/outputs/apk/debug/android-debug.apk, 37176931 bytes; SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; apksigner v1/v2 verified. Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- Scope remains fail-closed: RemoteHero stays on its current floor cell when caught in a delayed pitfall until per-actor floor transitions exist. Level.occupyCell chasm fall, Chasm.heroFall and InterlevelScene FALL remain local-Dungeon.hero operations. Hero.act() and MultiplayerActionDispatcher remain Dungeon.hero-bound; no Native guest-action commit/rollback or EVENT_BATCH producer exists. Keep raw ACTION rejected and LAN gameplay-unavailable/Start gate enabled.
+- No emulator/ADB, physical-device, Wi-Fi/two-device test or exact-head CI was run. Preserve protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ untouched and unstaged. No push/PR/merge/deploy.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 ACTOR-SCOPED FLOOR-CELL TALENT FOUNDATION; NATIVE MOVE STILL BLOCKED)
 
 - Current WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not call submit_result, terminate or close unless explicitly requested.

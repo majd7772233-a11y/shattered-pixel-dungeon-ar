@@ -1,6 +1,18 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - PitfallTrap delayed-victim type guard (partial; remote floor fall disabled)
+
+Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no exact-head CI).
+
+- PitfallTrapTest.remoteHeroIsNotCastToMobOrSentThroughHostFallTransition verifies that a RemoteHero is not cast to Mob, is not mutated/killed, and does not trigger the local Dungeon.hero floor transition.
+- PitfallTrapTest.localHeroStillRequestsTheNativeFloorFall protects the existing local-Hero InterlevelScene fall handoff.
+- PitfallTrapTest.mobStillUsesNativeChasmFallDeath protects the original Mob -> Chasm.mobFall death path.
+- Production behavior: PitfallTrap.DelayedPit.handleDelayedPitVictim(Char) returns the room-transition flag only for the local Dungeon.hero; Mob uses Chasm.mobFall; non-local Hero instances remain on the current floor until actor-scoped transitions exist.
+- Full Core: 45 JUnit XML reports / 399 tests / 0 failures / 0 errors / 0 skipped. PitfallTrapTest: 3/3 PASS. :core:test BUILD SUCCESSFUL.
+- Android Debug build PASS: APK 37176931 bytes, SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; apksigner v1/v2 verified.
+- This is a type-safety guard, not RemoteHero falling support. No emulator/device/two-peer run or exact-head CI is claimed.
+
 ## 2026-12-04 - actor-owned Rejuvenating Steps floor-cell foundation (partial; LAN gameplay disabled)
 
 Implementation/test commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; no exact-head CI).

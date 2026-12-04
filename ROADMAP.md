@@ -87,6 +87,15 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - PitfallTrap delayed-victim type guard (Batch 4 PARTIAL; remote floor fall still unsupported)
+
+- Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no push/PR/merge/deploy).
+- PitfallTrap.DelayedPit now classifies victims by Native type: the local Dungeon.hero is still queued for the room-wide floor transition; Mob actors still use Chasm.mobFall; non-local Hero/RemoteHero actors are not cast to Mob and are left on the current floor cell. This prevents a delayed-pitfall ClassCastException without enabling remote floor transitions.
+- Added PitfallTrapTest with three cases: RemoteHero fail-closed/type safety and no host transition, unchanged local Hero transition request, and unchanged Mob Chasm death.
+- Full local verification: :core:test PASS, 45 JUnit XML reports / 399 tests / 0 failures / 0 errors / 0 skipped; PitfallTrapTest 3/3 PASS. :android:assembleDebug PASS (46 tasks: 7 executed, 39 up-to-date). APK 37176931 bytes, SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; v1/v2 signature verification passed; Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- This is a crash guard, not fall support. Chasm.heroFall and InterlevelScene FALL still operate on Dungeon.hero; remote actors remain unable to perform per-actor floor transitions. Raw ACTION remains rejected and LAN Start remains disabled.
+- No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
+
 ### 2026-12-04 - actor-owned Rejuvenating Steps and cooldown projection (Batch 4 PARTIAL; gameplay still gated)
 
 - Implementation/test/deep-documentation commit: a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only; no push/PR/merge/deploy).

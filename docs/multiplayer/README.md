@@ -1,5 +1,14 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - delayed pitfall victim type guard; remote floor fall still gated
+
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; parent checkpoint 753813ceaeb2da2450d867f212afda9506ebdf2a.
+- Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no push).
+- PitfallTrap.DelayedPit now preserves the local Hero's Native room-wide fall, preserves Chasm.mobFall for Mob actors, and does not cast a RemoteHero/non-local Hero to Mob. Unsupported remote falls are intentionally left in place; this prevents a crash but does not implement per-player floor transition.
+- PitfallTrapTest: 3/3 pass. Full Core: 399 tests / 45 JUnit XML / 0 failures/errors/skips. Android Debug build PASS; APK 37176931 bytes, SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; v1/v2 verified.
+- Level/Chasm/InterlevelScene floor transitions remain Dungeon.hero-bound; Hero.act()/dispatcher remain singleton-bound. Keep raw ACTION rejected and LAN Start/gameplay unavailable.
+- No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 remains PARTIAL/OPEN.
+
 ## Current continuation checkpoint - 2026-12-04 - actor-owned Rejuvenating Steps foundation; Native gameplay still gated
 
 - Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; parent checkpoint 36c37e28e253d65a0e394ccbcfaa4e3ed530ff55. Source/test/docs changes for this slice are local only.

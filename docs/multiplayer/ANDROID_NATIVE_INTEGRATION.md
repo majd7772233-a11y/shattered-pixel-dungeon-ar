@@ -280,6 +280,14 @@ Metadata includes more than geometry. The snapshot/restore contract also needs n
 
 Level.fallCell() is part of the native pit/fall semantics. A chasm fall is not an ordinary movement into a cell: native fall callbacks and destination selection must be preserved. The server has separate transition validation for FALL and safe destination landing.
 
+Pitfall delayed-victim guard (2026-12-04): PitfallTrap.DelayedPit no longer casts every
+non-Dungeon.hero victim to Mob. The exact local Hero still triggers the native room-wide fall flag,
+Mob still uses Chasm.mobFall, and RemoteHero/non-local Hero instances are left untouched until
+per-actor floor transitions exist. PitfallTrapTest covers all three dispatch branches. Full Core
+passes 399/399 across 45 reports; Android Debug build passes (APK 37176931 bytes, SHA-256
+99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; v1/v2 verified). This prevents a RemoteHero ClassCastException but does not support
+RemoteHero floor transitions or movement.
+
 Actor-context note (2026-12-04): Level.occupyCell(Char) carries the occupying Hero into the
 private cell-press path, so trap/plant TimeBubble and Time Freeze checks use that Hero's Buffs.
 The base Rejuvenating Steps branch also uses that Hero's talent points for admission, furrow gain

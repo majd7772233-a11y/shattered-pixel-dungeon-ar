@@ -689,3 +689,21 @@ run was performed.
 This does not scope chasm/fall, level-specific boss occupancy/transition overrides, full movement,
 Hero.act/dispatcher, authority action commit/rollback or EVENT_BATCH production. Raw ACTION remains
 rejected, LAN Start remains disabled and Batch 4 remains OPEN.
+
+
+## Addendum - 2026-12-04 - delayed pitfall victim type guard
+
+Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; not pushed).
+
+PitfallTrap.DelayedPit previously cast every non-local-Hero victim to Mob. RemoteHero extends Hero,
+not Mob, so a delayed pitfall could throw ClassCastException when a remote player replica occupied
+an affected cell. The new handleDelayedPitVictim(Char) method returns true only for the process-local
+Dungeon.hero, routes actual Mob actors through the unchanged Chasm.mobFall path, and leaves a
+non-local Hero untouched until a per-actor floor transition can be committed safely.
+
+PitfallTrapTest covers remote-Hero no-cast/no-host-transition behavior, unchanged local-Hero fall
+handoff and unchanged Mob Chasm death. Full Core: 45 JUnit reports / 399 tests / 0 failures /
+0 errors / 0 skipped. Android Debug APK: 37176931 bytes, SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; v1/v2 verified.
+
+This is a fail-closed crash guard only. It does not add remote fall support, and raw ACTION/LAN
+gameplay remain disabled.

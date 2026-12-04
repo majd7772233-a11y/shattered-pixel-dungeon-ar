@@ -151,6 +151,7 @@ For line/method responsibilities, use COMPONENT_AND_FILE_MAP.md and the Phase 10
 |---|---|
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NetworkProtocolParityTest.java | 15 JVM tests for canonical envelope parser/serializer, strict required and optional fields, version/sequence, malformed JSON, unknown types, scoped LAN/Bluetooth legacy compatibility, HeroAction Optional mapping and transport framing/action parsing. |
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 97 declarations. Current additions cover RemoteHero trap TimeBubble ownership/non-interruption, non-Hero fallback, Rejuvenating Steps talent-point/cooldown/icon ownership, and denial of host-talent borrowing. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/levels/traps/PitfallTrapTest.java | 3 tests: RemoteHero delayed-pit type guard/no host fall, local-Hero fall flag preservation and Mob Chasm death preservation |
 
 These are automated JVM tests. They do not prove a production Worker deployment or a physical two-device session.
 
@@ -165,6 +166,7 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/hero/Talent.java | Hero talent definitions and Buff presentation; Rejuvenating Steps cooldown projection resolves from Buff.target Hero |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
 | levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze and Rejuvenating Steps talent/cooldown to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
+| levels/traps/PitfallTrap.java | DelayedPit victim dispatch is type-safe: local Hero retains room-wide fall, Mob retains Native Chasm death, RemoteHero is left in place until actor-scoped floor transitions exist |
 | Dungeon.java | Run seed, generation, depth and floor lifecycle; seed is injected before generation through HeroSelectScene |
 | scenes/TitleScene.java | Multiplayer entry point |
 | scenes/MultiplayerTransportScene.java | Shared game-menu visual system; responsive portrait cards and three-column landscape transport selector |

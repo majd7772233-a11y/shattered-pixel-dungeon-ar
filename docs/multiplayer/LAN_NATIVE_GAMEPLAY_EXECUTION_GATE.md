@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (trap/plant and Rejuvenating Steps actor-context extractions; action execution remains blocked)
+**Checkpoint:** 2026-12-04 (trap/plant, Rejuvenating Steps and delayed-pitfall type guard; remote floor fall and Native action execution remain blocked)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
@@ -82,6 +82,35 @@ boss occupancy/transition paths still lack actor-scoped authority. Hero.act() an
 MultiplayerActionDispatcher remain bound to Dungeon.hero; there is no Native action commit,
 rollback transaction or EVENT_BATCH producer. Do not treat the slice as MOVE support or open LAN
 Start.
+
+### 2.3 Delayed pitfall victim type guard (2026-12-04; fail-closed, not remote fall support)
+
+Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; not pushed).
+
+PitfallTrap.DelayedPit previously treated every non-Dungeon.hero victim as a Mob and cast it to
+Mob before calling Chasm.mobFall(). This is invalid for RemoteHero, which extends Hero rather than
+Mob, and could throw ClassCastException when a delayed pitfall affected a remote player replica.
+
+The delayed-pitfall path now delegates victim classification to
+PitfallTrap.DelayedPit.handleDelayedPitVictim(Char):
+
+- The exact local Dungeon.hero returns the existing hero-fall flag, so DelayedPit still processes
+  the local player last and calls Chasm.heroFall() through the unchanged Native sequence.
+- Actual Mob instances still call the original Chasm.mobFall((Mob) ch) path.
+- A non-local Hero/RemoteHero is neither cast to Mob nor passed to Chasm.heroFall(). It remains on
+  its current floor cell until a separate actor-scoped floor-transition transaction exists.
+- No Dungeon.hero swapping, no InterlevelScene reuse for a remote actor, and no new fall claim were
+  introduced.
+
+PitfallTrapTest covers remote-Hero type safety and no host transition, local-Hero fall-flag
+preservation, and unchanged Native Mob Chasm death. Full verification for this slice:
+45 JUnit XML reports / 399 Core tests / 0 failures / 0 errors / 0 skipped; PitfallTrapTest 3/3.
+Android Debug APK: 37176931 bytes, SHA-256 99F0EBF112823FB58333E33EA3AD1B78EBFB48B13E69E1C3D348B7AB1CE53F2A; v1/v2 signatures verified.
+
+This is only a type-safety/crash guard. Chasm.heroFall(), Chasm.heroLand() and InterlevelScene FALL
+still operate on Dungeon.hero. Level.occupyCell chasm handling and pitfall-induced remote floor
+transition remain unsupported. Do not interpret this as remote fall support or MOVE support; keep
+raw ACTION rejected and LAN Start disabled.
 
 ## 3. Existing EVENT_BATCH consumer contract
 
