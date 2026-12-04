@@ -3,6 +3,7 @@
 ## Current continuation checkpoint - 2026-12-04 - partial actor-scoped floor-cell context; Native gameplay still gated
 
 - Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; source parent e836a7183a92427a1a20c6cc93e34b16c526aa0d. Changes are local only; no push, PR, merge or deploy.
+- Implementation/test/permanent-documents commit: 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only; no push).
 - Level.occupyCell(Char) now passes a Hero occupant into the private pressCell overload. Time Bubble / Time Freeze are resolved from that Hero; public direct cell presses and non-Hero occupancy preserve local-Hero behavior. Remote Hero trap activation cannot interrupt the local Hero.
 - Focused tests cover RemoteHero/local TimeBubble separation, local Hero non-interruption, and unchanged Mob behavior. Full Core: 394 tests / 44 JUnit reports / 0 failures/errors/skips. Android Debug build PASS; APK 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signatures verified.
 - This is not Native movement execution: Hero.act() and dispatcher remain Dungeon.hero-bound; remaining Level/chasm/fall/subclass effects still need actor-context audit; no authority action commit or EVENT_BATCH producer exists. Keep raw ACTION rejected and LAN Start/gameplay unavailable.

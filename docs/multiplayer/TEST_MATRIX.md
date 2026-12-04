@@ -3,6 +3,8 @@
 
 ## 2026-12-04 - Native actor-context floor-cell foundation (partial; LAN gameplay disabled)
 
+Implementation/test commit: 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only; no exact-head CI).
+
 - NativeCombatRuntimeIntegrationTest.remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts verifies that a remote Hero uses its own TimeBubble, a host-only TimeBubble cannot delay the remote trap, and remote trap activation cannot interrupt the local Hero even when their test positions overlap.
 - NativeCombatRuntimeIntegrationTest.nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior protects the pre-existing rule for a non-Hero occupant (Rat) while the local Hero owns TimeBubble.
 - NativeCombatRuntimeIntegrationTest.java currently has 95 @Test declarations. These tests cover only floor-cell TimeBubble actor ownership/non-interruption; Time Freeze resolution is actor-scoped in the same production branch but is not separately asserted by these two focused tests.

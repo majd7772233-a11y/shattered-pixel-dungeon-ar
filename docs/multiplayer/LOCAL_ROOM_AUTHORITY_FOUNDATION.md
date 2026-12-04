@@ -636,6 +636,8 @@ publisher handoff also remain fail-closed.
 
 ## Addendum - 2026-12-04 - partial actor-scoped floor-cell effect context
 
+Implementation/test/documentation commit: 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only; not pushed).
+
 Level.occupyCell(Char) now carries the identity of the Hero entering a cell into the private
 pressCell(cell, hard, activatingHero) path. For Hero occupants, trap/plant activation resolves
 Swiftthistle.TimeBubble and TimekeepersHourglass.timeFreeze on that actor. The two-argument

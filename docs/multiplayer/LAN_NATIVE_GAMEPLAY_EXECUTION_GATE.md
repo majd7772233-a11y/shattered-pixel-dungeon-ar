@@ -1,6 +1,7 @@
 # LAN Native Gameplay Execution Gate
 
 **Checkpoint:** 2026-12-04 (actor-scoped floor-cell foundation added; action execution remains blocked)
+**Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
 **Status:** Batch 4 OPEN ? authenticated room transport and guest Native Hero bootstrap exist; authoritative guest gameplay execution does not. Keep the LAN gameplay-unavailable gate enabled.
 
