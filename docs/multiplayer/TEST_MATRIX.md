@@ -4,6 +4,7 @@
 ## 2026-12-04 - PitfallTrap delayed-victim type guard (partial; remote floor fall disabled)
 
 Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; no exact-head CI).
+Documentation/checkpoint commit: 5828a900502afba90382a82392c6510148aa5217 (local only).
 
 - PitfallTrapTest.remoteHeroIsNotCastToMobOrSentThroughHostFallTransition verifies that a RemoteHero is not cast to Mob, is not mutated/killed, and does not trigger the local Dungeon.hero floor transition.
 - PitfallTrapTest.localHeroStillRequestsTheNativeFloorFall protects the existing local-Hero InterlevelScene fall handoff.

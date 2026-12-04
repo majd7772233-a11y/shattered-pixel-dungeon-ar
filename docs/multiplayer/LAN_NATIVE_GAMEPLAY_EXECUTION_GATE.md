@@ -86,6 +86,7 @@ Start.
 ### 2.3 Delayed pitfall victim type guard (2026-12-04; fail-closed, not remote fall support)
 
 Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; not pushed).
+Permanent documentation checkpoint: 5828a900502afba90382a82392c6510148aa5217 (local only).
 
 PitfallTrap.DelayedPit previously treated every non-Dungeon.hero victim as a Mob and cast it to
 Mob before calling Chasm.mobFall(). This is invalid for RemoteHero, which extends Hero rather than

@@ -694,6 +694,7 @@ rejected, LAN Start remains disabled and Batch 4 remains OPEN.
 ## Addendum - 2026-12-04 - delayed pitfall victim type guard
 
 Implementation/test commit: 6b52fb663461bdd7b4626757fe4d9f8f4a61a108 (local only; not pushed).
+Permanent documentation checkpoint: 5828a900502afba90382a82392c6510148aa5217 (local only).
 
 PitfallTrap.DelayedPit previously cast every non-local-Hero victim to Mob. RemoteHero extends Hero,
 not Mob, so a delayed pitfall could throw ClassCastException when a remote player replica occupied
