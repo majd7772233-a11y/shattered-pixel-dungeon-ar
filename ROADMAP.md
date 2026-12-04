@@ -87,6 +87,17 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - canonical protocol enum and explicit message routing repair (Batch 6; gameplay remains gated)
+
+- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only; no push/PR/merge/deploy).
+- Added ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED, ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT to protocol/schema.json in exact Java MessageType order. The canonical enum now has 31 message values and 23 action values.
+- Classified those six values as known non-inbound Worker messages. They are rejected with correlated UNSUPPORTED_MESSAGE_TYPE; they were not added to Worker inbound handling.
+- Added explicit non-routed MessageRouter switch decisions for all six. The MultiplayerManager/local LAN peer listener consumes the relevant handshake envelopes before gameplay routing; HERO_SELECT remains a client authority command, not a server gameplay notification. Regression coverage confirms they cannot create RemoteHero replicas or request gameplay resync through the generic router.
+- Full server npm test: all six static schema/protocol/routing/payload guards pass, then 11 Vitest files / 509 tests / 0 failures. message-admission.test.ts 13/13. Phase 10 routing validator: 12 Worker inbound types, 19 known non-inbound values, 23 explicit Worker ACTION branches, 31 explicit Android MessageType route decisions.
+- Full Core: 45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped. NativeCombatRuntimeIntegrationTest 99/99; expanded non-inbound route regression passes.
+- Android Debug: :android:assembleDebug PASS (46 tasks: 5 executed, 41 up-to-date). APK 37,177,235 bytes; SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08; apksigner v1/v2 true; Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1. No local.properties was created.
+- This repairs protocol vocabulary/direction parity and static routing coverage; it does not add Worker handling for HERO_SELECT or enable raw ACTION. Native MOVE remains a future actor-scoped transaction; Chasm remote individual fall remains unsupported. No device/two-peer LAN or exact-head CI was run.
+
 ### 2026-12-04 - shared Door terrain and Chasm group-transition boundary (Batch 5 audit; Native MOVE remains gated)
 
 - Base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9. Docs checkpoint 56b89858e3f8c18600d2417603a077a60b8f21ba (both local only; no push/PR/merge/deploy).
@@ -94,7 +105,7 @@ The historical documentation batches established the technical references now in
 - Added source-door close regression alongside existing opening-door and remote-terrain-rejection tests. Door open + close + Chasm safe landing focused tests pass 3/3.
 - Chasm FALL is a collective floor transition. Authenticated intent is checked against trusted player position and level snapshot; destination snapshot must have a safe landing; every connected living player must provide compatible transition readiness before server commits shared depth/player state. Each peer uses its local Dungeon.hero through the existing InterlevelScene flow.
 - No independent RemoteHero fall: Chasm jump confirmation is static UI state, heroFall/heroLand/InterlevelScene remain Dungeon.hero-bound, and RemoteHero.act remains passive. No hero swap.
-- Full direct server Vitest: 11 files / 509 tests / 0 failures. npm test wrapper stops before Vitest because validate-phase10-protocol-enums.mjs finds protocol/schema.json missing five ROOM_AUTH_* values and HERO_SELECT present in Java MessageType. This separate protocol/schema issue was not modified.
+- At the first Door/Chasm audit snapshot, npm test exposed missing ROOM_AUTH_* and HERO_SELECT schema values. Batch 6 (1d66d015f4e4c0592bd0449ea2f8bb2752fb5850) repaired the canonical enum and explicit direction classifications; see the newer Batch 6 checkpoint above. Full npm test now passes 11 Vitest files / 509 tests plus all static guards.
 - Core remains 45 JUnit reports / 402 tests / 0 failures/errors/skips; Android Debug build and APK v1/v2 signature were verified in prior source batch. No device/two-peer or exact-head CI run.
 - Keep raw ACTION rejected and LAN Start/gameplay disabled. Door/Chasm audit does not enable Native MOVE.
 

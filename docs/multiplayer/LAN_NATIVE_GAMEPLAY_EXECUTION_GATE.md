@@ -1,9 +1,10 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (shared Door validation and Chasm group-transition boundary audited; individual RemoteHero fall and Native action execution remain blocked)
+**Checkpoint:** 2026-12-04 (canonical protocol enums/routing restored; Door/Chasm shared-world boundary verified; Native MOVE remains blocked)
 **Actor-aware trap activation commit:** 52c48936440b586bd140b4c42f2572993e74cc6f (local only)
 **Door closure regression commit:** 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only)
 **Door/Chasm documentation checkpoint:** 56b89858e3f8c18600d2417603a077a60b8f21ba (local only)
+**Protocol enum/routing repair commit:** 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
@@ -228,10 +229,23 @@ This group transition does not create per-actor falling support:
 
 Regression results: Door open + Door close + native Chasm safe landing = 3/3 focused tests.
 Full direct server Vitest: 11 files / 509 tests / 0 failures.
-The npm test wrapper currently fails before Vitest in validate-phase10-protocol-enums.mjs because
-protocol/schema.json omits ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED,
-ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT present in Java MessageType.
-That separate protocol/schema gate was not edited in this audit.
+The first validation attempt in this audit exposed six MessageType values missing from protocol/schema.json.
+Batch 6 added the five ROOM_AUTH_* local transport frames and HERO_SELECT to the canonical enum,
+classified them as known non-inbound Worker messages (still rejected with correlated
+UNSUPPORTED_MESSAGE_TYPE), and added explicit Android non-route decisions. They are not admitted
+as Worker inbound gameplay traffic and are not routed to RemotePlayerActionReceiver.
+
+After the repair:
+- Phase 10 enum contract: 31 message types, 23 action types, protocol 1.0.0.
+- Phase 10 routing contract: 12 Worker inbound types, 19 known non-inbound types, 23 explicit
+  Worker ACTION branches, 31 explicit Android MessageType route decisions.
+- npm test passes all static guards and 11 Vitest files / 509 tests / 0 failures.
+- Core passes 45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped; the
+  NativeCombatRuntimeIntegrationTest control-envelope regression passes within its 99 tests.
+- Android Debug build passes (46 tasks; 5 executed, 41 up-to-date). APK 37,177,235 bytes,
+  SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08; apksigner v1/v2 true.
+  Debug certificate SHA-256 remains 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+  No repository local.properties was created.
 
 No Door or Chasm source changes were needed. Do not add a Hero parameter to Door.enter/leave or
 pretend a shared group FALL is a RemoteHero-specific fall. The Native MOVE gate, raw ACTION

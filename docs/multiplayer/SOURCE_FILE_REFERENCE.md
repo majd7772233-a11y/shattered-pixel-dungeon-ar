@@ -109,8 +109,8 @@ The package has 49 Java files at the Phase16B local-acceptance checkpoint:
 | LanHostAnnouncer.java | Host UDP advertisement lifecycle worker |
 | LanHostDiscovery.java | Bounded cancellable UDP discovery receiver |
 | LootClaimManager.java | In-memory claim helper |
-| MessageRouter.java | Exhaustive 25-value outer-message router; typed PLAYER_JOINED/PLAYER_LEFT/READY/PING, render-thread ROOM_STATE/MATCH_START and snapshot readiness restore |
-| MessageType.java | Outer protocol enum |
+| MessageRouter.java | Exhaustive 31-value outer-message router; typed gameplay/lifecycle routes plus explicit non-routed decisions for ROOM_AUTH_* and HERO_SELECT control messages |
+| MessageType.java | 31-value outer protocol enum, aligned with protocol/schema.json |
 | MultiHeroManager.java | Native Hero enumeration/nearest-hero helper |
 | MultiplayerActionDispatcher.java | Native Hero action dispatch bridge |
 | MultiplayerManager.java | Client session/reconnect, lifecycle gate, room operations, sequence, identities and publication |
@@ -221,7 +221,7 @@ server/ contains:
 - scripts/validate-spirit-arrow-schema.mjs (strict NativeAttackPayload SpiritArrow metadata/conditional schema parity);
 - scripts/validate-publisher-handoff-schema.mjs (publisher handoff/rebase schema contract);
 - scripts/validate-phase10-protocol-enums.mjs (ordered Java/schema enum and protocol-version parity);
-- scripts/validate-phase10-routing.mjs (25-message classification, eight actual Worker ingress routes and 23 explicit ACTION branch guard).
+- scripts/validate-phase10-routing.mjs (31-message classification, 12 Worker inbound routes, 19 known non-inbound values, 31 Android route decisions and 23 explicit ACTION branches).
 - src/index.ts (35-line Worker entry + compatibility facade);\r\n- src/worker.ts (default Worker request router);
 - src/match-room/ (base, persistence, combat, snapshots, actions, messages, final MatchRoom class);
 - src/protocol/types.ts;
@@ -340,6 +340,25 @@ Exact implementation/test SHA `cc61c68625f587576ca530aef3354bfaffe9e140` passed 
 
 Exact source/test SHA f2d79038d1e420461be7a1956471324de5c1ef74 passed CI 43618725089 across Backend (six guards + 708 executions), Android JVM/Debug APK and three Durable Object SQLite tests. WAIT and USE_ABILITY remain explicitly non-emitted by Android; CHAT remains non-routed without a client UI. This closeout does not claim production deployment or physical-device validation.
 
+## 4.4 2026-12-04 canonical MessageType and direction-parity repair
+
+Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only).
+
+| File | Current responsibility and verified boundary |
+|---|---|
+| protocol/schema.json | Canonical ordered enum parity: 31 Java MessageType names, 23 NetworkActionType names and protocol version 1.0.0. |
+| server/src/protocol/message-admission.ts | Keeps the Worker inbound allowlist at 12 and classifies 19 known non-inbound message types, including five ROOM_AUTH_* frames and HERO_SELECT. |
+| server/src/protocol/message-admission.test.ts | Verifies every known non-inbound type returns correlated UNSUPPORTED_MESSAGE_TYPE instead of becoming Worker ingress. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/MessageRouter.java | Exhaustive 31-value switch; five ROOM_AUTH_* frames and HERO_SELECT are explicit non-routed controls and never reach RemotePlayerActionReceiver. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | 99 tests at this source HEAD; the control-message regression sends all six new enum values through MessageRouter and asserts no RemoteHero creation or RESYNC. |
+| server/scripts/validate-phase10-protocol-enums.mjs | Confirms ordered Java/schema message/action enum parity and protocol version. |
+| server/scripts/validate-phase10-routing.mjs | Confirms 12 Worker inbound values, 19 known non-inbound values, 23 Worker ACTION branches and 31 explicit Android route decisions. |
+
+Full verification at commit 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850:
+server npm test passes six static guards and 11 Vitest files / 509 tests / 0 failures;
+Core passes 45 JUnit reports / 402 tests / 0 failures/errors/skips; Android Debug APK
+build/signature passes. This restores message vocabulary/direction parity only: HERO_SELECT has
+no Worker handler, raw ACTION remains rejected and LAN gameplay remains disabled.
 ## Phase 11-B source references — current verified inventory
 
 | File | Phase 11-B responsibility |

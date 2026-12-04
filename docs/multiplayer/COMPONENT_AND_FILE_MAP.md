@@ -30,8 +30,9 @@ The multiplayer package contains 55 Java files at the Phase 21-B local checkpoin
 | LanHostAnnouncer.java | Repeating, closeable host advertisement bound to each local broadcast interface; one interface failure is isolated. | LANTransport host lifecycle; repeated-advertise and shutdown tests. |
 | LanHostDiscovery.java | Bounded/cancellable UDP receiver, strict validation, dedupe and distinct completion/cancel callback. | LANTransport discovery API and MultiplayerSetupScene render-thread/scene-generation fence. |
 | LootClaimManager.java | In-memory claim/release/clear helper scoped by depth/branch and heap/item/player. | Server durable claims and pickup/drop logic; not a substitute for durable Worker claims. |
-| MessageRouter.java | Exhaustive 25-value client message router; typed PLAYER_JOINED/PLAYER_LEFT/READY/PING handlers, render-thread ROOM_STATE and MATCH_START delivery, explicit non-inbound decisions |
+| MessageRouter.java | Exhaustive 31-value client message router; typed gameplay/lifecycle routes and explicit non-routed decisions for all five ROOM_AUTH_* values and HERO_SELECT. | NetworkMessage, MultiplayerManager, Worker and protocol schema; additions require ordered enum, message-direction and route regression updates. |
 | MessageType.java | Java message-type enum. | NetworkMessage, MessageRouter, Worker and protocol schema; additions/removals require cross-layer parity audit. |
+| protocol/schema.json | Canonical ordered 31-value messageType enum, 23-value NetworkActionType enum and native action payload definitions. | Keep enum order identical to Java; Worker inbound/non-inbound direction remains narrower than the declared enum. |
 | MultiHeroManager.java | Gets all active Heroes and nearest Hero for native behavior. | Dungeon, local Hero, remote Hero registry and Mob AI target selection. |
 | MultiplayerActionDispatcher.java | Native Hero action hook and supported NPC/pickup/movement/pit-fall dispatch. | Hero, NetworkActionType, MultiplayerManager, Worker validators. |
 | MultiplayerManager.java | Client session singleton, transport/reconnect lifecycle, room operations, sticky lifecycle gate, player/hero registry, sequence/resync, action sends and native level publication. | Broad client integration impact; room operations and local snapshot readiness must remain distinct and be regression-tested. |
@@ -134,8 +135,7 @@ These files are outside the multiplayer package but part of the feature.
 | server/src/validators/hero-buffs.ts, world-state.ts and combat-state.ts | Hero/Mob Buff ticks, world snapshots/turns, HP/damage, Ankh and combat deltas/events. | Preserve fail-closed native state contracts and existing test coverage. |
 | server/src/util/seeded-rng.ts | Original deterministic SeededRNG helper. | Keep deterministic sequence compatibility.
 | server/scripts/validate-spirit-arrow-schema.mjs | Static contract test for `SPIRIT_ARROW`, strict `spiritArrow` metadata and conditional ranged Mob rules. | Run in `npm test`; proves schema structure, not local projectile runtime or authority roundtrip. |
-| server/scripts/validate-phase10-protocol-enums.mjs | Static ordered parity check between Java `MessageType`/`NetworkActionType`, JSON Schema and protocol version. | Run in `npm test`; proves wire vocabulary/version parity only, not Worker route or client-handler support. |
-| server/scripts/validate-phase10-routing.mjs | Static guard for 25 Android route decisions, eight Worker ingress types, 17 known non-inbound values and 23 Worker ACTION branches |
+| server/scripts/validate-phase10-routing.mjs | Static guard for 31 Android route decisions, 12 Worker inbound types, 19 known non-inbound values and 23 Worker ACTION branches. | Run in npm test; proves declared routing coverage, not implementation of every non-inbound command. |
 | server/scripts/validate-phase10-action-contracts.mjs | Static Java/schema/Worker contract guard for all 23 action field inventories, Java-source-referenced versus Worker-only fields and native snapshot required fields |
 | server/src/index.test.ts | Main backend validator/contract test suite, retained on the root `./index` import path. | Add focused positive/negative cases beside the affected validator/action domain. |
 | server/src/native-pickup-side-effect.test.ts | Focused pickup side-effect policy regressions. | Update for pickup preflight/side-effect changes. |
@@ -196,7 +196,7 @@ Mirrored TypeScript/JavaScript outputs may execute the same source cases more th
 - `server/src/index.ts` — stable Wrangler entry and compatibility facade; `server/src/worker.ts` owns default request routing; `server/src/match-room/` owns the shared Durable Object class layers.
 - WorldSnapshot.java — complex native restore, entity reconciliation and rollback.
 - MultiplayerManager.java — session, authority, sequence and stable player/entity identity hub.
-- MessageRouter.java — exhaustive 25-value typed outer-message route; RemotePlayerActionReceiver.java — explicit native Hero setup/legacy helper only, not a generic message fallback.
+- MessageRouter.java — exhaustive 31-value typed outer-message route; RemotePlayerActionReceiver.java — explicit native Hero setup/legacy helper only, not a generic message fallback.
 - Hero.java, Mob.java, Actor.java, Level.java — native engine callbacks and scheduler behavior.
 - protocol/schema.json — contracts can drift unless parser/validator tests enforce parity.
 

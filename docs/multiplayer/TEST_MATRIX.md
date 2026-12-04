@@ -1,6 +1,20 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - canonical message enum and routing parity repair
+
+Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only).
+
+- Added five ROOM_AUTH_* local transport/authentication frame values and HERO_SELECT to protocol/schema.json in exact Java MessageType order. Canonical enum parity: 31 message values / 23 action values / protocol 1.0.0.
+- Worker inbound allowlist stays at 12. The six added values are explicitly known non-inbound types; attempts to submit them receive a correlated UNSUPPORTED_MESSAGE_TYPE response.
+- Android MessageRouter now includes explicit non-routed decisions for HERO_SELECT and all five ROOM_AUTH_* values. MultiplayerManager/local peer listener handles applicable LAN authentication envelopes before the generic router; the six cannot fall through to RemotePlayerActionReceiver.
+- Worker admission regression loops over all 19 known non-inbound values, verifying correlated UNSUPPORTED_MESSAGE_TYPE. The Android generic-route regression passes all six new enum values and verifies no RemoteHero is constructed and no gameplay RESYNC is sent.
+- Static contracts pass: Phase 10 enum 31/23, routing 12 inbound / 19 known non-inbound / 23 ACTION branches / 31 Android route decisions, and 23 action payload contracts.
+- Full server npm test: **11 Vitest files / 509 tests / 0 failures**.
+- Full Core: **45 JUnit XML reports / 402 tests / 0 failures / 0 errors / 0 skipped**; NativeCombatRuntimeIntegrationTest 99/99.
+- Android Debug: :android:assembleDebug PASS, 46 tasks (5 executed, 41 up-to-date); APK 37,177,235 bytes; SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08; apksigner v1/v2 verified; Debug cert SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- This repairs protocol vocabulary and routing classification only. HERO_SELECT is still not handled by Worker; raw ACTION remains rejected, Native MOVE remains unimplemented and LAN Start/gameplay stays disabled. No device/two-peer LAN or exact-head CI acceptance is claimed.
+
 ## 2026-12-04 - shared Door terrain and Chasm group transition audit
 
 Door validator regression commit: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only). Documentation checkpoint: 56b89858e3f8c18600d2417603a077a60b8f21ba.
@@ -11,7 +25,7 @@ Door validator regression commit: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (loca
 - Existing validates native pit falls separately from regular stair transitions and uses a safe landing covers the trusted pit intent and destination landing constraints.
 - Focused run: 3 tests passed (door open, door close, Chasm FALL safe landing).
 - Full direct Vitest: 11 files / 509 tests / 0 failures.
-- The npm test wrapper currently stops before Vitest at validate-phase10-protocol-enums.mjs because protocol/schema.json omits five ROOM_AUTH_* values and HERO_SELECT which Java MessageType includes. This pre-existing schema gate was not changed during this audit.
+- Initial validation exposed six missing protocol enum values; Batch 6 repaired protocol/schema.json, Worker message direction classification and Android non-routed decisions. The latest complete npm test now passes all static guards and 11 Vitest files / 509 tests (see the newer Batch 6 result above).
 - No Door/Chasm source was changed. The audit establishes shared terrain synchronization and group floor transition; it does not implement independent RemoteHero pit falls, client-side Chasm UI, or a Native movement transaction. No emulator/device/two-peer or exact-head CI is claimed.
 
 ## 2026-12-04 - actor-aware trap activation (partial; no Native MOVE)

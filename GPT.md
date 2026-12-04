@@ -1,16 +1,16 @@
-## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 5 DOOR / CHASM SHARED-WORLD AUDIT; NATIVE MOVE BLOCKED)
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 6 PROTOCOL ENUM / ROUTING REPAIR; NATIVE MOVE STILL BLOCKED)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
-- Branch multiplayer-framework-core-14118577486727081892. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs commit 56b89858e3f8c18600d2417603a077a60b8f21ba; trap actor-context commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9. All local only.
+- Branch multiplayer-framework-core-14118577486727081892. Latest protocol/router implementation commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Door/Chasm, actor-aware trap and floor-cell commits remain local in history; no push/PR/merge/deploy/main operation.
 - Door enter/leave are shared tile mutations. Server movement validation allows DOOR(5)->OPEN_DOOR(6) at MOVE target and OPEN_DOOR(6)->DOOR(5) at MOVE source, verifies native tile flags, and rejects unrelated map edits. Remote PLAYER_MOVED updates remote position/sprite only; the publisher snapshot syncs the shared tile.
 - Added test for closing the open door when leaving its source cell. Focused door-open, door-close and Chasm safe-landing tests pass 3/3.
 - Chasm FALL is a room-wide transition. The server validates authenticated intent against trusted player/level state, requires a connected publisher and no pending transition, validates a safe destination, and waits for all connected living players to become transition-ready before committing depth and player states. Every peer runs the native fall path on its own local Dungeon.hero.
 - RemoteHero does not have individual fall support. Chasm jump uses static UI confirmation; heroFall/heroLand/InterlevelScene remain Dungeon.hero-bound. RemoteHero.act stays passive. Do not swap Dungeon.hero.
-- Full direct server Vitest: 11 files / 509 tests / 0 failures. npm test stops before Vitest because protocol/schema.json omits ROOM_AUTH_* and HERO_SELECT values present in Java MessageType. This separate protocol/schema gate was not changed.
-- Previous Core verification: 45 XML / 402 tests / 0 failures/errors/skips. Previous Android Debug APK 37,177,136 bytes, SHA-256 4F8CB84DDB7805AE8C257E6099A1BE6697C2A83BE59415450F1BDA40108CB355; v1/v2 signed. No Android source changed in this audit.
+- Protocol parity is repaired: protocol/schema.json now contains all 31 Java MessageType values in order and all 23 NetworkActionType values. The five ROOM_AUTH_* transport frames and HERO_SELECT are known non-inbound Worker types, not newly accepted requests; Android MessageRouter has explicit non-routed decisions for all six.
+- Current verification: server npm test passes all six static contract guards plus Vitest 11 files / 509 tests / 0 failures. Core :core:test passes 45 JUnit reports / 402 tests / 0 failures/errors/skips; NativeCombatRuntimeIntegrationTest is 99/99 and the expanded non-inbound router regression passes. Android :android:assembleDebug passes (46 tasks: 5 executed, 41 up-to-date); APK 37,177,235 bytes, SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08; apksigner v1/v2 true; Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1. No local.properties created.
 - Keep raw ACTION rejected and LAN gameplay disabled. No actor-scoped MOVE transaction, rollback or EVENT_BATCH producer exists. No physical device/two-peer or exact-head CI run.
 - Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and unstaged.
-- Next: resolve protocol/schema enum gate separately, then continue Native MOVE actor-context work without swapping Dungeon.hero.
+- Next: continue Native MOVE actor-context/transaction work from the corrected protocol baseline, without swapping Dungeon.hero. Raw ACTION remains rejected; LAN gameplay stays gated.
 
 ---
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 ACTOR-AWARE TRAP ACTIVATION; NATIVE MOVE STILL BLOCKED)

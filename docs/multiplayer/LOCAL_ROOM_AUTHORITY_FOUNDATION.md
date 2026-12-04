@@ -787,11 +787,42 @@ Chasm jump prompt still uses static UI confirmation; heroFall/heroLand/Interleve
 Dungeon.hero-bound. RemoteHero.act remains passive and base occupancy fails closed for a remote
 pit occupant. Do not swap Dungeon.hero or change Door into a per-player action.
 
-npm test currently exits in its pre-Vitest protocol enum validator: protocol/schema.json is
+At the earlier Batch 5 checkpoint, npm test exited in its pre-Vitest protocol enum validator: protocol/schema.json is
 missing ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED,
 ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT values present in Java
 MessageType. Direct Vitest nevertheless passes all 509 tests. This unrelated enum/schema mismatch
-is recorded as a separate gate; no schema edit was made here.
+was subsequently resolved in Batch 6 by aligning the schema enum and explicit Worker/Android message direction classifications.
 
 No Door/Chasm source change was necessary. Native MOVE, remote fall and LAN Start/gameplay remain
 disabled; no device or two-peer acceptance was performed.
+
+## Addendum - 2026-12-04 - canonical protocol enum and control-message direction
+
+Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only).
+
+The six values added to Java MessageType after the LAN authentication and lobby command work are
+now present in protocol/schema.json in exact enum order:
+ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED,
+ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT.
+
+Their presence in the canonical schema does not make them Worker ingress:
+- Worker keeps its 12 explicitly inbound message types unchanged.
+- All six are classified as known non-inbound values and receive correlated
+  UNSUPPORTED_MESSAGE_TYPE errors if submitted as Worker requests.
+- Android MessageRouter explicitly treats them as non-routed control/client-command types. The
+  relevant LAN authentication frames are handled by MultiplayerManager or the local peer listener;
+  they do not reach RemotePlayerActionReceiver. HERO_SELECT remains unsupported by the Worker.
+
+Regression coverage verifies every known non-inbound Worker type returns a correlated
+UNSUPPORTED_MESSAGE_TYPE, and the Android generic router does not create RemoteHero replicas or
+request gameplay resync for any of the six.
+
+Verification after the fix: Phase 10 enum contract 31 message types / 23 action types;
+routing contract 12 inbound / 19 non-inbound / 23 ACTION branches / 31 Android route decisions;
+full server npm test 11 files / 509 tests / 0 failures. Full Core 45 reports / 402 tests /
+0 failures/errors/skips. Android Debug APK 37,177,235 bytes,
+SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08;
+apksigner v1/v2 verified. No local.properties, emulator or physical-device run was created/performed.
+
+This is a protocol vocabulary and directionality repair only. It does not implement the HERO_SELECT
+Worker handler, enable raw ACTION, create an actor-scoped MOVE transaction or enable LAN gameplay.

@@ -1,11 +1,20 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - protocol enum parity and explicit routing restored; Native gameplay still gated
+
+- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only). Previous Door close test: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs: 56b89858e3f8c18600d2417603a077a60b8f21ba.
+- protocol/schema.json now matches all 31 Java MessageType values in order and retains all 23 action values. The five ROOM_AUTH_* transport/authentication values plus HERO_SELECT are classified as known non-inbound Worker messages; they are not added to Worker inbound handling.
+- Android MessageRouter explicitly treats all six as control/client-side envelopes that do not reach RemotePlayerActionReceiver or trigger an unnecessary gameplay resync. MultiplayerManager/local LAN listener handles the relevant authentication envelopes before this generic router.
+- Full server npm test passes: six static contract guards and 11 Vitest files / 509 tests / 0 failures. Phase 10 routing: 12 Worker inbound types, 19 known non-inbound types, 23 action branches and 31 explicit Android route decisions.
+- Full Core: 45 reports / 402 tests / 0 failures/errors/skips; NativeCombatRuntimeIntegrationTest 99/99. Android Debug build PASS; APK 37,177,235 bytes, SHA-256 09CA4F4ED3B51147419E020E67BCC878990BA2E2B97C833CB7701579C3524A08; v1/v2 verified; Debug cert SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1. No local.properties was created.
+- This restores schema and routing checks, not multiplayer gameplay. HERO_SELECT remains unsupported by Worker, raw ACTION is rejected, Native MOVE remains unimplemented and LAN Start/gameplay stays disabled. No emulator/device/two-peer LAN or exact-head CI was run.
+
 ## Current continuation checkpoint - 2026-12-04 - Door and Chasm shared-world boundary; Native gameplay still gated
 
 - Branch multiplayer-framework-core-14118577486727081892. Door closure regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; docs checkpoint 56b89858e3f8c18600d2417603a077a60b8f21ba (local only); actor-aware trap commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9.
 - Door is a shared tile mutation. Server movement validation accepts opening at MOVE target (DOOR 5 -> OPEN_DOOR 6) and closing at MOVE source (OPEN_DOOR 6 -> DOOR 5), validates native terrain flags and rejects unrelated map edits. Remote PLAYER_MOVED reconciliation does not re-run occupancy; the publisher snapshot syncs the door tile.
 - Chasm FALL is a shared room transition. Server validates trusted intent and safe landing, then waits for all connected living players to be ready before committing the depth and player states. This is not individual RemoteHero falling: Chasm/InterlevelScene still operate on local Dungeon.hero.
-- Door open + close + Chasm safe landing tests pass 3/3. Full direct Vitest: 11 files / 509 tests / 0 failures. The npm test wrapper currently fails before Vitest because protocol/schema.json lacks ROOM_AUTH_* and HERO_SELECT values found in Java MessageType; the unrelated schema was not edited.
+- Door open + close + Chasm safe landing tests pass 3/3. At this audit point npm test had exposed missing protocol enum values; Batch 6 above corrected schema and routing parity. Full npm test now passes all static guards and 11 Vitest files / 509 tests.
 - No Door/Chasm source change was required. Keep remote pit fall unsupported, raw ACTION rejected and LAN Start/gameplay disabled. No device/two-peer LAN or exact-head CI.
 
 ## Current continuation checkpoint - 2026-12-04 - actor-aware trap activation; Native gameplay still gated
