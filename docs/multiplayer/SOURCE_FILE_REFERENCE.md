@@ -443,3 +443,31 @@ The latest full local Android/JVM acceptance is 24 XML reports / 244 tests / 0 f
 - core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/BluetoothDeviceDiscoveryController.java and android/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/AndroidBluetoothDeviceManager.java: paired/nearby device lifecycle, explicit peer selection, Android permissions/adapter readiness and stale callback fences. Bluetooth remains transport-only until authoritative room lifecycle is integrated.
 - core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/Assets.java and core/src/main/assets/interfaces/multiplayer_wifi.png, multiplayer_lan.png, multiplayer_bluetooth.png: transport icon atlas registration/assets.
 - core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/windows/WndMultiplayerLobby.java: mode/member/readiness/start/leave/reconnect details remain in the in-room lobby; the setup screen does not duplicate controls that only exist after entering an authoritative Internet room.
+
+## Batch 7 - Native MOVE actor-context and authority boundary (2026-12-04)
+
+Audit source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. This is source/callsite evidence,
+not a MOVE implementation or end-to-end acceptance.
+
+| Source path | Current behavior / limitation established by audit |
+|---|---|
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/Hero.java | Hero.act movement tracking is enabled only for the exact local Dungeon.hero and publishes after the Native move. Private getCloser uses fieldOfView and its pit path is Dungeon.hero-bound. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/RemoteHero.java | act() remains passive and does not call Hero.act; it does not receive the local Hero.act FOV initialization. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/MultiplayerActionDispatcher.java | onNativeMovementStep reads Dungeon.hero and sends MOVE after local execution; this is not a guest RemoteHero execution entry point. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/MultiplayerManager.java | publishNativeWorldMutation creates the post-move LEVEL_DATA snapshot path, guarded by canSendLegacyGameplayTransportMessage; the legacy path is Internet-only rather than the LAN room commit. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/levels/Level.java | occupyCell forwards Hero identity to some trap effects but hard-presses cells for every Hero; pit fall is only invoked for exact Dungeon.hero. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/levels/features/Chasm.java | jumpConfirmed/heroPos are static; heroJump validates Dungeon.hero.pos and heroFall transitions Dungeon.hero. No individual RemoteHero floor transition. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/plants/Plant.java | trigger() applies Nature's Aid using Dungeon.hero; plant activation is not fully actor-scoped. Earthroot and Fadeleaf have additional host/shared-scene assumptions. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/RoomAuthorityProtocol.java | Client command allowlist contains lifecycle commands only; ACTION, LEVEL_DATA and LEVEL_READY remain excluded. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthority.java | Authenticated LAN authority routes lifecycle commands and rejects unsupported ACTION with UNSUPPORTED_ROOM_OPERATION. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/SPDNativeRoomAuthorityPort.java | Provides Native world/readiness/snapshot/publisher/leave/disconnect operations; no action-commit method exists. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LANLocalRoomAuthorityPeerListener.java | Authenticates and unwraps guest frames, then passes commands to LocalRoomAuthority on the render thread; authentication does not execute gameplay. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/MessageRouter.java | EVENT_BATCH is a validated client consumer with ordering/rollback, not an authority producer for the LAN local room. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthorityTest.java | 19 tests pass; authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames confirms raw gameplay and forged authority output remain rejected. |
+
+The implementation boundary is therefore explicit: do not call Hero.act/getCloser on RemoteHero, swap
+Dungeon.hero, or open ACTION without actor-scoped FOV/effect admission, full Native rollback, a
+NativeRoomAuthorityPort action-commit seam, contiguous EVENT_BATCH production and recipient-bound
+delivery to all room members. Batch 7 did not modify source code or add a positive movement test.
+The focused LocalRoomAuthorityTest run passed 19/19 with no failures/errors/skips; this is rejection
+guard coverage only. No device/two-peer LAN or exact-head CI was run.

@@ -826,3 +826,61 @@ apksigner v1/v2 verified. No local.properties, emulator or physical-device run w
 
 This is a protocol vocabulary and directionality repair only. It does not implement the HERO_SELECT
 Worker handler, enable raw ACTION, create an actor-scoped MOVE transaction or enable LAN gameplay.
+
+## Addendum - 2026-12-04 - Native MOVE actor-context feasibility audit (Batch 7; no implementation)
+
+Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation-only audit; no Java or
+Worker source changes were made.
+
+The current movement producer is not a remote-player executor. Hero.act captures a movement
+baseline only for the exact local Dungeon.hero. After SPD performs the local move, it calls
+MultiplayerActionDispatcher.onNativeMovementStep, which reads Dungeon.hero again, sends MOVE, and
+publishes a full native LEVEL_DATA snapshot. MultiplayerManager guards that legacy frame path with
+canSendLegacyGameplayTransportMessage(); this is an Internet legacy path, not the local LAN
+authority transaction.
+
+RemoteHero.act remains passive. Hero.getCloser is private and has actor-oriented path selection,
+but it requires fieldOfView. The normal Hero.act initializer binds the local Hero to
+Dungeon.level.heroFOV; RemoteHero never runs it. getCloser and the subsequent search(false) need
+an explicit, actor-owned FOV. search(false) also mutates discovery/mapping state and must be part
+of a future world transaction.
+
+The native movement path is not safe to expose directly:
+- The pit branch uses static Chasm.jumpConfirmed/heroPos and Chasm.heroFall, which transitions
+  Dungeon.hero. There is no per-actor pit/floor transition.
+- Level.occupyCell hard-presses cells for every Hero. Actor-aware Trap.trigger(Hero) covers only
+  an explicit subset of traps; other traps still have legacy host assumptions.
+- Plant.trigger() reads Dungeon.hero for Nature's Aid. Earthroot's Warden path also uses
+  Dungeon.hero. Fadeleaf can initiate an InterlevelScene transition. HighGrass, secrets/search,
+  terrain and drops can mutate shared state.
+- A call to getCloser or Char.move would therefore run Native side effects that are not all
+  scoped to the authenticated RemoteHero and are not yet represented in a commit/rollback event.
+
+The LAN room command allowlist still accepts lifecycle commands only. ACTION, LEVEL_DATA and
+LEVEL_READY are excluded. LocalRoomAuthority.NativeRoomAuthorityPort currently exposes world,
+readiness, snapshot, publisher-disconnect and player-leave operations, but no commitAction method.
+LANLocalRoomAuthorityPeerListener authenticates and unwraps messages before passing them to that
+lifecycle-only authority. The existing EVENT_BATCH router is a client-side consumer; it is not a
+native local authority event producer.
+
+Focused guard verification: LocalRoomAuthorityTest passes 19/19, zero failures/errors/skips.
+Its authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames regression remains
+green, proving raw ACTION and client-forged authority output are still rejected. This is not
+movement acceptance and adds no successful MOVE test.
+
+Required seam before enabling a guest MOVE:
+1. Bind the authenticated session to its verified RemoteHero and validate alive state, supported
+   mode, floor, position, seed and world sequence on the render thread.
+2. Execute an actor-scoped Native movement step with explicit FOV and a fail-closed allowlist of
+   traps, plants, terrain mutations and transitions that are safe for that actor.
+3. Capture the acting Hero and all affected shared world state, including scheduler, buffs,
+   terrain, heaps, loot, mappings and sequence; restore the complete baseline on any failure.
+4. Produce server-authored contiguous events only after Native execution and side-effect capture
+   succeed; atomically commit the receipt and new world sequence.
+5. Send a correlated ACTION_ACCEPTED receipt and recipient-bound EVENT_BATCH deliveries to every
+   connected player, including the host-local view. Exact retries must be idempotent.
+
+Do not call Hero.act/getCloser on RemoteHero, temporarily replace Dungeon.hero, simulate pathing
+in multiplayer glue or enable raw ACTION as a shortcut. Keep RemoteHero.act passive and LAN
+Start/gameplay disabled until the full transaction exists and is tested. No device/two-peer LAN or
+exact-head CI was run in this audit.

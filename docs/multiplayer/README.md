@@ -1,5 +1,15 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - Native MOVE actor-context audit; no action commit
+
+- Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; docs baseline at audit start: 089cba91a30d4c835304d6cc212769dc8f7dcc57. Batch 7 changes no source code.
+- The current Hero.act movement publisher is local-only: it captures and publishes a move only when this == Dungeon.hero, after SPD has already moved that Hero. It sends MOVE and then a full LEVEL_DATA snapshot through the Internet legacy gameplay transport gate; this is not a host-side RemoteHero executor and is not available to LAN.
+- RemoteHero.act intentionally remains passive. Hero.getCloser uses the supplied actor for Native path finding but is private and requires a per-actor fieldOfView that RemoteHero never initializes. Its pit path uses static Chasm.jumpConfirmed/heroFall state tied to Dungeon.hero; post-step search(false) also depends on fieldOfView and mutates shared discovery state.
+- Level.occupyCell hard-presses cells for every Hero. Some traps preserve Hero identity, but trap coverage is partial. Plant.trigger still applies Nature's Aid to Dungeon.hero; Earthroot Warden and Fadeleaf contain local-Hero/shared-scene behavior. HighGrass, search, terrain and loot effects also mutate the shared world.
+- LocalRoomAuthority allows lifecycle commands only. ACTION/LEVEL_DATA remain excluded; NativeRoomAuthorityPort has no commitAction method. MessageRouter EVENT_BATCH is a consumer, not a producer.
+- Focused guard: LocalRoomAuthorityTest 19/19, 0 failures/errors/skips, including authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames. This proves the refusal boundary remains active; it is not Native MOVE acceptance.
+- Do not call Hero.act/getCloser on RemoteHero, swap Dungeon.hero, or enable raw ACTION. A valid implementation needs actor-scoped Native execution/FOV, fail-closed hazard admission, complete rollback, contiguous event creation, and correlated receipt plus recipient-bound EVENT_BATCH delivery to every peer. Keep LAN Start/gameplay disabled until that entire transaction is tested. No device/two-peer LAN or exact-head CI was run.
+
 ## Current continuation checkpoint - 2026-12-04 - protocol enum parity and explicit routing restored; Native gameplay still gated
 
 - Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation checkpoint: e972469829b60a431454157737e999b7e7944629 (local only). Previous Door close test: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs: 56b89858e3f8c18600d2417603a077a60b8f21ba.

@@ -1,6 +1,19 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - Native MOVE actor-context audit (Batch 7; source audit, no move implementation)
+
+Source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Audit made no Java/Worker source changes.
+
+- Confirmed the Hero.act movement snapshot publisher is gated to the exact local Dungeon.hero and publishes after native movement through the Internet legacy ACTION/LEVEL_DATA path. It is not a host-side RemoteHero executor.
+- RemoteHero.act remains passive. Hero.getCloser is private, expects actor fieldOfView, and includes static Dungeon.hero-bound Chasm handling. RemoteHero does not run the local Hero.act FOV initializer; getCloser/search would not have a valid actor FOV without a new scoped setup.
+- Level.occupyCell hard-presses cells for every Hero. Trap activation context is only partially converted; Plant.trigger and selected plant paths still use Dungeon.hero or shared scene transitions. Chasm/remote floor fall remains unsupported.
+- LocalRoomAuthority's client command allowlist still excludes ACTION, LEVEL_DATA and LEVEL_READY. NativeRoomAuthorityPort has no commitAction method. Existing EVENT_BATCH handling is client-side consumption only; no local action producer exists.
+- Focused guard command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LocalRoomAuthorityTest --no-daemon --console=plain.
+- Result: BUILD SUCCESSFUL; LocalRoomAuthorityTest 19 tests / 0 failures / 0 errors / 0 skipped. The regression authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames passed and confirms raw gameplay/forged authority output remain rejected.
+- This is rejection-boundary coverage, not MOVE acceptance. No movement code/test was added, no full build was re-run after the audit, and no emulator/device/two-peer LAN/exact-head CI was performed.
+- Keep ACTION excluded and LAN Start/gameplay disabled until actor-scoped Native execution, FOV/hazard admission, rollback, contiguous event production, correlated receipt and all-recipient delivery exist and pass tests.
+
 ## 2026-12-04 - canonical message enum and routing parity repair
 
 Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation checkpoint: e972469829b60a431454157737e999b7e7944629 (local only).

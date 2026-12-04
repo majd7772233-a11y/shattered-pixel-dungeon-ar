@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (canonical protocol enums/routing restored; Door/Chasm shared-world boundary verified; Native MOVE remains blocked)
+**Checkpoint:** 2026-12-04 (Native MOVE actor-context audit complete; shared protocol/room guards intact; no action commit exists yet)
 **Actor-aware trap activation commit:** 52c48936440b586bd140b4c42f2572993e74cc6f (local only)
 **Door closure regression commit:** 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only)
 **Door/Chasm documentation checkpoint:** 56b89858e3f8c18600d2417603a077a60b8f21ba (local only)
@@ -328,6 +328,45 @@ Minimum automated coverage before the UI gate may change:
 
 Only after these tests, the existing in-game UI may expose Ready/Start for the specifically implemented action/mode scope. A successful socket, lobby or Hero bootstrap is not gameplay acceptance.
 
+### 4.6 Batch 7 source audit - current Native MOVE boundary (2026-12-04; no implementation)
+
+This section records a source/callsite audit against source implementation baseline
+1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. It made no Java or Worker source changes.
+
+#### Existing movement code is a publisher path, not a remote executor
+
+- Hero.act only captures a multiplayer movement baseline when the acting object is exactly Dungeon.hero. It runs the native action first, then calls MultiplayerActionDispatcher.onNativeMovementStep if that local Hero changed cells.
+- onNativeMovementStep reads Dungeon.hero again, creates a MOVE action envelope, then asks MultiplayerManager to publish a full native LEVEL_DATA snapshot marked with the same action request ID. This preserves the already-executed local player's action for the Internet legacy publisher flow.
+- publishNativeWorldMutation is guarded by canSendLegacyGameplayTransportMessage(). LAN and Bluetooth are intentionally outside that legacy ACTION/LEVEL_DATA stream.
+- RemoteHero.act is a deliberate passive override: it spends a tick and returns without calling Hero.act. There is no existing host-side movement executor for a guest replica.
+
+#### Native movement routine has actor-aware pieces, but not a complete safe entry point
+
+- Hero.actMove and Hero.getCloser are private. getCloser uses the supplied Hero instance for path position, movement buffs, speed, and Dungeon.findPath(this,...). The successful step then runs sprite movement, Char.move, native cooldown spending and search(false).
+- Hero.act normally points fieldOfView at Dungeon.level.heroFOV. RemoteHero never runs that initialization. getCloser path selection and search(false) both rely on an actor FOV array; search(false) can also reveal secrets and mutate shared mapped/discovered state. A future actor-scoped entry point must initialize and own the RemoteHero FOV explicitly, not borrow or overwrite the local Hero's FOV.
+- The pit branch is not actor-safe: it uses static Chasm.jumpConfirmed/heroPos, Chasm.heroJump checks Dungeon.hero.pos, and Chasm.heroFall always transitions Dungeon.hero. Level.occupyCell intentionally calls Chasm.heroFall only for the exact local Hero and does not provide an individual RemoteHero floor transition. A first MOVE executor must reject pit steps until a separate actor-scoped floor-transition transaction exists.
+- Level.occupyCell passes the occupying Hero into trap.trigger(Hero), but every Hero causes a hard cell press. Only a subset of trap classes has been opted into actor-aware behavior; unsupported trap implementations still contain host assumptions. Plant.trigger itself reads Dungeon.hero for Nature's Aid, Earthroot's Warden branch uses Dungeon.hero, and Fadeleaf can initiate a shared InterlevelScene transition. HighGrass, secrets/search, terrain, drops and blobs can mutate shared world state. No generic call to getCloser/Char.move is safe without explicit side-effect admission and capture.
+
+#### LAN authority currently has no ACTION commit seam
+
+- RoomAuthorityProtocol.isClientCommand currently accepts only CREATE_ROOM, JOIN_ROOM, HERO_SELECT, READY, MATCH_START and LEAVE. ACTION, LEVEL_DATA and LEVEL_READY are excluded.
+- LocalRoomAuthority.handle dispatches only those lifecycle commands; ACTION reaches UNSUPPORTED_ROOM_OPERATION. The regression authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames confirms legacy gameplay and forged authority output remain rejected.
+- LocalRoomAuthority.NativeRoomAuthorityPort exposes world/readiness/snapshot/publisher/leave/disconnect methods, but no commitAction or Native movement method.
+- LANLocalRoomAuthorityPeerListener unwraps the authenticated frame and invokes LocalRoomAuthority.handle on the render thread. Authentication is present; gameplay transaction execution is not.
+- The existing MessageRouter EVENT_BATCH handler is a consumer with rollback/sequence checks. It does not create a Native commit or produce a batch for this local authority.
+
+#### Decision
+
+Do not make RemoteHero call Hero.act. Do not call getCloser on a RemoteHero without FOV and side-effect admission. Do not route an authenticated ACTION until a NativeRoomAuthorityPort commit method can:
+1. bind the authenticated session to its already-verified RemoteHero and validate alive/mode/sequence/position on the render thread;
+2. execute an actor-scoped Native MOVE step with an explicit per-actor FOV and fail-closed exclusions for unsupported pit/trap/plant/transition effects;
+3. capture and restore the acting Hero plus complete affected Native world, scheduler, terrain, heaps, items, Buffs and sequence on any failure;
+4. build contiguous server-authored movement/world events and a new sequence only after native execution succeeds;
+5. return a correlated ACTION_ACCEPTED receipt and recipient-bound EVENT_BATCH deliveries to every connected player, including the host-local view, with idempotent exact retries.
+
+No source patch was made because adding only an exposed Hero movement method would permit shared-world mutation without the missing transaction, rollback and event producer.
+
+Current verification: LocalRoomAuthorityTest 19/19 (0 failures/errors/skips), including the explicit legacy gameplay rejection regression. This is guard verification only, not movement acceptance. Keep RemoteHero.act passive, RoomAuthorityProtocol's ACTION exclusion, the raw ACTION rejection and LAN Start/gameplay gate. No emulator/device/two-peer LAN or exact-head CI was run.
 ## 5. Current safe behavior ? keep it
 
 - `MultiplayerActionDispatcher.shouldRejectUncommittedLocalLanAction(true)` remains true.
