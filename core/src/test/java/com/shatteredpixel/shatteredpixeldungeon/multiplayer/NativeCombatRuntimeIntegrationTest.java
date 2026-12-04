@@ -63,6 +63,7 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.traps.Trap;
 import com.shatteredpixel.shatteredpixeldungeon.levels.traps.FrostTrap;
 import com.shatteredpixel.shatteredpixeldungeon.plants.Plant;
 import com.shatteredpixel.shatteredpixeldungeon.plants.Firebloom;
+import com.shatteredpixel.shatteredpixeldungeon.plants.Swiftthistle;
 import com.watabou.noosa.Game;
 import com.watabou.noosa.Group;
 import com.watabou.noosa.Gizmo;
@@ -117,6 +118,78 @@ public class NativeCombatRuntimeIntegrationTest {
         // The first real ranged hit initializes FloatingText, which resolves its icon atlas
         // through TextureFilm before the hit can complete.
         seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Effects.TEXT_ICONS, 7, 8);
+    }
+
+    @Test
+    public void remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        Actor.add(remote);
+
+        int hostOnlyCell = 8 * level.width() + 8;
+        CountingTrap hostOnlyTrap = installCountingTrap(hostOnlyCell);
+        Buff.affect(hero, Swiftthistle.TimeBubble.class).reset();
+
+        remote.pos = hostOnlyCell;
+        level.occupyCell(remote);
+
+        Assert.assertEquals("A host-only Time Bubble must not delay a remote Hero's trap",
+                1, hostOnlyTrap.activations);
+
+        Buff hostBubble = hero.buff(Swiftthistle.TimeBubble.class);
+        Assert.assertNotNull(hostBubble);
+        hostBubble.detach();
+
+        int remoteProtectedCell = 9 * level.width() + 9;
+        CountingTrap remoteProtectedTrap = installCountingTrap(remoteProtectedCell);
+        Buff.affect(remote, Swiftthistle.TimeBubble.class).reset();
+
+        remote.pos = remoteProtectedCell;
+        level.occupyCell(remote);
+
+        Assert.assertEquals("The remote Hero's own Time Bubble must delay its trap",
+                0, remoteProtectedTrap.activations);
+
+        Buff remoteBubble = remote.buff(Swiftthistle.TimeBubble.class);
+        Assert.assertNotNull(remoteBubble);
+        remoteBubble.detach();
+
+        int hostStateCell = 10 * level.width() + 10;
+        CountingTrap hostStateTrap = installCountingTrap(hostStateCell);
+        hero.pos = hostStateCell;
+        hero.resting = true;
+        remote.pos = hostStateCell;
+        level.occupyCell(remote);
+
+        Assert.assertEquals("The remote Hero's unprotected trap must still activate",
+                1, hostStateTrap.activations);
+        Assert.assertTrue("A remote Hero must not interrupt the unrelated local Hero",
+                hero.resting);
+    }
+
+    @Test
+    public void nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior() {
+        int cell = 10 * level.width() + 10;
+        CountingTrap trap = installCountingTrap(cell);
+        Buff.affect(hero, Swiftthistle.TimeBubble.class).reset();
+
+        Rat rat = new Rat();
+        rat.pos = cell;
+        Actor.add(rat);
+        level.occupyCell(rat);
+
+        Assert.assertEquals("Non-Hero occupants must retain the existing local Time Bubble rule",
+                0, trap.activations);
+    }
+
+    private CountingTrap installCountingTrap(int cell) {
+        CountingTrap trap = new CountingTrap();
+        trap.set(cell);
+        trap.disarmedByActivation = false;
+        level.traps.put(cell, trap);
+        level.setTestTerrain(Terrain.TRAP, cell);
+        return trap;
     }
 
     @Test
@@ -4991,6 +5064,15 @@ public class NativeCombatRuntimeIntegrationTest {
         java.lang.reflect.Field field = MultiplayerManager.class.getDeclaredField("pendingDeathmatchRespawnTicket");
         field.setAccessible(true);
         return (String) field.get(manager);
+    }
+
+    private static final class CountingTrap extends Trap {
+        private int activations;
+
+        @Override
+        public void activate() {
+            activations++;
+        }
     }
 
     private static final class TestLevel extends Level {

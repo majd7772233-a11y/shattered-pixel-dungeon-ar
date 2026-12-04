@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-03
+**Checkpoint:** 2026-12-04 (actor-scoped floor-cell foundation added; action execution remains blocked)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
 **Status:** Batch 4 OPEN ? authenticated room transport and guest Native Hero bootstrap exist; authoritative guest gameplay execution does not. Keep the LAN gameplay-unavailable gate enabled.
 
@@ -30,6 +30,20 @@ The current SPD runtime exposes a single local-player execution context:
 A guest-supplied `heroStateJson`, `from`/`to`, action cost, item bundle, or event list cannot substitute for that missing execution. Those values are claims from an untrusted client. The authenticated HMAC proves which session sent a request; it does not make the requested gameplay outcome authoritative.
 
 Do not temporarily overwrite `Dungeon.hero` with a `RemoteHero` as a shortcut. That global is consumed by combat, action validation, observations, UI state, item/economy hooks and other Native code. The full call graph must be made actor-scoped and tested before any such execution is considered.
+
+### 2.1 First actor-context extraction: floor-cell trap/plant effects (2026-12-04; partial)
+
+A narrow prerequisite has been implemented in Level.occupyCell(Char):
+
+- When the occupant is a Hero (including a verified RemoteHero), occupyCell passes that exact Hero into a private pressCell(cell, hard, activatingHero) overload.
+- Trap/plant delay logic resolves Swiftthistle.TimeBubble and TimekeepersHourglass.timeFreeze from activatingHero, not unconditionally from Dungeon.hero.
+- The existing private two-argument route delegates with Dungeon.hero, so public pressCell(int) and non-Hero occupants preserve their prior local-Hero behavior.
+- The trap path interrupts the local Hero only when the activating actor is that same local Dungeon.hero. A remote actor cannot clear the host's current action, reset its key-hold state or clear its resting flag through Hero.interrupt().
+- NativeCombatRuntimeIntegrationTest.remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts covers host/remote TimeBubble ownership and local-Hero non-interruption; nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior protects the existing Mob behavior.
+
+This does not establish a general actor-scoped Native executor. The direct global reads in Hero.act() and MultiplayerActionDispatcher remain. Level.occupyCell still has other actor-sensitive paths (including local-only Rejuvenating Steps and chasm/fall handling), and Level subclasses have their own occupancy overrides. Door/terrain side effects, pathing, movement cost, scheduler/Mob turns, action rollback and world-event production have not been made actor-scoped by this slice. In particular, a RemoteHero entering a pit does not yet have a fully supported Native fall/transition path. Do not treat this as MOVE support.
+
+Current source verification for this foundation: full Core 394/394 across 44 JUnit XML reports, zero failures/errors/skips; Android Debug APK assembly PASS. APK size 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signatures verified. No emulator/ADB, Wi-Fi, physical-device or two-device validation was performed.
 
 ## 3. Existing EVENT_BATCH consumer contract
 

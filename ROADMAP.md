@@ -87,6 +87,14 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - actor-scoped floor-cell effect foundation; Native MOVE and LAN gameplay remain blocked (Batch 4 PARTIAL)
+
+- Level.occupyCell(Char) now carries the actual Hero occupant into the private cell-press path. Trap/plant delay checks resolve Swiftthistle.TimeBubble and TimekeepersHourglass.timeFreeze on that actor. Public direct pressCell(int) and non-Hero occupancy preserve the existing local-Hero behavior. Remote trap activation does not interrupt/reset the unrelated Dungeon.hero.
+- Focused Native regressions cover host-versus-RemoteHero TimeBubble ownership, local Hero non-interruption, and unchanged Mob/local-Hero behavior. NativeCombatRuntimeIntegrationTest now has 95 @Test declarations.
+- Full local verification: :core:test PASS, 44 JUnit XML reports / 394 tests / 0 failures / 0 errors / 0 skipped; :android:assembleDebug PASS (46 tasks: 5 executed, 41 up-to-date). APK 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signature verification passed. Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- This is only a floor-cell actor-context prerequisite. Hero.act()/dispatcher, global Hero reads in other Level/Chasm/subclass effects, the Native action executor, request/commit transaction, rollback and EVENT_BATCH producer remain unimplemented. Raw ACTION stays rejected and the LAN gameplay-unavailable gate stays enabled.
+- No emulator/ADB, physical-device, Wi-Fi or two-device test and no exact-head CI were run. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
+
 ### 2026-12-03 - LAN production host wiring verified; Native guest-action execution remains the blocker (Batch 4 PARTIAL)
 
 - **Correction to historical Batch 3/early Batch 4 notes:** production local-host wiring is now present. `MultiplayerSetupScene.startMultiplayerSession()` invokes `MultiplayerManager.configureLocalLanHost(...)` before `LANTransport.startServer(...)`; `MultiplayerManager.onConnected()` activates the Native seed, installs `LocalRoomAuthorityCommandPort` and creates the room. Guest Setup parses `LanRoomInvitation`, and `WndMultiplayerLobby` copies a one-use invitation assembled from local host addresses and the authority ticket. Do not report SetupScene/host invite wiring as absent.

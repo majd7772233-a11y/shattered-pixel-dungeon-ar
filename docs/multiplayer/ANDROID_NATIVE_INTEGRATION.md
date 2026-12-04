@@ -280,6 +280,13 @@ Metadata includes more than geometry. The snapshot/restore contract also needs n
 
 Level.fallCell() is part of the native pit/fall semantics. A chasm fall is not an ordinary movement into a cell: native fall callbacks and destination selection must be preserved. The server has separate transition validation for FALL and safe destination landing.
 
+Actor-context note (2026-12-04): Level.occupyCell(Char) now passes a Hero occupant to the
+private cell-press path so trap/plant TimeBubble and Time Freeze checks use that Hero's Buffs.
+Direct public pressCell(int) and non-Hero occupancy retain the local-Hero behavior. This does
+not scope the other occupancy branches: Rejuvenating Steps, chasm/fall handling and Level
+subclass overrides still need separate Native tracing before a RemoteHero movement executor can
+be enabled. See LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md.
+
 ### Dungeon.java
 
 Dungeon.java has no direct MultiplayerManager import/reference in the inspected baseline. Its normal responsibilities still matter:

@@ -1301,7 +1301,8 @@ public abstract class Level implements Bundlable {
 			}
 			
 			//characters which are not the hero or a sheep 'soft' press cells
-			pressCell( ch.pos, ch instanceof Hero || ch instanceof Sheep);
+			Hero activatingHero = ch instanceof Hero ? (Hero) ch : Dungeon.hero;
+			pressCell( ch.pos, ch instanceof Hero || ch instanceof Sheep, activatingHero);
 		} else {
 			if (map[ch.pos] == Terrain.DOOR){
 				Door.enter( ch.pos );
@@ -1321,6 +1322,10 @@ public abstract class Level implements Bundlable {
 	//a 'soft' press ignores hidden traps
 	//a 'hard' press triggers all things
 	private void pressCell( int cell, boolean hard ) {
+		pressCell( cell, hard, Dungeon.hero );
+	}
+
+	private void pressCell( int cell, boolean hard, Hero activatingHero ) {
 
 		Trap trap = null;
 		
@@ -1351,11 +1356,11 @@ public abstract class Level implements Bundlable {
 			break;
 		}
 
-		TimekeepersHourglass.timeFreeze timeFreeze =
-				Dungeon.hero.buff(TimekeepersHourglass.timeFreeze.class);
+		TimekeepersHourglass.timeFreeze timeFreeze = activatingHero == null
+				? null : activatingHero.buff(TimekeepersHourglass.timeFreeze.class);
 
-		Swiftthistle.TimeBubble bubble =
-				Dungeon.hero.buff(Swiftthistle.TimeBubble.class);
+		Swiftthistle.TimeBubble bubble = activatingHero == null
+				? null : activatingHero.buff(Swiftthistle.TimeBubble.class);
 
 		if (trap != null) {
 			if (bubble != null){
@@ -1369,7 +1374,7 @@ public abstract class Level implements Bundlable {
 				timeFreeze.setDelayedPress(cell);
 				
 			} else {
-				if (Dungeon.hero.pos == cell) {
+				if (activatingHero == Dungeon.hero && Dungeon.hero.pos == cell) {
 					Dungeon.hero.interrupt();
 				}
 				trap.trigger();

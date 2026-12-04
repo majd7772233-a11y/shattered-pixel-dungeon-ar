@@ -150,7 +150,7 @@ For line/method responsibilities, use COMPONENT_AND_FILE_MAP.md and the Phase 10
 | Test path | Current source evidence |
 |---|---|
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NetworkProtocolParityTest.java | 15 JVM tests for canonical envelope parser/serializer, strict required and optional fields, version/sequence, malformed JSON, unknown types, scoped LAN/Bluetooth legacy compatibility, HeroAction Optional mapping and transport framing/action parsing. |
-| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | 74 @Test methods at Phase 11-B code/test SHA `2574489`. Includes the typed player/control paths, native combat/snapshot coverage, contiguous EVENT_BATCH ordering and recovery, watermark safety, stale/incomplete snapshots and duplicate ACTION_ACCEPTED/EVENT_BATCH handling. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 95 declarations. The current follow-up adds RemoteHero floor-cell TimeBubble ownership/non-interruption and non-Hero local-TimeBubble regression coverage. |
 
 These are automated JVM tests. They do not prove a production Worker deployment or a physical two-device session.
 
@@ -163,7 +163,7 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/hero/Hero.java | Main local player action, native combat, item mutation, death/revival and action publisher hooks |
 | actors/hero/RemoteHero.java | Delegated native Hero simulation for another player |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
-| levels/Level.java | Native world geometry, metadata, respawner, terrain and floor fall behavior |
+| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; Hero occupants now pass actor context to trap/plant TimeBubble/TimeFreeze handling, while other global/fall paths remain unscoped |
 | Dungeon.java | Run seed, generation, depth and floor lifecycle; seed is injected before generation through HeroSelectScene |
 | scenes/TitleScene.java | Multiplayer entry point |
 | scenes/MultiplayerTransportScene.java | Shared game-menu visual system; responsive portrait cards and three-column landscape transport selector |

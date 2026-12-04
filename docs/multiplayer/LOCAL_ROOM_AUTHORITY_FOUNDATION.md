@@ -632,3 +632,30 @@ client-supplied post-action Hero state. See `docs/multiplayer/LAN_NATIVE_GAMEPLA
 for the required actor-scoped execution, rollback, sequence/event, recipient delivery and test
 contract. Until it passes, local LAN gameplay and Start remain disabled; in-match leave and
 publisher handoff also remain fail-closed.
+
+
+## Addendum - 2026-12-04 - partial actor-scoped floor-cell effect context
+
+Level.occupyCell(Char) now carries the identity of the Hero entering a cell into the private
+pressCell(cell, hard, activatingHero) path. For Hero occupants, trap/plant activation resolves
+Swiftthistle.TimeBubble and TimekeepersHourglass.timeFreeze on that actor. The two-argument
+private route and public pressCell(int) continue to use Dungeon.hero, preserving the existing
+semantics for direct/item-driven cell presses and non-Hero occupants.
+
+The trap branch invokes Dungeon.hero.interrupt() only when the activating Hero is that same local
+Hero. A RemoteHero entering a trap therefore cannot clear the host's current action, key-hold state
+or resting state. NativeCombatRuntimeIntegrationTest adds
+remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts (including the non-interruption check)
+and nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior.
+
+Verification on this source: full Core suite 44 JUnit XML reports / 394 tests / 0 failures /
+0 errors / 0 skipped; :android:assembleDebug BUILD SUCCESSFUL (46 actionable tasks; 5 executed,
+41 up-to-date). Debug APK is 37,176,833 bytes, SHA-256
+02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; apksigner v1/v2
+verification passes. No device, emulator, ADB or two-client LAN run was performed.
+
+This is only one actor-context extraction in the floor-entry chain. Hero.act() and
+MultiplayerActionDispatcher remain Dungeon.hero-bound; other global Hero reads and subclass
+occupancy/fall side effects remain; there is still no actor-scoped Native action executor, authority
+action commit or EVENT_BATCH producer. Raw ACTION remains rejected and LAN Start remains disabled.
+Batch 4 remains OPEN.

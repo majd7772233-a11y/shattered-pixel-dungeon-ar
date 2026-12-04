@@ -1,5 +1,13 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - partial actor-scoped floor-cell context; Native gameplay still gated
+
+- Repository/branch: majd7772233-a11y/shattered-pixel-dungeon-ar / multiplayer-framework-core-14118577486727081892; source parent e836a7183a92427a1a20c6cc93e34b16c526aa0d. Changes are local only; no push, PR, merge or deploy.
+- Level.occupyCell(Char) now passes a Hero occupant into the private pressCell overload. Time Bubble / Time Freeze are resolved from that Hero; public direct cell presses and non-Hero occupancy preserve local-Hero behavior. Remote Hero trap activation cannot interrupt the local Hero.
+- Focused tests cover RemoteHero/local TimeBubble separation, local Hero non-interruption, and unchanged Mob behavior. Full Core: 394 tests / 44 JUnit reports / 0 failures/errors/skips. Android Debug build PASS; APK 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signatures verified.
+- This is not Native movement execution: Hero.act() and dispatcher remain Dungeon.hero-bound; remaining Level/chasm/fall/subclass effects still need actor-context audit; no authority action commit or EVENT_BATCH producer exists. Keep raw ACTION rejected and LAN Start/gameplay unavailable.
+- No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 remains PARTIAL/OPEN. Detailed contract: LAN_NATIVE_GAMEPLAY_EXECUTION_GATE.md.
+
 ## Current continuation checkpoint - 2026-12-03 - lobby resume committed; Native gameplay execution gate open
 
 - Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; branch: `multiplayer-framework-core-14118577486727081892`. Current code parent `487ba2f7b2814e602b161ee463f73c6097abe0a5`; lobby-only resume implementation `f9cdd81dbed262cc604f4baa6c18bbe734c3649e`; continuation checkpoint `47a398e58d19be9ace4e264b9baa910a36080d82`; Native gameplay audit/gate docs `cd662edd9e07a6c9ccb443bed96d769e938e336f`. These are local commits; no push, PR, merge or deploy.

@@ -1,6 +1,15 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - Native actor-context floor-cell foundation (partial; LAN gameplay disabled)
+
+- NativeCombatRuntimeIntegrationTest.remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts verifies that a remote Hero uses its own TimeBubble, a host-only TimeBubble cannot delay the remote trap, and remote trap activation cannot interrupt the local Hero even when their test positions overlap.
+- NativeCombatRuntimeIntegrationTest.nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior protects the pre-existing rule for a non-Hero occupant (Rat) while the local Hero owns TimeBubble.
+- NativeCombatRuntimeIntegrationTest.java currently has 95 @Test declarations. These tests cover only floor-cell TimeBubble actor ownership/non-interruption; Time Freeze resolution is actor-scoped in the same production branch but is not separately asserted by these two focused tests.
+- Full local Core result: 44 JUnit XML reports / 394 tests / 0 failures / 0 errors / 0 skipped, :core:test BUILD SUCCESSFUL. :android:assembleDebug BUILD SUCCESSFUL (46 tasks: 5 executed, 41 up-to-date).
+- Debug APK: 37,176,833 bytes; SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signature verification passed.
+- This is not Native MOVE or complete actor-scoped occupancy. Hero.act(), dispatcher, other global Level reads, Chasm/fall and subclass paths remain unscoped. No authority action commit or EVENT_BATCH producer exists. No emulator/device/two-peer run or exact-head CI is claimed.
+
 ## Batch 3 ? Shared local room authority foundation (2026-12-01; local automated acceptance)
 
 Implementation source and tests are committed locally as `76a4fdf8e40d43c7061e38eed41797a74b9c3e85` on `multiplayer-framework-core-14118577486727081892`, based on parent HEAD `58e8be218fbcfe0d5a3a51bb9ec2ab4f10446e3a`.

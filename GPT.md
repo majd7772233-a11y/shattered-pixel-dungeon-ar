@@ -1,3 +1,15 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 4 ACTOR-SCOPED FLOOR-CELL FOUNDATION; NATIVE MOVE STILL BLOCKED)
+
+- Current WebGPT task token: 652b77e3-a7f9-4139-9b6f-35d6f4e8a923; task ID 736e12e9-b54c-4b2a-a654-9d28b6d23a50. Keep RUNNING/open. Do not call submit_result, terminate or close unless explicitly requested.
+- Repository: majd7772233-a11y/shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. This bounded source slice is based on e836a7183a92427a1a20c6cc93e34b16c526aa0d (Record Native gameplay gate checkpoint). Keep changes local; no push, PR, merge, deploy or main-branch operation.
+- Implemented foundation: Level.occupyCell(Char) now passes an explicit Hero actor into its private cell-press path when a Hero occupies a cell. The cell-press path resolves Swiftthistle.TimeBubble and TimekeepersHourglass.timeFreeze from that actor, rather than always reading Dungeon.hero. Existing public pressCell(int) and non-Hero occupant behavior retain the prior local-Hero context. A remote Hero triggering an unprotected trap no longer calls Dungeon.hero.interrupt() or resets the unrelated local input/rest state.
+- Regression coverage in NativeCombatRuntimeIntegrationTest: remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts proves host/remote TimeBubble isolation and that remote trap activation does not interrupt the local Hero; nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior preserves existing Mob behavior. The class currently has 95 @Test declarations.
+- Verification on this source: :core:test BUILD SUCCESSFUL; 44 JUnit XML reports / 394 tests / 0 failures / 0 errors / 0 skipped. :android:assembleDebug BUILD SUCCESSFUL (46 actionable tasks: 5 executed, 41 up-to-date). Debug APK android/build/outputs/apk/debug/android-debug.apk, 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; apksigner verifies v1 and v2. Android Debug certificate SHA-256 remains 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- Scope is deliberately narrow: this does not make Hero.act() or MultiplayerActionDispatcher actor-scoped, does not implement Native MOVE, does not resolve remaining Dungeon.hero use in Rejuvenating Steps, chasm/fall, level-specific occupancy overrides or other downstream effects, and does not add an authority action-commit or EVENT_BATCH producer. Keep raw ACTION rejected, RemoteHero.act() passive and the LAN gameplay-unavailable/Start gate enabled.
+- No emulator/ADB, physical-device, Wi-Fi or two-device test was run. Exact-head CI was not run. Preserve protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ untouched and unstaged. No push/PR/merge/deploy.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-03 (BATCH 4 GUEST HERO BOOTSTRAP + LOBBY RESUME PARTIAL; GAMEPLAY BRIDGE OPEN)
 
 - Current WebGPT task token: `652b77e3-a7f9-4139-9b6f-35d6f4e8a923`. Keep RUNNING/open. Do not call `submit_result`, terminate, or close the task unless explicitly requested.
