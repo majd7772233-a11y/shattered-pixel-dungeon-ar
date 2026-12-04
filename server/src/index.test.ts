@@ -2004,6 +2004,15 @@ describe('Native movement mutation snapshot admission', () => {
     expect(admitMove(before, after)).toBe(true);
   });
 
+  it('accepts the original engine closing an open door when leaving its source cell', () => {
+    const before = level(9);
+    const after = level(10);
+    before.tiles[9] = { ...before.tiles[9], terrain: 6, passable: true, solid: false,
+      pit: false, losBlocking: false, flammable: true, secret: false, avoid: false, water: false };
+    after.tiles[9] = { ...after.tiles[9], terrain: 5, passable: true, solid: true,
+      pit: false, losBlocking: true, flammable: true, secret: false, avoid: false, water: false };
+    expect(admitMove(before, after)).toBe(true);
+  });
   it('rejects remote terrain edits and forged inventory inside a full movement snapshot', () => {
     const before = level(9);
     const remoteEdit = level(10);
