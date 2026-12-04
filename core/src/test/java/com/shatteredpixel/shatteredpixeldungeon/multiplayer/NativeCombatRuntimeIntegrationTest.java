@@ -1876,6 +1876,17 @@ public class NativeCombatRuntimeIntegrationTest {
         hello.senderId = "hello-peer";
         MessageRouter.routeMessage(hello);
 
+        for (MessageType type : new MessageType[] {
+                MessageType.HERO_SELECT,
+                MessageType.ROOM_AUTH_CHALLENGE,
+                MessageType.ROOM_AUTH_RESPONSE,
+                MessageType.ROOM_AUTH_ACCEPTED,
+                MessageType.ROOM_AUTHENTICATED_FRAME,
+                MessageType.ROOM_AUTHENTICATED_DELIVERY
+        }) {
+            MessageRouter.routeMessage(new NetworkMessage(type, "{}"));
+        }
+
         CountDownLatch routed = new CountDownLatch(1);
         Game.runOnRenderThread(routed::countDown);
         Assert.assertTrue(routed.await(10, TimeUnit.SECONDS));

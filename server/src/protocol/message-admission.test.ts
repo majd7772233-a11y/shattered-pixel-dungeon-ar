@@ -70,13 +70,16 @@ describe("Worker outer-message admission", () => {
     })).toMatchObject({ ok: false, error: "UNSUPPORTED_PROTOCOL_VERSION" });
   });
 
-  it("returns correlated errors for known non-inbound message types", () => {
-    expect(validateWorkerInboundEnvelope({
-      protocolVersion: "1.0.0", messageType: "SNAPSHOT",
-      requestId: "not-a-client-route", payloadJson: "{}"
-    })).toMatchObject({
-      ok: false, error: "UNSUPPORTED_MESSAGE_TYPE", requestId: "not-a-client-route"
-    });
+  it("returns correlated errors for every known non-inbound message type", () => {
+    for (const type of KNOWN_NON_INBOUND_MESSAGE_TYPES) {
+      const requestId = "not-inbound-" + type;
+      expect(validateWorkerInboundEnvelope({
+        protocolVersion: "1.0.0", messageType: type,
+        requestId, payloadJson: "{}"
+      })).toMatchObject({
+        ok: false, error: "UNSUPPORTED_MESSAGE_TYPE", requestId
+      });
+    }
   });
 
   it("returns a correlated error for an unknown message type", () => {

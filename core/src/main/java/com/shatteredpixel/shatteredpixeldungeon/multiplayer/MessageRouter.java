@@ -97,14 +97,21 @@ public final class MessageRouter {
             case HELLO:
             case CREATE_ROOM:
             case JOIN_ROOM:
+            case HERO_SELECT:
+            case ROOM_AUTH_CHALLENGE:
+            case ROOM_AUTH_RESPONSE:
+            case ROOM_AUTH_ACCEPTED:
+            case ROOM_AUTHENTICATED_FRAME:
+            case ROOM_AUTHENTICATED_DELIVERY:
             case ACTION:
             case LEVEL_DATA:
             case LEVEL_READY:
             case RESYNC:
             case RECONNECT:
             case LEAVE:
-                // Declared protocol values that are not server-to-client gameplay notifications.
-                // They are deliberately not dispatched to RemotePlayerActionReceiver.
+                // Client commands and LAN authentication frames are handled by MultiplayerManager
+                // or the local peer listener; they are not server-to-client gameplay notifications.
+                // Never dispatch these control envelopes to RemotePlayerActionReceiver.
                 break;
             default:
                 // A future enum value must be assigned a typed route before it can mutate SPD.
