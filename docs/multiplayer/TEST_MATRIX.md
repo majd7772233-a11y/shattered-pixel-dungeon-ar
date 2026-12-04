@@ -1,6 +1,16 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - Native MOVE transaction output contract (Batch 8; no execution path)
+
+- Source parent: 4d742cb147920a89a3c325f8951ebba53430e3c9. New files: NativeMoveTransaction.java and NativeMoveTransactionTest.java; LocalRoomAuthority.NativeRoomAuthorityPort gained a default commitMove(Request) returning null.
+- Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeMoveTransactionTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LocalRoomAuthorityTest --no-daemon --console=plain.
+- Final combined run after adding the fail-closed default-port regression: BUILD SUCCESSFUL in 53s; NativeMoveTransactionTest 11 tests / 0 failures / 0 errors / 0 skipped; LocalRoomAuthorityTest 19 tests / 0 failures / 0 errors / 0 skipped.
+- The contract validator checks one contiguous PLAYER_MOVED event, exact actor/request/from/to fields, correlated ACTION_ACCEPTED, one matching EVENT_BATCH row, server message identity, complete post-world snapshot, matching seed/depth/branch/publisher/term, publisher readiness and no pending transition.
+- The new default commitMove test ensures a NativeRoomAuthorityPort implementation that has not opted into production execution returns null. The production SPDNativeRoomAuthorityPort does not override the default. LocalRoomAuthorityTest protects raw ACTION/forged delivery rejection.
+- This is positive validation of a synthetic success-shaped envelope only, not successful game movement. No actor-scoped executor, rollback, output producer, recipient delivery, Worker test, full Core suite, Android build, emulator/device, two-peer LAN or exact-head CI is claimed.
+
+
 ## 2026-12-04 - Native MOVE actor-context audit (Batch 7; source audit, no move implementation)
 
 Source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation commit: 9c648c2f6b37adb8dfebf740ddbd72330d76369f. Audit made no Java/Worker source changes.

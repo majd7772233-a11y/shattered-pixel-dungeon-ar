@@ -1,3 +1,17 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 8 NATIVE MOVE COMMIT CONTRACT; EXECUTOR STILL FAIL-CLOSED)
+
+- WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
+- Repository D:\MyApps\shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. Batch 8 started from HEAD 4d742cb147920a89a3c325f8951ebba53430e3c9. Local-only changes; no push, PR, merge, deploy or main operation.
+- Added NativeMoveTransaction.java as a strict output-contract validator for a single sequenced PLAYER_MOVED commit. Request binds authenticated player/request ID, expected seed/sequence/depth/branch/publisher+term and from/to cells. Commit requires complete post-world snapshot, unchanged world/publisher identity, publisher ready/no pending transition, one contiguous sequence, correlated SERVER ACTION_ACCEPTED and exactly one matching SERVER EVENT_BATCH event.
+- Added NativeRoomAuthorityPort.commitMove(Request) as a default method returning null. The production SPDNativeRoomAuthorityPort does not override it. A new test explicitly verifies the default rejects. LocalRoomAuthority's client allowlist and handle path are unchanged: ACTION/LEVEL_DATA/LEVEL_READY remain excluded and raw gameplay remains rejected.
+- NativeMoveTransactionTest covers matching commit, malformed identity/coordinates, altered request ID/actor/cells, invalid receipts, wrong message source/type/sequence, empty/duplicate/non-MOVE event batches, world/publisher drift, and fail-closed default port. No Hero/RemoteHero movement or world mutation was executed.
+- Focused test command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeMoveTransactionTest --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.LocalRoomAuthorityTest --no-daemon --console=plain. Final combined run after the default-port regression: BUILD SUCCESSFUL; NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19, with zero failures/errors/skips in both reports.
+- This is contract scaffolding only, not a playable MOVE implementation or a claim of rollback safety. There is no actor-scoped SPD executor, action snapshot/rollback capture, Native event producer, all-member delivery, or positive movement acceptance test. Do not call Hero.act/getCloser on RemoteHero or swap Dungeon.hero. Keep ACTION rejected and LAN Start/gameplay disabled.
+- No full Core suite, Android APK, Worker suite, device/emulator/ADB, two-peer LAN or exact-head CI was run in Batch 8. The Batch 6 full verification listed below remains historical, not current-head evidence.
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and unstaged.
+- Next: build an actor-scoped Native step that preserves per-actor FOV and explicitly rejects hazardous occupancy/effects before mutation; add a real rollback boundary and only then let SPDNativeRoomAuthorityPort produce the commit and room deliveries. Do not wire ACTION before all of those behaviors are tested.
+
+---
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 7 NATIVE MOVE ACTOR-CONTEXT AUDIT; NO ACTION COMMIT)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.

@@ -254,6 +254,19 @@ pretend a shared group FALL is a RemoteHero-specific fall. The Native MOVE gate,
 rejection and LAN Start/gameplay disable remain in force. No emulator/ADB, physical-device,
 two-peer LAN or exact-head CI test was run.
 
+### 2.7 Native MOVE transaction output contract scaffold (2026-12-04; no executor)
+
+Batch 8 introduces a typed contract for the first narrow local-room Native MOVE result, without admitting gameplay commands:
+
+- NativeMoveTransaction.Request pins the authenticated player and request ID to the expected Native seed, sequence, depth, branch, publisher ID/term and from/to cells.
+- NativeMoveTransaction.Commit accepts only a complete post-action snapshot with the same seed/depth/branch/publisher/term, publisher ready, no pending transition and sequence exactly expectedSequence + 1.
+- The accepted receipt must be a SERVER ACTION_ACCEPTED correlated to the same request ID and sequence. Its result and the one-row SERVER EVENT_BATCH must both describe the same PLAYER_MOVED player/fromPos/pos. Multi-event and non-MOVE batches are rejected by this first narrow contract.
+- NativeRoomAuthorityPort.commitMove(Request) currently has a default null implementation. SPDNativeRoomAuthorityPort does not override it. No authority handler invokes it, and RoomAuthorityProtocol still excludes ACTION, LEVEL_DATA and LEVEL_READY.
+- NativeMoveTransactionTest validates a synthetic well-formed envelope and its rejection boundaries, plus the null default. This does not prove that a native move occurred or that any result was produced from the live dungeon.
+
+Do not infer rollback safety from Commit validation. Before a production override exists, it must bind the authenticated session to a verified RemoteHero on the render thread, validate world identity and actor position, execute real SPD movement with actor-owned FOV, fence unsupported occupancy/effects before mutation, capture and restore every changed Native object on failure, and construct the event/result only after success. It must also deliver the request receipt and event batch to the correct room recipients. Until those steps are integrated and tested, raw ACTION and LAN Start/gameplay remain disabled.
+
+
 ## 3. Existing EVENT_BATCH consumer contract
 
 `MessageRouter.handleEventBatchMessage()` already provides the client-side ordered application boundary:

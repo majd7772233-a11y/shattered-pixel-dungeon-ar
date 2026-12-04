@@ -129,6 +129,7 @@ The package has 49 Java files at the Phase16B local-acceptance checkpoint:
 | NativeItemActionPublisher.java | Selected native item action publication |
 | NativeItemUse.java | Item-use preflight and fail-closed allowlist |
 | NativeMobCombatDelta.java | Secondary native Mob delta capture |
+| NativeMoveTransaction.java | Request/Commit validator for a one-event Native PLAYER_MOVED transaction; validates world identity, receipt and event-batch envelope but does not execute movement or rollback. |
 | NetworkActionBridge.java | Native HeroAction → network action mapping |
 | NetworkActionType.java | Gameplay action enum |
 | NetworkMessage.java | Outer envelope and parser |
@@ -459,8 +460,8 @@ not a MOVE implementation or end-to-end acceptance.
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/levels/features/Chasm.java | jumpConfirmed/heroPos are static; heroJump validates Dungeon.hero.pos and heroFall transitions Dungeon.hero. No individual RemoteHero floor transition. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/plants/Plant.java | trigger() applies Nature's Aid using Dungeon.hero; plant activation is not fully actor-scoped. Earthroot and Fadeleaf have additional host/shared-scene assumptions. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/RoomAuthorityProtocol.java | Client command allowlist contains lifecycle commands only; ACTION, LEVEL_DATA and LEVEL_READY remain excluded. |
-| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthority.java | Authenticated LAN authority routes lifecycle commands and rejects unsupported ACTION with UNSUPPORTED_ROOM_OPERATION. |
-| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/SPDNativeRoomAuthorityPort.java | Provides Native world/readiness/snapshot/publisher/leave/disconnect operations; no action-commit method exists. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthority.java | Authenticated LAN authority routes lifecycle commands, rejects ACTION with UNSUPPORTED_ROOM_OPERATION, and exposes a default null NativeRoomAuthorityPort.commitMove seam not invoked by the handler. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/SPDNativeRoomAuthorityPort.java | Provides Native world/readiness/snapshot/publisher/leave/disconnect operations and inherits the default null commitMove; no production MOVE executor exists. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LANLocalRoomAuthorityPeerListener.java | Authenticates and unwraps guest frames, then passes commands to LocalRoomAuthority on the render thread; authentication does not execute gameplay. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/MessageRouter.java | EVENT_BATCH is a validated client consumer with ordering/rollback, not an authority producer for the LAN local room. |
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthorityTest.java | 19 tests pass; authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames confirms raw gameplay and forged authority output remain rejected. |
@@ -471,3 +472,16 @@ NativeRoomAuthorityPort action-commit seam, contiguous EVENT_BATCH production an
 delivery to all room members. Batch 7 did not modify source code or add a positive movement test.
 The focused LocalRoomAuthorityTest run passed 19/19 with no failures/errors/skips; this is rejection
 guard coverage only. No device/two-peer LAN or exact-head CI was run.
+
+## Batch 8 - Native MOVE result contract scaffold (2026-12-04)
+
+Batch 8 starts from 4d742cb147920a89a3c325f8951ebba53430e3c9 and adds a strict output DTO/validator plus a fail-closed Native port seam. It does not execute or admit gameplay.
+
+| Source path | Current behavior / limitation |
+|---|---|
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveTransaction.java | Request binds player/request identity, expected world/publisher identity and positions. Commit validates a single contiguous PLAYER_MOVED receipt/event result against a complete post-world snapshot; it does not perform Native movement or prove rollback. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthority.java | NativeRoomAuthorityPort.commitMove(Request) is a default null method. The lifecycle command handler does not invoke it and still rejects ACTION. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/SPDNativeRoomAuthorityPort.java | Inherits the default null method; no actor-scoped Native movement, rollback or event producer is implemented. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveTransactionTest.java | Tests well-formed synthetic one-event commits, malformed/mismatched outputs, world/publisher drift and the fail-closed default port. |
+
+Final combined focused Gradle run: BUILD SUCCESSFUL in 53s; NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19, zero failures/errors/skips. This validates the synthetic output contract and the existing gameplay rejection guard only. No full suite, Android APK, Worker, device, two-peer LAN or exact-head CI result is claimed.

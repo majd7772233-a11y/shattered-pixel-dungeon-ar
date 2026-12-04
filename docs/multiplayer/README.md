@@ -1,5 +1,13 @@
 # Multiplayer Engineering Documentation
 
+## Current continuation checkpoint - 2026-12-04 - Native MOVE commit contract scaffold; executor still fail-closed
+
+- Batch 8 started at 4d742cb147920a89a3c325f8951ebba53430e3c9 on branch multiplayer-framework-core-14118577486727081892; no push/PR/merge/deploy.
+- NativeMoveTransaction.java adds a request/result validator for the initial one-event PLAYER_MOVED contract. It checks player/request identity, from/to positions, next sequence, complete snapshot, unchanged seed/depth/branch/publisher term, publisher readiness, no pending transition, a correlated SERVER ACTION_ACCEPTED and exactly one matching SERVER EVENT_BATCH event.
+- NativeRoomAuthorityPort.commitMove(Request) is only a default fail-closed seam returning null. SPDNativeRoomAuthorityPort has no executor override. LocalRoomAuthority command admission is unchanged; ACTION, LEVEL_DATA and LEVEL_READY remain excluded.
+- NativeMoveTransactionTest validates the success-shaped envelope and rejection cases, including the default null port. The combined focused tests are documented in TEST_MATRIX.md.
+- This does not execute Native SPD movement and does not implement actor FOV, side-effect fencing, rollback, event production or peer delivery. It is not positive MOVE acceptance. Keep RemoteHero.act passive, raw ACTION rejected and LAN Start/gameplay disabled.
+
 ## Current continuation checkpoint - 2026-12-04 - Native MOVE actor-context audit; no action commit
 
 - Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; docs baseline at audit start: 089cba91a30d4c835304d6cc212769dc8f7dcc57. Batch 7 docs commit: 9c648c2f6b37adb8dfebf740ddbd72330d76369f. No source code changed.

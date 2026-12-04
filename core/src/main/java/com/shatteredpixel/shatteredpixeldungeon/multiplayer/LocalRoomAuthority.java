@@ -287,6 +287,19 @@ public final class LocalRoomAuthority {
         boolean canStartMatch(String gameMode, long seed, long sequence, List<MemberView> roster);
         NetworkMessage buildCurrentSnapshotMessage();
         /**
+         * Executes one real, actor-scoped Native MOVE for the authenticated player. The port
+         * must validate the bound RemoteHero and expected world identity on the game thread,
+         * capture a complete rollback baseline before mutation, and restore every changed
+         * native object if movement or result construction fails. It must return a commit only
+         * after the one-event PLAYER_MOVED receipt/batch and resulting complete world state
+         * agree. Unsupported hazards and any additional world mutation must fail closed.
+         *
+         * The default deliberately rejects until a production Native executor exists.
+         */
+        default NativeMoveTransaction.Commit commitMove(NativeMoveTransaction.Request request) {
+            return null;
+        }
+        /**
          * Performs Native SPD cleanup for a leaving peer. In-match Co-op/Survival must return
          * the real committed PLAYER_LEFT EVENT_BATCH and updated world sequence. Lobby leave
          * must not invent a world tick. Publisher/match-end changes must also be committed and

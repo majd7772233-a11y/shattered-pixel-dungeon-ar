@@ -87,6 +87,14 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - Native MOVE commit contract scaffold (Batch 8; no executor or ACTION admission)
+
+- Batch 8 started from HEAD 4d742cb147920a89a3c325f8951ebba53430e3c9 on multiplayer-framework-core-14118577486727081892. Changes are local only.
+- Added NativeMoveTransaction.Request/Commit to validate the first narrow result contract: authenticated player/request identity, expected world seed/sequence/depth/branch/publisher term, from/to positions, one contiguous PLAYER_MOVED sequence, correlated server ACTION_ACCEPTED, exactly one matching server EVENT_BATCH event, complete post-action snapshot and no pending transition.
+- Added a default NativeRoomAuthorityPort.commitMove(Request) which returns null. SPDNativeRoomAuthorityPort does not override it; LocalRoomAuthority still rejects ACTION because the command allowlist/handler was not changed.
+- NativeMoveTransactionTest passes 11/11 and LocalRoomAuthorityTest passes 19/19 (zero failures/errors/skips); the combined focused command and exact report evidence are recorded in docs/multiplayer/TEST_MATRIX.md.
+- This is an output contract only. It neither executes Native movement nor proves rollback, actor FOV, cell effects, event production or delivery. Hero/RemoteHero, WorldSnapshot, Worker and protocol routing were not modified. Keep raw ACTION and LAN Start/gameplay disabled.
+- No full :core:test, Android APK, Worker, emulator/device, two-peer LAN or exact-head CI acceptance is claimed for this batch.
 ### 2026-12-04 - Native MOVE actor-context and transaction feasibility audit (Batch 7; no implementation)
 
 - Source implementation baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; audit began at docs HEAD 089cba91a30d4c835304d6cc212769dc8f7dcc57, whose later commits changed documentation only. No source files changed in this audit; documentation commit 9c648c2f6b37adb8dfebf740ddbd72330d76369f (local only).

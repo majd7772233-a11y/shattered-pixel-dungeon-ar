@@ -154,7 +154,7 @@ If the disconnected peer held Native level-publisher authority, `PublisherDiscon
 
 If no eligible publisher exists, the new authority is null and not ready; the Co-op/Survival room projects to `SUSPENDED` while a match is active. During active play, a replacement remains not-ready until the Native recovery/rebase path later validates it. A failed handoff is fail-closed.
 
-## 4. Native SPD integration contract — partial production adapter added; local transport wiring remains open
+## 4. Native SPD integration contract â€” partial production adapter added; local transport wiring remains open
 
 `NativeRoomAuthorityPort` currently defines the production boundary:
 - `currentWorld()` and `isOnGameThread()`;
@@ -163,6 +163,7 @@ If no eligible publisher exists, the new authority is null and not ready; the Co
 - `validateReadyProof(...)`;
 - `canStartMatch(...)`;
 - `buildCurrentSnapshotMessage()`;
+- commitMove(Request) (Batch 8: default returns null; production executor not implemented);
 - `commitPlayerLeave(...)`;
 - `commitPublisherDisconnect(...)`.
 
@@ -223,7 +224,7 @@ Before LAN or Bluetooth is represented as playable, each transport must provide:
 
 This foundation is a partial architecture milestone, not closure of Phase 15, Phase 16, Phase 20, Phase 21 or Phase 22.
 
-## 8. Addendum — 2026-12-01 — concrete SPD Native adapter slice
+## 8. Addendum â€” 2026-12-01 â€” concrete SPD Native adapter slice
 
 `SPDNativeRoomAuthorityPort.java` now implements the production `NativeRoomAuthorityPort` interface against the real SPD runtime. `Game.isOnRenderThread()` records the thread executing the LibGDX render loop; the adapter refuses Native state reads and writes away from that thread. `prepareHostSeed()` uses the game's `Dungeon.initSeed()` selection and pins that seed in `MultiplayerManager` before the first level exists. It first requires a local non-Internet Host session, `createRoomOnConnect`, a live connected transport and `TRANSPORT_CONNECTED`; pending sockets, Guests and Internet sessions cannot select the run seed. The helper is not yet called by `MultiplayerSetupScene`.
 
@@ -232,9 +233,9 @@ The adapter exposes only `COOP_DUNGEON`, checks the depth-zero/branch-zero/seque
 Fail-closed limits remain intentional: no remote-Hero is fabricated; a guest without a real `RemoteHero` cannot pass READY or MATCH_START; this adapter rejects in-match voluntary leave; publisher disconnect handoff returns no commit until a native atomic handoff/rebase transaction exists; only Co-op is admitted. No LocalRoomAuthority/command port is installed by SetupScene, LAN/Bluetooth are still transport probes, and the current Manager gameplay/event path is not yet routed through this local authority. This adapter alone does not make local multiplayer playable.
 
 **Current local verification (after the adapter, connected-Host seed gate and final regression suite):**
-- Forced Core rerun: `gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1` — **BUILD SUCCESSFUL**; 36 JUnit XML reports, **343 tests, 0 failures, 0 errors, 0 skipped**.
+- Forced Core rerun: `gradlew.bat :core:test --rerun-tasks --console=plain --max-workers=1` â€” **BUILD SUCCESSFUL**; 36 JUnit XML reports, **343 tests, 0 failures, 0 errors, 0 skipped**.
 - `SPDNativeRoomAuthorityPortTest`: **4/4** (render-thread boundary, off-thread seed refusal, Co-op-only admission, native snapshot identity/schema rejection including duplicate tile positions). `MultiplayerReconnectLifecycleTest`: **38/38**, including the connected local Host seed gate, Guest rejection and the original Bluetooth transport-only regression.
-- Android Debug: `:android:assembleDebug` — **BUILD SUCCESSFUL**; 46 actionable tasks (5 executed, 41 up-to-date). APK `android/build/outputs/apk/debug/android-debug.apk`, **37,141,703 bytes**, SHA-256 `772AA5752B3B3942815D28A7A690DDEB7775FE47DDDFF83D4A8A90A9B5EBF737`. This is build evidence only; no APK installation, emulator/ADB or physical-device run was performed.
+- Android Debug: `:android:assembleDebug` â€” **BUILD SUCCESSFUL**; 46 actionable tasks (5 executed, 41 up-to-date). APK `android/build/outputs/apk/debug/android-debug.apk`, **37,141,703 bytes**, SHA-256 `772AA5752B3B3942815D28A7A690DDEB7775FE47DDDFF83D4A8A90A9B5EBF737`. This is build evidence only; no APK installation, emulator/ADB or physical-device run was performed.
 
 Batch 4 and Phases 15/20 remain OPEN. No push, PR, merge, deployment or exact-head CI is claimed.
 
@@ -884,3 +885,13 @@ Do not call Hero.act/getCloser on RemoteHero, temporarily replace Dungeon.hero, 
 in multiplayer glue or enable raw ACTION as a shortcut. Keep RemoteHero.act passive and LAN
 Start/gameplay disabled until the full transaction exists and is tested. No device/two-peer LAN or
 exact-head CI was run in this audit.
+
+## 11. Addendum - 2026-12-04 - Native MOVE output contract scaffold (no executor)
+
+The NativeRoomAuthorityPort now exposes commitMove(NativeMoveTransaction.Request) as a default method returning null. This preserves source compatibility for existing test fakes and keeps every unimplemented production port fail-closed. SPDNativeRoomAuthorityPort does not override it, and LocalRoomAuthority.handle does not call it. ACTION remains outside RoomAuthorityProtocol.isClientCommand() and continues to receive UNSUPPORTED_ROOM_OPERATION.
+
+NativeMoveTransaction.Request binds the authenticated player/request identity to the expected seed, sequence, depth, branch, publisher ID/term and source/destination cells. Commit accepts only a complete post-action WorldState with the same floor and publisher identity, publisherReady true, no transition pending and exactly the next sequence. It also validates a correlated SERVER ACTION_ACCEPTED and a one-row SERVER EVENT_BATCH containing the same PLAYER_MOVED actor/fromPos/pos result.
+
+This is a result-envelope contract, not a native execution or rollback mechanism. It cannot prove the actor was really moved or that all SPD side effects were restored on failure. The production port still needs a verified RemoteHero lookup, actor-owned FOV, pre-mutation hazard admission, a complete mutation journal/rollback boundary, server-authored event construction and recipient-bound delivery. Until then no gameplay ACTION is admitted and the LAN Start/gameplay gate remains closed.
+
+Focused verification: NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19 pass together, zero failures/errors/skips. This addendum makes no claim for full Core, Android APK, Worker, device, two-peer LAN or exact-head CI acceptance.
