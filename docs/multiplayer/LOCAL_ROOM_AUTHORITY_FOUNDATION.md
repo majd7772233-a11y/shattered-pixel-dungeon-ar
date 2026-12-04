@@ -829,7 +829,7 @@ Worker handler, enable raw ACTION, create an actor-scoped MOVE transaction or en
 
 ## Addendum - 2026-12-04 - Native MOVE actor-context feasibility audit (Batch 7; no implementation)
 
-Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation-only audit; no Java or
+Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation commit: 9c648c2f6b37adb8dfebf740ddbd72330d76369f (local only). Documentation-only audit; no Java or
 Worker source changes were made.
 
 The current movement producer is not a remote-player executor. Hero.act captures a movement

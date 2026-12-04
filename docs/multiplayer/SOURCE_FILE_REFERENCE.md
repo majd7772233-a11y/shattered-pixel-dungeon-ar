@@ -446,7 +446,7 @@ The latest full local Android/JVM acceptance is 24 XML reports / 244 tests / 0 f
 
 ## Batch 7 - Native MOVE actor-context and authority boundary (2026-12-04)
 
-Audit source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. This is source/callsite evidence,
+Audit source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; documentation commit 9c648c2f6b37adb8dfebf740ddbd72330d76369f. This is source/callsite evidence,
 not a MOVE implementation or end-to-end acceptance.
 
 | Source path | Current behavior / limitation established by audit |

@@ -3,7 +3,7 @@
 
 ## 2026-12-04 - Native MOVE actor-context audit (Batch 7; source audit, no move implementation)
 
-Source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Audit made no Java/Worker source changes.
+Source baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation commit: 9c648c2f6b37adb8dfebf740ddbd72330d76369f. Audit made no Java/Worker source changes.
 
 - Confirmed the Hero.act movement snapshot publisher is gated to the exact local Dungeon.hero and publishes after native movement through the Internet legacy ACTION/LEVEL_DATA path. It is not a host-side RemoteHero executor.
 - RemoteHero.act remains passive. Hero.getCloser is private, expects actor fieldOfView, and includes static Dungeon.hero-bound Chasm handling. RemoteHero does not run the local Hero.act FOV initializer; getCloser/search would not have a valid actor FOV without a new scoped setup.

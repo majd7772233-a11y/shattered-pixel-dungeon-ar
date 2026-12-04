@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-12-04 - Native MOVE actor-context audit; no action commit
 
-- Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; docs baseline at audit start: 089cba91a30d4c835304d6cc212769dc8f7dcc57. Batch 7 changes no source code.
+- Audit code baseline: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850; docs baseline at audit start: 089cba91a30d4c835304d6cc212769dc8f7dcc57. Batch 7 docs commit: 9c648c2f6b37adb8dfebf740ddbd72330d76369f. No source code changed.
 - The current Hero.act movement publisher is local-only: it captures and publishes a move only when this == Dungeon.hero, after SPD has already moved that Hero. It sends MOVE and then a full LEVEL_DATA snapshot through the Internet legacy gameplay transport gate; this is not a host-side RemoteHero executor and is not available to LAN.
 - RemoteHero.act intentionally remains passive. Hero.getCloser uses the supplied actor for Native path finding but is private and requires a per-actor fieldOfView that RemoteHero never initializes. Its pit path uses static Chasm.jumpConfirmed/heroFall state tied to Dungeon.hero; post-step search(false) also depends on fieldOfView and mutates shared discovery state.
 - Level.occupyCell hard-presses cells for every Hero. Some traps preserve Hero identity, but trap coverage is partial. Plant.trigger still applies Nature's Aid to Dungeon.hero; Earthroot Warden and Fadeleaf contain local-Hero/shared-scene behavior. HighGrass, search, terrain and loot effects also mutate the shared world.
