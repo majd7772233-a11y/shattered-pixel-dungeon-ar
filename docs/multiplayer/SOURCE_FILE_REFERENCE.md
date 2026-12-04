@@ -150,7 +150,7 @@ For line/method responsibilities, use COMPONENT_AND_FILE_MAP.md and the Phase 10
 | Test path | Current source evidence |
 |---|---|
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NetworkProtocolParityTest.java | 15 JVM tests for canonical envelope parser/serializer, strict required and optional fields, version/sequence, malformed JSON, unknown types, scoped LAN/Bluetooth legacy compatibility, HeroAction Optional mapping and transport framing/action parsing. |
-| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 95 declarations. The current follow-up adds RemoteHero floor-cell TimeBubble ownership/non-interruption and non-Hero local-TimeBubble regression coverage. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Historical Phase 11-B baseline: 74 @Test methods at SHA `2574489`; current 2026-12-04 source has 97 declarations. Current additions cover RemoteHero trap TimeBubble ownership/non-interruption, non-Hero fallback, Rejuvenating Steps talent-point/cooldown/icon ownership, and denial of host-talent borrowing. |
 
 These are automated JVM tests. They do not prove a production Worker deployment or a physical two-device session.
 
@@ -161,9 +161,10 @@ These are automated JVM tests. They do not prove a production Worker deployment 
 | actors/Actor.java | Scheduler, Actor time/cooldown, shared actor gating and deferred result publication |
 | actors/Char.java | Native shared combat/buff/damage behavior inherited by Hero and Mob |
 | actors/hero/Hero.java | Main local player action, native combat, item mutation, death/revival and action publisher hooks |
-| actors/hero/RemoteHero.java | Delegated native Hero simulation for another player |
+| actors/hero/RemoteHero.java | Delegated native Hero representation; passive act() remains gated pending actor-scoped Native execution |
+| actors/hero/Talent.java | Hero talent definitions and Buff presentation; Rejuvenating Steps cooldown projection resolves from Buff.target Hero |
 | actors/mobs/Mob.java | Native AI, Mob scheduling, Hero target ownership and Mob damage reports |
-| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; Hero occupants now pass actor context to trap/plant TimeBubble/TimeFreeze handling, while other global/fall paths remain unscoped |
+| levels/Level.java | Native world geometry/metadata, respawner and cell occupancy; base occupancy scopes trap/plant TimeBubble/TimeFreeze and Rejuvenating Steps talent/cooldown to the occupying Hero; chasm/fall and boss-level transition paths remain unscoped |
 | Dungeon.java | Run seed, generation, depth and floor lifecycle; seed is injected before generation through HeroSelectScene |
 | scenes/TitleScene.java | Multiplayer entry point |
 | scenes/MultiplayerTransportScene.java | Shared game-menu visual system; responsive portrait cards and three-column landscape transport selector |

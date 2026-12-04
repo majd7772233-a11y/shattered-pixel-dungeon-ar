@@ -255,7 +255,11 @@ public enum Talent {
 	public static class RejuvenatingStepsCooldown extends FlavourBuff{
 		public int icon() { return BuffIndicator.TIME; }
 		public void tintIcon(Image icon) { icon.hardlight(0f, 0.35f, 0.15f); }
-		public float iconFadePercent() { return GameMath.gate(0, visualcooldown() / (15 - 5*Dungeon.hero.pointsInTalent(REJUVENATING_STEPS)), 1); }
+		public float iconFadePercent() {
+			Hero hero = target instanceof Hero ? (Hero) target : Dungeon.hero;
+			int points = hero == null ? 0 : hero.pointsInTalent(REJUVENATING_STEPS);
+			return GameMath.gate(0, visualcooldown() / (15 - 5*points), 1);
+		}
 	};
 	public static class RejuvenatingStepsFurrow extends CounterBuff{{revivePersists = true;}};
 	public static class SeerShotCooldown extends FlavourBuff{

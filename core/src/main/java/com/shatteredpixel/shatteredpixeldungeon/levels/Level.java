@@ -1263,6 +1263,8 @@ public abstract class Level implements Bundlable {
 			Buff.prolong( ch, SacrificialFire.Marked.class, SacrificialFire.Marked.DURATION );
 		}
 
+		Hero occupyingHero = ch instanceof Hero ? (Hero) ch : null;
+
 		if (!ch.flying){
 
 			//we call act here instead of detach in case the debuffs haven't managed to deal dmg once yet
@@ -1276,7 +1278,7 @@ public abstract class Level implements Bundlable {
 			}
 
 			if ( (map[ch.pos] == Terrain.GRASS || map[ch.pos] == Terrain.EMBERS)
-					&& ch == Dungeon.hero && Dungeon.hero.hasTalent(Talent.REJUVENATING_STEPS)
+					&& occupyingHero != null && occupyingHero.hasTalent(Talent.REJUVENATING_STEPS)
 					&& ch.buff(Talent.RejuvenatingStepsCooldown.class) == null){
 
 				if (!Regeneration.regenOn()){
@@ -1285,10 +1287,10 @@ public abstract class Level implements Bundlable {
 					set(ch.pos, Terrain.FURROWED_GRASS);
 				} else {
 					set(ch.pos, Terrain.HIGH_GRASS);
-					Buff.count(ch, Talent.RejuvenatingStepsFurrow.class, 3 - Dungeon.hero.pointsInTalent(Talent.REJUVENATING_STEPS));
+					Buff.count(ch, Talent.RejuvenatingStepsFurrow.class, 3 - occupyingHero.pointsInTalent(Talent.REJUVENATING_STEPS));
 				}
 				GameScene.updateMap(ch.pos);
-				Buff.affect(ch, Talent.RejuvenatingStepsCooldown.class, 15f - 5f*Dungeon.hero.pointsInTalent(Talent.REJUVENATING_STEPS));
+				Buff.affect(ch, Talent.RejuvenatingStepsCooldown.class, 15f - 5f*occupyingHero.pointsInTalent(Talent.REJUVENATING_STEPS));
 			}
 			
 			if (pit[ch.pos]){
@@ -1301,7 +1303,7 @@ public abstract class Level implements Bundlable {
 			}
 			
 			//characters which are not the hero or a sheep 'soft' press cells
-			Hero activatingHero = ch instanceof Hero ? (Hero) ch : Dungeon.hero;
+			Hero activatingHero = occupyingHero != null ? occupyingHero : Dungeon.hero;
 			pressCell( ch.pos, ch instanceof Hero || ch instanceof Sheep, activatingHero);
 		} else {
 			if (map[ch.pos] == Terrain.DOOR){

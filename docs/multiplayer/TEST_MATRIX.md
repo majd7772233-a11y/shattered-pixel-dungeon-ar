@@ -1,13 +1,23 @@
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
 
+## 2026-12-04 - actor-owned Rejuvenating Steps floor-cell foundation (partial; LAN gameplay disabled)
+
+- NativeCombatRuntimeIntegrationTest.remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown verifies a two-point Remote Huntress receives the Native furrow count of 1, five-turn Rejuvenating Steps cooldown and owner-specific cooldown icon projection, without leaking talent Buffs to the local Hero. Final terrain is FURROWED_GRASS, as preserved by Native HighGrass.trample().
+- NativeCombatRuntimeIntegrationTest.remoteHeroCannotBorrowLocalRejuvenatingStepsTalent gives the local Hero the talent while the RemoteHero has none; the RemoteHero must leave grass unchanged and receive no talent Buffs, while the local Warrior retains Native behavior and final GRASS terrain.
+- Level.occupyCell derives talent admission, points, furrow counter and cooldown from the actual occupying Hero. Talent.RejuvenatingStepsCooldown.iconFadePercent() resolves the owner from Buff.target. The shared Regeneration.regenOn() floor-lock check and Native HighGrass.trample() are unchanged.
+- Test fixture: a Noosa Game singleton with no active Scene is installed for this headless integration class and previous Game/platform globals are restored after the suite. Cursed Native Sandals of Nature Naturalism suppresses random grass loot in the two tests so the real no-loot HighGrass.trample() path runs without a visual ItemSprite; the Native movement/talent logic is not mocked.
+- NativeCombatRuntimeIntegrationTest.java currently has **97 @Test declarations**. Full Core: **44 JUnit XML reports / 396 tests / 0 failures / 0 errors / 0 skipped**. :core:test PASS; isolated LanHostAnnouncerTest PASS after a one-off timing failure in an earlier full-suite attempt.
+- Android Debug build PASS: APK 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464; apksigner v1/v2 verified.
+- This is not Native MOVE or complete actor-scoped occupancy. Chasm/fall and boss-level transition/occupancy paths remain unscoped; Hero.act()/dispatcher remain Dungeon.hero-bound; no Native authority action commit/rollback or EVENT_BATCH producer exists. No emulator/device/two-peer run or exact-head CI is claimed.
+
 ## 2026-12-04 - Native actor-context floor-cell foundation (partial; LAN gameplay disabled)
 
 Implementation/test commit: 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only; no exact-head CI).
 
 - NativeCombatRuntimeIntegrationTest.remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts verifies that a remote Hero uses its own TimeBubble, a host-only TimeBubble cannot delay the remote trap, and remote trap activation cannot interrupt the local Hero even when their test positions overlap.
 - NativeCombatRuntimeIntegrationTest.nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior protects the pre-existing rule for a non-Hero occupant (Rat) while the local Hero owns TimeBubble.
-- NativeCombatRuntimeIntegrationTest.java currently has 95 @Test declarations. These tests cover only floor-cell TimeBubble actor ownership/non-interruption; Time Freeze resolution is actor-scoped in the same production branch but is not separately asserted by these two focused tests.
+- At the 2026-12-04 trap-only slice, NativeCombatRuntimeIntegrationTest had 95 @Test declarations. That historical slice covered floor-cell TimeBubble ownership/non-interruption; the newer 97-declaration source and Rejuvenating Steps coverage are recorded above.
 - Full local Core result: 44 JUnit XML reports / 394 tests / 0 failures / 0 errors / 0 skipped, :core:test BUILD SUCCESSFUL. :android:assembleDebug BUILD SUCCESSFUL (46 tasks: 5 executed, 41 up-to-date).
 - Debug APK: 37,176,833 bytes; SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signature verification passed.
 - This is not Native MOVE or complete actor-scoped occupancy. Hero.act(), dispatcher, other global Level reads, Chasm/fall and subclass paths remain unscoped. No authority action commit or EVENT_BATCH producer exists. No emulator/device/two-peer run or exact-head CI is claimed.

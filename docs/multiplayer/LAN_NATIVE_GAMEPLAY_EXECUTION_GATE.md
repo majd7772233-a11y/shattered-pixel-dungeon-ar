@@ -1,6 +1,6 @@
 # LAN Native Gameplay Execution Gate
 
-**Checkpoint:** 2026-12-04 (actor-scoped floor-cell foundation added; action execution remains blocked)
+**Checkpoint:** 2026-12-04 (trap/plant and Rejuvenating Steps actor-context extractions; action execution remains blocked)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
 **Status:** Batch 4 OPEN ? authenticated room transport and guest Native Hero bootstrap exist; authoritative guest gameplay execution does not. Keep the LAN gameplay-unavailable gate enabled.
@@ -42,9 +42,45 @@ A narrow prerequisite has been implemented in Level.occupyCell(Char):
 - The trap path interrupts the local Hero only when the activating actor is that same local Dungeon.hero. A remote actor cannot clear the host's current action, reset its key-hold state or clear its resting flag through Hero.interrupt().
 - NativeCombatRuntimeIntegrationTest.remoteHeroTrapPressUsesItsOwnTimeBubbleInsteadOfTheHosts covers host/remote TimeBubble ownership and local-Hero non-interruption; nonHeroCellPressRetainsTheLocalHeroTimeBubbleBehavior protects the existing Mob behavior.
 
-This does not establish a general actor-scoped Native executor. The direct global reads in Hero.act() and MultiplayerActionDispatcher remain. Level.occupyCell still has other actor-sensitive paths (including local-only Rejuvenating Steps and chasm/fall handling), and Level subclasses have their own occupancy overrides. Door/terrain side effects, pathing, movement cost, scheduler/Mob turns, action rollback and world-event production have not been made actor-scoped by this slice. In particular, a RemoteHero entering a pit does not yet have a fully supported Native fall/transition path. Do not treat this as MOVE support.
+This does not establish a general actor-scoped Native executor. The direct global reads in Hero.act() and MultiplayerActionDispatcher remain. Level.occupyCell still has other actor-sensitive paths (including chasm/fall handling and the level-specific occupancy overrides), and Level subclasses have their own occupancy overrides. Door/terrain side effects, pathing, movement cost, scheduler/Mob turns, action rollback and world-event production have not been made actor-scoped by this slice. In particular, a RemoteHero entering a pit does not yet have a fully supported Native fall/transition path. Do not treat this as MOVE support.
 
 Current source verification for this foundation: full Core 394/394 across 44 JUnit XML reports, zero failures/errors/skips; Android Debug APK assembly PASS. APK size 37,176,833 bytes, SHA-256 02CBECEAA2EBECF0EDA207B21A1DF154B348E91502D2BD04E51B40EEE611DF53; v1/v2 signatures verified. No emulator/ADB, Wi-Fi, physical-device or two-device validation was performed.
+
+### 2.2 Second actor-context extraction: Rejuvenating Steps (2026-12-04; partial)
+
+The base Level.occupyCell(Char) Rejuvenating Steps branch now binds its player-specific work to
+the actual occupying Hero:
+
+- Talent admission checks occupyingHero.hasTalent(REJUVENATING_STEPS); it no longer requires
+  ch == Dungeon.hero.
+- Furrow counter gain (3 - pointsInTalent) and cooldown duration (15 - 5 * pointsInTalent)
+  use that same Hero.
+- Talent.RejuvenatingStepsCooldown.iconFadePercent() resolves the Hero owning the Buff through
+  target, not the process-local Dungeon.hero.
+- Native HighGrass.trample() remains untouched and determines the final Huntress/Warrior terrain.
+  The shared Regeneration.regenOn() check remains tied to the shared floor lock; it was not
+  converted into per-player state.
+- Public direct pressCell(int) and non-Hero cell occupants retain the existing local-Hero fallback.
+
+NativeCombatRuntimeIntegrationTest.remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown
+checks a two-point Remote Huntress, native furrow counter, five-turn cooldown, owner-specific icon
+fade and Buff isolation from the host. remoteHeroCannotBorrowLocalRejuvenatingStepsTalent proves
+a RemoteHero cannot borrow a host-only talent, while the local Hero continues to use its own talent.
+The headless fixture initializes a Noosa Game singleton with no active Scene and restores prior
+Game/platform globals after the test class. A cursed Native Sandals of Nature Naturalism Buff
+disables random grass loot in these two tests so the original HighGrass.trample() path can run
+without attempting a visual ItemSprite drop; the gameplay path itself is not mocked.
+
+Current verification: full Core 396/396 across 44 JUnit XML reports, zero failures/errors/skips;
+Android Debug APK assembly PASS. APK size 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464; v1/v2 signatures
+verified. Isolated LanHostAnnouncerTest passed after a one-off timing failure during an earlier
+full-suite attempt. No device/emulator/ADB/Wi-Fi/two-peer validation was performed.
+
+This remains a floor-cell effect extraction, not a movement executor. Chasm/fall and Level-specific
+boss occupancy/transition paths still lack actor-scoped authority. Hero.act() and
+MultiplayerActionDispatcher remain bound to Dungeon.hero; there is no Native action commit,
+rollback transaction or EVENT_BATCH producer. Do not treat the slice as MOVE support or open LAN
+Start.
 
 ## 3. Existing EVENT_BATCH consumer contract
 

@@ -661,3 +661,29 @@ MultiplayerActionDispatcher remain Dungeon.hero-bound; other global Hero reads a
 occupancy/fall side effects remain; there is still no actor-scoped Native action executor, authority
 action commit or EVENT_BATCH producer. Raw ACTION remains rejected and LAN Start remains disabled.
 Batch 4 remains OPEN.
+
+
+## Addendum - 2026-12-04 - actor-owned Rejuvenating Steps in base Level occupancy
+
+The base Level.occupyCell(Char) Rejuvenating Steps branch now derives talent admission and point
+counts from the Hero that actually occupies the cell. Furrow counter gain and cooldown duration
+are actor-owned. Talent.RejuvenatingStepsCooldown.iconFadePercent() likewise resolves the Hero
+owning the Buff through target, not the local process Hero.
+
+The change preserves Native HighGrass.trample() and its class-dependent final terrain (Huntress
+retains FURROWED_GRASS; Warrior leaves GRASS). Regeneration.regenOn() remains a shared floor-lock
+check. Direct public cell presses and non-Hero occupancy retain the previous local-Hero fallback.
+
+Two Native integration tests cover own talent points/counter/cooldown/icon projection and denial of
+host-talent borrowing while preserving local-Hero behavior. The headless fixture creates a Noosa
+Game singleton without an active Scene, restores prior Game/platform globals after the test class,
+and attaches cursed Native Naturalism to suppress random grass drops in these tests only.
+
+Verification: 44 JUnit XML reports / 396 Core tests / 0 failures / 0 errors / 0 skipped;
+:android:assembleDebug BUILD SUCCESSFUL (46 tasks; 5 executed, 41 up-to-date). APK
+37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464; v1/v2 verification passes. No emulator/ADB or two-client LAN
+run was performed.
+
+This does not scope chasm/fall, level-specific boss occupancy/transition overrides, full movement,
+Hero.act/dispatcher, authority action commit/rollback or EVENT_BATCH production. Raw ACTION remains
+rejected, LAN Start remains disabled and Batch 4 remains OPEN.

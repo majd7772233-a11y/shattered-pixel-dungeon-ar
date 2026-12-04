@@ -43,6 +43,7 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.Imp;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.Wandmaker;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.Blacksmith;
 import com.shatteredpixel.shatteredpixeldungeon.journal.Notes;
+import com.shatteredpixel.shatteredpixeldungeon.items.artifacts.SandalsOfNature;
 import com.shatteredpixel.shatteredpixeldungeon.items.Ankh;
 import com.shatteredpixel.shatteredpixeldungeon.items.Heap;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
@@ -94,6 +95,8 @@ import java.util.concurrent.TimeUnit;
 public class NativeCombatRuntimeIntegrationTest {
 
     private static HeadlessApplication application;
+    private static Game previousGameInstance;
+    private static com.watabou.utils.PlatformSupport previousPlatformSupport;
     private TestLevel level;
     private Hero hero;
 
@@ -118,6 +121,12 @@ public class NativeCombatRuntimeIntegrationTest {
         // The first real ranged hit initializes FloatingText, which resolves its icon atlas
         // through TextureFilm before the hit can complete.
         seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Effects.TEXT_ICONS, 7, 8);
+        previousGameInstance = Game.instance;
+        previousPlatformSupport = Game.platform;
+        // HighGrass.trample() asks the real Noosa Game for the active scene. A headless
+        // fixture needs a Game instance with no active Scene, not a null Game singleton.
+        new Game(com.shatteredpixel.shatteredpixeldungeon.scenes.WelcomeScene.class,
+                new HeadlessPlatformSupport());
     }
 
     @Test
@@ -183,6 +192,13 @@ public class NativeCombatRuntimeIntegrationTest {
                 0, trap.activations);
     }
 
+    private void attachCursedNaturalism(Hero target) {
+        SandalsOfNature sandals = new SandalsOfNature();
+        sandals.cursed = true;
+        SandalsOfNature.Naturalism naturalism = sandals.new Naturalism();
+        Assert.assertTrue(naturalism.attachTo(target));
+    }
+
     private CountingTrap installCountingTrap(int cell) {
         CountingTrap trap = new CountingTrap();
         trap.set(cell);
@@ -190,6 +206,77 @@ public class NativeCombatRuntimeIntegrationTest {
         level.traps.put(cell, trap);
         level.setTestTerrain(Terrain.TRAP, cell);
         return trap;
+    }
+
+    @Test
+    public void remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.HUNTRESS;
+        remote.HP = remote.HT = 20;
+        Talent.initClassTalents(remote);
+        remote.talents.get(1).put(Talent.REJUVENATING_STEPS, 2);
+        attachCursedNaturalism(remote);
+        Actor.add(remote);
+
+        int cell = 8 * level.width() + 8;
+        level.setTestTerrain(Terrain.GRASS, cell);
+        remote.pos = cell;
+
+        level.occupyCell(remote);
+
+        Assert.assertEquals("Native Huntress trample must preserve the remote Hero's furrowed grass",
+                Terrain.FURROWED_GRASS, level.map[cell]);
+
+        Talent.RejuvenatingStepsFurrow furrow =
+                remote.buff(Talent.RejuvenatingStepsFurrow.class);
+        Assert.assertNotNull(furrow);
+        Assert.assertEquals("Furrow count must use the remote Hero's two talent points",
+                1f, furrow.count(), 0.001f);
+
+        Talent.RejuvenatingStepsCooldown cooldown =
+                remote.buff(Talent.RejuvenatingStepsCooldown.class);
+        Assert.assertNotNull(cooldown);
+        Assert.assertEquals("Cooldown duration must use the remote Hero's two talent points",
+                5f, cooldown.cooldown(), 0.001f);
+        Assert.assertEquals("Cooldown icon fade must use the buff owner's talent points",
+                1f, cooldown.iconFadePercent(), 0.001f);
+
+        Assert.assertNull("The local Hero must not receive the remote Hero's talent Buffs",
+                hero.buff(Talent.RejuvenatingStepsCooldown.class));
+        Assert.assertNull(hero.buff(Talent.RejuvenatingStepsFurrow.class));
+    }
+
+    @Test
+    public void remoteHeroCannotBorrowLocalRejuvenatingStepsTalent() {
+        hero.talents.get(1).put(Talent.REJUVENATING_STEPS, 2);
+        attachCursedNaturalism(hero);
+
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.HUNTRESS;
+        remote.HP = remote.HT = 20;
+        Talent.initClassTalents(remote);
+        attachCursedNaturalism(remote);
+        Actor.add(remote);
+
+        int remoteCell = 8 * level.width() + 8;
+        level.setTestTerrain(Terrain.GRASS, remoteCell);
+        remote.pos = remoteCell;
+        level.occupyCell(remote);
+
+        Assert.assertEquals("A remote Hero without the talent must leave grass unchanged",
+                Terrain.GRASS, level.map[remoteCell]);
+        Assert.assertNull(remote.buff(Talent.RejuvenatingStepsCooldown.class));
+        Assert.assertNull(remote.buff(Talent.RejuvenatingStepsFurrow.class));
+
+        int localCell = 9 * level.width() + 9;
+        level.setTestTerrain(Terrain.GRASS, localCell);
+        hero.pos = localCell;
+        level.occupyCell(hero);
+
+        Assert.assertEquals("Native Warrior trample must preserve the local Hero's grass result",
+                Terrain.GRASS, level.map[localCell]);
+        Assert.assertNotNull(hero.buff(Talent.RejuvenatingStepsCooldown.class));
+        Assert.assertNotNull(hero.buff(Talent.RejuvenatingStepsFurrow.class));
     }
 
     @Test
@@ -301,6 +388,8 @@ public class NativeCombatRuntimeIntegrationTest {
     @AfterClass
     public static void stopHeadlessLibGdx() {
         if (application != null) application.exit();
+        Game.instance = previousGameInstance;
+        Game.platform = previousPlatformSupport;
     }
 
     @Before
@@ -5064,6 +5153,43 @@ public class NativeCombatRuntimeIntegrationTest {
         java.lang.reflect.Field field = MultiplayerManager.class.getDeclaredField("pendingDeathmatchRespawnTicket");
         field.setAccessible(true);
         return (String) field.get(manager);
+    }
+
+    private static final class HeadlessPlatformSupport
+            extends com.watabou.utils.PlatformSupport {
+
+        @Override
+        public void updateDisplaySize() {
+        }
+
+        @Override
+        public void updateSystemUI() {
+        }
+
+        @Override
+        public boolean connectedToUnmeteredNetwork() {
+            return false;
+        }
+
+        @Override
+        public boolean supportsVibration() {
+            return false;
+        }
+
+        @Override
+        public void setupFontGenerators(int pageSize, boolean systemFont) {
+        }
+
+        @Override
+        protected com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
+        getGeneratorForString(String input) {
+            return null;
+        }
+
+        @Override
+        public String[] splitforTextBlock(String text, boolean multiline) {
+            return new String[]{text};
+        }
     }
 
     private static final class CountingTrap extends Trap {

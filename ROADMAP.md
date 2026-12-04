@@ -87,6 +87,15 @@ The historical documentation batches established the technical references now in
 
 ## Current Verified Status
 
+### 2026-12-04 - actor-owned Rejuvenating Steps and cooldown projection (Batch 4 PARTIAL; gameplay still gated)
+
+- Level.occupyCell(Char) resolves Rejuvenating Steps admission and talent points from the Hero that actually occupies the cell, including a RemoteHero. Furrow counter gain (3 - points) and cooldown duration (15 - 5 * points) use that actor. Talent.RejuvenatingStepsCooldown.iconFadePercent() reads the Hero owning the Buff through target.
+- Native HighGrass.trample() remains authoritative for final terrain: Huntress keeps FURROWED_GRASS; Warrior leaves GRASS. Shared Regeneration.regenOn() floor-lock behavior remains shared-world state. Direct public pressCell(int) and non-Hero occupancy keep the local-Hero fallback.
+- Added remoteHeroRejuvenatingStepsUsesItsOwnTalentPointsAndCooldown and remoteHeroCannotBorrowLocalRejuvenatingStepsTalent. NativeCombatRuntimeIntegrationTest now has 97 @Test declarations. The headless fixture supplies a Noosa Game without an active Scene, restores prior globals, and uses cursed Native Naturalism to suppress random loot in these tests only.
+- Full local acceptance: :core:test PASS, 44 JUnit XML reports / 396 tests / 0 failures / 0 errors / 0 skipped. Isolated LanHostAnnouncerTest PASS after a one-off timing failure during an earlier full-suite attempt. :android:assembleDebug PASS (46 tasks: 5 executed, 41 up-to-date). APK 37176619 bytes, SHA-256 86C591DE5E78B4716AC5997BEE4416D94324CCECA1D2B0BC0DBADC09897DD464; v1/v2 signature verification passed; Debug certificate SHA-256 5273123e52c6e77ea662ea1ca5fad3c3f417dbc5d23495e53728190d3e10c8f1.
+- This remains a single actor-scoped cell-effect prerequisite, not movement support. Chasm/fall and boss-level occupancy overrides, Hero.act(), dispatcher, authoritative action transaction/rollback and EVENT_BATCH production remain open. Raw ACTION remains rejected and LAN Start remains disabled.
+- No emulator/ADB, physical-device, Wi-Fi/two-device or exact-head CI acceptance was run. Batch 4 and Phases 15/16/20/21/22 remain OPEN; Phase 23 remains user-led.
+
 ### 2026-12-04 - actor-scoped floor-cell effect foundation; Native MOVE and LAN gameplay remain blocked (Batch 4 PARTIAL)
 
 - Implementation/test/deep-documentation commit: 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only; no push/PR/merge/deploy).
