@@ -3,7 +3,7 @@
 
 ## 2026-12-04 - shared Door terrain and Chasm group transition audit
 
-Door validator regression commit: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only).
+Door validator regression commit: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only). Documentation checkpoint: 56b89858e3f8c18600d2417603a077a60b8f21ba.
 
 - Existing accepts the original engine opening a door during an adjacent move covers DOOR (5) to OPEN_DOOR (6) at the move target.
 - New accepts the original engine closing an open door when leaving its source cell covers OPEN_DOOR (6) to DOOR (5) at the move source, with all native terrain flags checked.

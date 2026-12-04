@@ -89,7 +89,7 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - shared Door terrain and Chasm group-transition boundary (Batch 5 audit; Native MOVE remains gated)
 
-- Base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only; no push/PR/merge/deploy).
+- Base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9. Docs checkpoint 56b89858e3f8c18600d2417603a077a60b8f21ba (both local only; no push/PR/merge/deploy).
 - Door opening is DOOR(5)->OPEN_DOOR(6) at MOVE target; closing is OPEN_DOOR(6)->DOOR(5) at MOVE source. Server validation checks exact cell and native Terrain flags, rejecting unrelated tile edits. Remote position reconciliation does not re-run Char.move/occupyCell; publisher snapshot synchronizes tile state.
 - Added source-door close regression alongside existing opening-door and remote-terrain-rejection tests. Door open + close + Chasm safe landing focused tests pass 3/3.
 - Chasm FALL is a collective floor transition. Authenticated intent is checked against trusted player position and level snapshot; destination snapshot must have a safe landing; every connected living player must provide compatible transition readiness before server commits shared depth/player state. Each peer uses its local Dungeon.hero through the existing InterlevelScene flow.

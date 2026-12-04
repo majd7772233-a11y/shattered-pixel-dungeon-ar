@@ -1,7 +1,7 @@
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 5 DOOR / CHASM SHARED-WORLD AUDIT; NATIVE MOVE BLOCKED)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
-- Branch multiplayer-framework-core-14118577486727081892. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; trap actor-context commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9. All local only.
+- Branch multiplayer-framework-core-14118577486727081892. Door-close regression commit 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs commit 56b89858e3f8c18600d2417603a077a60b8f21ba; trap actor-context commits 52c48936440b586bd140b4c42f2572993e74cc6f and e43c9c921b97a99c588a9cb96926351bdbc0c6d9. All local only.
 - Door enter/leave are shared tile mutations. Server movement validation allows DOOR(5)->OPEN_DOOR(6) at MOVE target and OPEN_DOOR(6)->DOOR(5) at MOVE source, verifies native tile flags, and rejects unrelated map edits. Remote PLAYER_MOVED updates remote position/sprite only; the publisher snapshot syncs the shared tile.
 - Added test for closing the open door when leaving its source cell. Focused door-open, door-close and Chasm safe-landing tests pass 3/3.
 - Chasm FALL is a room-wide transition. The server validates authenticated intent against trusted player/level state, requires a connected publisher and no pending transition, validates a safe destination, and waits for all connected living players to become transition-ready before committing depth and player states. Every peer runs the native fall path on its own local Dungeon.hero.

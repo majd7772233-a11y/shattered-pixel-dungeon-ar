@@ -763,7 +763,7 @@ was introduced. Keep raw ACTION and LAN gameplay disabled.
 ## Addendum - 2026-12-04 - shared Door and Chasm transition boundary
 
 Audit base HEAD e43c9c921b97a99c588a9cb96926351bdbc0c6d9. Door-close regression commit:
-3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only).
+3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only). Documentation checkpoint: 56b89858e3f8c18600d2417603a077a60b8f21ba.
 
 Door.enter/leave are global terrain changes. The complete native world snapshot contains tile
 terrain and flags; the server movement validator permits DOOR-to-OPEN_DOOR only at the destination
