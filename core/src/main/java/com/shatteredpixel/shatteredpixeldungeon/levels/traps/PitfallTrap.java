@@ -107,11 +107,7 @@ public class PitfallTrap extends Trap {
 					if (ch != null && !ch.flying
 							&& !(ch.alignment == Char.Alignment.NEUTRAL && Char.hasProp(ch, Char.Property.IMMOVABLE))
 							&& !(ch.alignment == Char.Alignment.ALLY && ignoreAllies)) {
-						if (ch == Dungeon.hero) {
-							herofell = true;
-						} else {
-							Chasm.mobFall((Mob) ch);
-						}
+						herofell |= handleDelayedPitVictim(ch);
 					}
 
 					Heap heap = Dungeon.level.heaps.get(cell);
@@ -138,6 +134,20 @@ public class PitfallTrap extends Trap {
 
 			detach();
 			return !herofell;
+		}
+
+		/**
+		 * Returns true when the local Hero must enter the room-wide fall transition.
+		 * Other Mob actors use the original Native Chasm death path. RemoteHero instances
+		 * are deliberately left in place until floor transitions can target one actor;
+		 * casting them to Mob would crash because RemoteHero extends Hero, not Mob.
+		 */
+		static boolean handleDelayedPitVictim(Char ch) {
+			if (ch == Dungeon.hero) return true;
+			if (ch instanceof Mob) {
+				Chasm.mobFall((Mob) ch);
+			}
+			return false;
 		}
 
 		public void setPositions(ArrayList<Integer> positions){
