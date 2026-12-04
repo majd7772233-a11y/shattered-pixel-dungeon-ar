@@ -798,7 +798,7 @@ disabled; no device or two-peer acceptance was performed.
 
 ## Addendum - 2026-12-04 - canonical protocol enum and control-message direction
 
-Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only).
+Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only). Documentation checkpoint: e972469829b60a431454157737e999b7e7944629.
 
 The six values added to Java MessageType after the LAN authentication and lobby command work are
 now present in protocol/schema.json in exact enum order:

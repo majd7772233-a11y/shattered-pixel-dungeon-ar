@@ -1,7 +1,7 @@
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 6 PROTOCOL ENUM / ROUTING REPAIR; NATIVE MOVE STILL BLOCKED)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
-- Branch multiplayer-framework-core-14118577486727081892. Latest protocol/router implementation commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Door/Chasm, actor-aware trap and floor-cell commits remain local in history; no push/PR/merge/deploy/main operation.
+- Branch multiplayer-framework-core-14118577486727081892. Latest protocol/router implementation commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Batch 6 documentation commit: e972469829b60a431454157737e999b7e7944629. Door/Chasm, actor-aware trap and floor-cell commits remain local in history; no push/PR/merge/deploy/main operation.
 - Door enter/leave are shared tile mutations. Server movement validation allows DOOR(5)->OPEN_DOOR(6) at MOVE target and OPEN_DOOR(6)->DOOR(5) at MOVE source, verifies native tile flags, and rejects unrelated map edits. Remote PLAYER_MOVED updates remote position/sprite only; the publisher snapshot syncs the shared tile.
 - Added test for closing the open door when leaving its source cell. Focused door-open, door-close and Chasm safe-landing tests pass 3/3.
 - Chasm FALL is a room-wide transition. The server validates authenticated intent against trusted player/level state, requires a connected publisher and no pending transition, validates a safe destination, and waits for all connected living players to become transition-ready before committing depth and player states. Every peer runs the native fall path on its own local Dungeon.hero.

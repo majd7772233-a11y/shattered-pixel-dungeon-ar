@@ -3,7 +3,7 @@
 
 ## 2026-12-04 - canonical message enum and routing parity repair
 
-Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only).
+Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation checkpoint: e972469829b60a431454157737e999b7e7944629 (local only).
 
 - Added five ROOM_AUTH_* local transport/authentication frame values and HERO_SELECT to protocol/schema.json in exact Java MessageType order. Canonical enum parity: 31 message values / 23 action values / protocol 1.0.0.
 - Worker inbound allowlist stays at 12. The six added values are explicitly known non-inbound types; attempts to submit them receive a correlated UNSUPPORTED_MESSAGE_TYPE response.

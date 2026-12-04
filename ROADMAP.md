@@ -89,7 +89,7 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - canonical protocol enum and explicit message routing repair (Batch 6; gameplay remains gated)
 
-- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only; no push/PR/merge/deploy).
+- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation checkpoint: e972469829b60a431454157737e999b7e7944629 (both local only; no push/PR/merge/deploy).
 - Added ROOM_AUTH_CHALLENGE, ROOM_AUTH_RESPONSE, ROOM_AUTH_ACCEPTED, ROOM_AUTHENTICATED_FRAME, ROOM_AUTHENTICATED_DELIVERY and HERO_SELECT to protocol/schema.json in exact Java MessageType order. The canonical enum now has 31 message values and 23 action values.
 - Classified those six values as known non-inbound Worker messages. They are rejected with correlated UNSUPPORTED_MESSAGE_TYPE; they were not added to Worker inbound handling.
 - Added explicit non-routed MessageRouter switch decisions for all six. The MultiplayerManager/local LAN peer listener consumes the relevant handshake envelopes before gameplay routing; HERO_SELECT remains a client authority command, not a server gameplay notification. Regression coverage confirms they cannot create RemoteHero replicas or request gameplay resync through the generic router.

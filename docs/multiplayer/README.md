@@ -2,7 +2,7 @@
 
 ## Current continuation checkpoint - 2026-12-04 - protocol enum parity and explicit routing restored; Native gameplay still gated
 
-- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only). Previous Door close test: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs: 56b89858e3f8c18600d2417603a077a60b8f21ba.
+- Implementation/test commit: 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850. Documentation checkpoint: e972469829b60a431454157737e999b7e7944629 (local only). Previous Door close test: 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9; Door/Chasm docs: 56b89858e3f8c18600d2417603a077a60b8f21ba.
 - protocol/schema.json now matches all 31 Java MessageType values in order and retains all 23 action values. The five ROOM_AUTH_* transport/authentication values plus HERO_SELECT are classified as known non-inbound Worker messages; they are not added to Worker inbound handling.
 - Android MessageRouter explicitly treats all six as control/client-side envelopes that do not reach RemotePlayerActionReceiver or trigger an unnecessary gameplay resync. MultiplayerManager/local LAN listener handles the relevant authentication envelopes before this generic router.
 - Full server npm test passes: six static contract guards and 11 Vitest files / 509 tests / 0 failures. Phase 10 routing: 12 Worker inbound types, 19 known non-inbound types, 23 action branches and 31 explicit Android route decisions.

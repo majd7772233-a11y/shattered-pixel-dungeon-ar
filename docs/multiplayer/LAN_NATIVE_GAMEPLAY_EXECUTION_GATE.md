@@ -5,6 +5,7 @@
 **Door closure regression commit:** 3104ab89eeb2a336becf50e7b35b5ea5fc76a3f9 (local only)
 **Door/Chasm documentation checkpoint:** 56b89858e3f8c18600d2417603a077a60b8f21ba (local only)
 **Protocol enum/routing repair commit:** 1d66d015f4e4c0592bd0449ea2f8bb2752fb5850 (local only)
+**Protocol enum/routing documentation:** e972469829b60a431454157737e999b7e7944629 (local only)
 **Implementation slice commit:** a9be7bfa17d7bb6e26cb4959fe4114e709d07ca5 (local only)
 **Implementation slice commit:** 8655dd1782801abaee8aacc47fdb1962c97d5581 (local only)
 **Branch:** `multiplayer-framework-core-14118577486727081892`
