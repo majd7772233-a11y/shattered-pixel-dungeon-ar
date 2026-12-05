@@ -1147,3 +1147,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   failures with a retained cause.
 - Existing contextInvalidationWakesActorWaiterAsFailure covers the exact lifecycle error and ensures
   stale callbacks remain suppressed.
+
+
+### Part 3 concurrency follow-up - atomic command admission versus invalidation
+
+- Serialized runForActor pending-to-inFlight admission with invalidateContext() on completionLock.
+- This linearizes start versus teardown: a command cannot cross from pending to execution after
+  invalidation has won the lock; an already-admitted operation remains in-flight and its stale
+  render callback is discarded.
+- Existing stale-context regressions cover pending-command suppression and old callback rejection.

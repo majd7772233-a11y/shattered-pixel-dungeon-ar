@@ -1090,3 +1090,12 @@ NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE signal remains reserved for a retained inf
 This distinction prevents normal scene teardown from being latched as a permanent scheduler failure.
 The existing contextInvalidationWakesActorWaiterAsFailure regression asserts the exact lifecycle
 message.
+
+
+### Part 3 concurrency follow-up - linearize actor command admission with lifecycle invalidation
+
+runForActor now serializes the transition from pending to inFlight with invalidateContext() using
+the completion lock. This gives scene/session teardown a defined ordering: a stale command is either
+rejected before it is admitted, or it was already admitted as in-flight and may finish its Native
+operation while its render callback is suppressed by the lifecycle guard. This closes the gap
+between the earlier context preflight and the actual pending-to-inFlight transition.

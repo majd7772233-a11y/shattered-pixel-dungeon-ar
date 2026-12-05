@@ -109,23 +109,28 @@ public final class NativeActorCommandMailbox {
             throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
         }
         if (actor == null) return false;
-        checkHealthy();
 
         final Command<?> command;
-        synchronized (actorThread) {
-            synchronized (this) {
-                if (terminalFailure != null) {
-                    throw new IllegalStateException(
-                            "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+        // Linearize command admission against scene/session invalidation. If invalidation
+        // wins this lock, no stale operation can start; if admission wins, the command is
+        // already in-flight and may finish while its stale render callback is suppressed.
+        synchronized (completionLock) {
+            checkHealthy();
+            synchronized (actorThread) {
+                synchronized (this) {
+                    if (terminalFailure != null) {
+                        throw new IllegalStateException(
+                                "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                    }
+                    if (contextInvalidated) {
+                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                    }
+                    if (closed) {
+                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_MAILBOX_CLOSED");
+                    }
+                    command = pending.remove(actor);
+                    if (command != null) inFlight.put(actor, command);
                 }
-                if (contextInvalidated) {
-                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
-                }
-                if (closed) {
-                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_MAILBOX_CLOSED");
-                }
-                command = pending.remove(actor);
-                if (command != null) inFlight.put(actor, command);
             }
         }
         if (command == null) return false;
