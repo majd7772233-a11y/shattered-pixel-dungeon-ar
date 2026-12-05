@@ -60,10 +60,6 @@ public final class NativeMoveStepPreflight {
         if (!actor.isAlive()) {
             return Rejection.ACTOR_DEAD;
         }
-        Rejection spriteState = validateSprite(actor);
-        if (spriteState != Rejection.NONE) {
-            return spriteState;
-        }
         if (actor.rooted) {
             return Rejection.ACTOR_ROOTED;
         }
@@ -127,6 +123,13 @@ public final class NativeMoveStepPreflight {
         }
         if (hasBlobEffect(level, target)) {
             return Rejection.TARGET_BLOB_EFFECT_PRESENT;
+        }
+
+        // Preserve the specific gameplay rejection above. Sprite readiness is the final
+        // gate: only a move that is otherwise legal may be rejected for missing visual state.
+        Rejection spriteState = validateSprite(actor);
+        if (spriteState != Rejection.NONE) {
+            return spriteState;
         }
 
         return Rejection.NONE;

@@ -1231,3 +1231,15 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   must account for: RemoteHero position, post-TICK cooldown, sprite tween/presentation and actor FOV.
 - Movement audio and Hero.speed() presentation mutation must not occur before authoritative commit.
 - This is a rejection/preflight layer only. No before-image or MOVE executor is wired.
+
+
+### Batch 11-B follow-up - sprite rejection priority and test fixture
+
+- Moved the sprite lifecycle check to the final preflight gate. Specific movement/environment
+  rejection causes now retain priority; sprite-unavailable/moving is returned only after the
+  Native step otherwise passes.
+- Updated NativeCombatRuntimeIntegrationTest's two otherwise-valid RemoteHero fixtures to attach
+  a live linked CharSprite in a Group. Unsafe-terrain/modifier/occupancy fixtures remain sprite-less
+  and continue to assert their more specific rejection reasons.
+- The production requirement is unchanged: no otherwise-valid Native MOVE may proceed without a
+  live, stationary, correctly linked sprite attached to a Group.

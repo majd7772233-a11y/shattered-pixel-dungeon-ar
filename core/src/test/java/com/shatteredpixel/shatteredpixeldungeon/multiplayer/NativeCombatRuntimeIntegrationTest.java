@@ -133,6 +133,13 @@ public class NativeCombatRuntimeIntegrationTest {
                 new HeadlessPlatformSupport());
     }
 
+    private static void attachPreflightSprite(RemoteHero remote) {
+        CharSprite sprite = new CharSprite();
+        sprite.ch = remote;
+        remote.sprite = sprite;
+        new Group().add(sprite);
+    }
+
     @Test
     public void nativeMovePreflightAllowsVisibleAdjacentPlainFloorOnly() {
         RemoteHero remote = new RemoteHero();
@@ -140,6 +147,7 @@ public class NativeCombatRuntimeIntegrationTest {
         remote.HP = remote.HT = 20;
         remote.pos = 12 * level.width() + 12;
         Actor.add(remote);
+        attachPreflightSprite(remote);
 
         int target = remote.pos + 1;
         level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
@@ -159,6 +167,7 @@ public class NativeCombatRuntimeIntegrationTest {
         remote.HP = remote.HT = 20;
         remote.pos = 12 * level.width() + 12;
         Actor.add(remote);
+        attachPreflightSprite(remote);
 
         int target = remote.pos + 1;
         level.setTestTerrain(Terrain.EMPTY, remote.pos, target);

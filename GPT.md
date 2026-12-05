@@ -1,3 +1,21 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE PREFLIGHT REJECTION PRIORITY FIX)
+
+- Parent: `de82c00ddfb747bb4921ad7243fcf37502a93c42`.
+- The exact-head run [47535963414](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535963414)
+  failed five existing NativeCombatRuntimeIntegrationTest assertions because the newly added
+  sprite gate ran before terrain/modifier/occupancy checks and masked their specific rejection
+  reasons.
+- Follow-up: move sprite validation to the final preflight gate, after all actor-state, geometry,
+  FOV and environment checks. Attach a live linked CharSprite to a Group only in the two fixtures
+  that assert a legal move; invalid-case fixtures retain their expected specific errors.
+- The sprite requirement is not weakened: otherwise-valid movement remains rejected if the exact
+  RemoteHero has no live stationary linked sprite attached to a Group.
+- No executor, Native SPD mutation, rollback capture, commit/event/sequence or peer delivery is
+  added. Exact-head CI is the acceptance gate.
+- WebGPT task remains RUNNING/open.
+  
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE SPRITE PREFLIGHT FENCE; NO EXECUTOR)
 
 - Parent: `65928f37480ee47f055d2de4d018dd7572c88855` on `multiplayer-framework-core-14118577486727081892`.

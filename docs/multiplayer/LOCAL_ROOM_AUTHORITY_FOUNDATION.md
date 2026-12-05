@@ -1197,3 +1197,13 @@ Additional transaction requirements from the audit:
 
 This is still a preflight safety fence only. No before-image capture, mutation caller, Native MOVE
 execution, rollback of real SPD objects, event/sequence commit or peer delivery is implemented.
+
+
+### Batch 11-B follow-up - preserve preflight rejection priority
+
+The first sprite gate placement ran before terrain/modifier checks and masked their more useful
+specific rejections in existing integration tests. The gate now runs last: invalid actor state,
+unsupported terrain, occupancy, traps, plants, heaps and blob effects retain their dedicated
+rejection values; a sprite-less/moving actor is rejected only when the requested step is otherwise
+valid. The two integration cases that expect an otherwise-valid step now attach a live linked
+CharSprite to a Group, matching the production requirement. The safety rule itself is unchanged.
