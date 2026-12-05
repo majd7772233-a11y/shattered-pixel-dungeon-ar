@@ -99,6 +99,9 @@ public class NativeActorCommandMailboxTest {
                     Assert.fail("A queued but unconsumed command must not be treated as complete");
                 } catch (IllegalStateException expected) {
                     Assert.assertEquals("NATIVE_ACTOR_COMMAND_NOT_STARTED", expected.getMessage());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    Assert.fail("Awaiting an unconsumed command must not block");
                 }
             });
 
