@@ -1,3 +1,41 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MAILBOX LIFECYCLE-CONTEXT FENCE)
+
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; branch:
+  `multiplayer-framework-core-14118577486727081892`.
+- Starting parent: `fe8e3a5b775a51b553270b78ccce33d73bbfed2c`.
+- Part 4 groundwork implementation commit:
+  `9b27ff781980dd38e4df2158e17e12297f8bb6d6` — adds an optional
+  `BooleanSupplier` context guard to `NativeActorCommandMailbox`, checks it before
+  command consumption and immediately before render completion/cancellation callbacks, and
+  invalidates stale mailboxes without invoking callbacks into an expired context.
+- Follow-up hardening commit:
+  `97636d9bf7fdbab17e16ab389dcaba68b5773f2f` — makes context invalidation a distinct state.
+  `awaitRenderCompletion()` and `runForActor()` now reject an invalidated context with
+  `NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED`; queued callbacks are suppressed after explicit
+  invalidation. Added a regression proving a blocked Actor waiter wakes with that error.
+- `NativeActorCommandMailboxTest` now declares 13 test methods. No aggregate test count is
+  claimed; the workflow does not print a JUnit aggregate count.
+- Exact-head CI run [47529873271](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47529873271)
+  passed for commit `9b27ff7`: Backend typecheck/tests, Durable Object SQLite rollback/eviction,
+  and Android debug compile all succeeded.
+- Exact-head CI run [47530061486](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47530061486)
+  passed for commit `97636d9`: all three jobs succeeded. Android job ran
+  `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` with 61 actionable tasks.
+- **Scope boundary:** this is a tested mailbox-level context fence, not yet active GameScene/session
+  protection. Part 3 still must bind the mailbox to Actor.process(); then GameScene must supply
+  a guard capturing the exact owning GameScene identity and MultiplayerManager
+  `sessionGeneration`, and call `invalidateContext()` at the start of `destroy()`.
+  No movement executor, rollback journal, EVENT_BATCH/sequence commit, recipient delivery or
+  ACTION/MOVE enablement was added.
+- No emulator/ADB/physical-device or two-client gameplay test was run. LAN Start remains gated.
+- Protected untracked paths `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md` and
+  `server/.wrangler/` remain excluded and untouched. Protected source files Hero.java,
+  Mob.java and WorldSnapshot.java were not edited.
+- WebGPT token `652b77e3-a7f9-4139-9b6f-35d6f4e8a923` remains RUNNING/open. Do not submit or close it.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 CALLBACK ADMISSION SERIALIZATION)
 
 - Parent: 12320a33e8dfceefcaf7ac11a7d951f58dc87660 on multiplayer-framework-core-14118577486727081892. The terminal-failure path already closes the mailbox, clears pending work, releases the failed actor reservation, retains the first cause and wakes waiters.

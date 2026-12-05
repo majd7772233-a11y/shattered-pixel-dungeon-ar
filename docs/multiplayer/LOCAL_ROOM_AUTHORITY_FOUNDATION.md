@@ -1035,3 +1035,20 @@ NativeActorCommandMailboxTest adds contextInvalidationWakesActorWaiterAsFailure.
 Actor thread in awaitRenderCompletion, invalidates the mailbox, verifies the waiter wakes with the
 dedicated context-invalidated error, and then verifies the completion already queued for rendering
 is suppressed.
+
+
+### Part 4 exact-head verification closeout
+
+- Implementation/test/docs commit `9b27ff781980dd38e4df2158e17e12297f8bb6d6` passed exact-head
+  GitHub Actions run [47529873271](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47529873271).
+- The context-invalidation waiter hardening commit
+  `97636d9bf7fdbab17e16ab389dcaba68b5773f2f` passed exact-head run
+  [47530061486](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47530061486).
+- Both runs passed Backend typecheck/tests, Durable Object SQLite rollback/eviction and Android
+  debug compile. The latest Android log confirms `:core:test`, `:core:headlessTest`,
+  `:android:assembleDebug`, `BUILD SUCCESSFUL`, and 61 actionable tasks.
+- NativeActorCommandMailboxTest now declares 13 test methods; CI did not provide an aggregate JUnit
+  count, so no total is inferred.
+- This closes only the mailbox-level stale-context fence. Production GameScene identity and
+  sessionGeneration capture, teardown invalidation wiring and Actor.process integration remain
+  pending part 3/4 integration. No gameplay ACTION/MOVE was enabled.

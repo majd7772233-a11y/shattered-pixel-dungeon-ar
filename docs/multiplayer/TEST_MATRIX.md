@@ -1105,3 +1105,19 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   Actor waiter and suppresses the render completion that was already queued.
 - NativeActorCommandMailboxTest now declares 13 tests. The new test is included in the existing
   focused command above; exact-head CI remains the acceptance signal.
+
+
+## 2026-12-05 - Part 4 exact-head verification closeout
+
+- Code/test/docs commit `9b27ff781980dd38e4df2158e17e12297f8bb6d6`:
+  [GitHub Actions 47529873271](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47529873271)
+  **SUCCESS** across Backend typecheck/tests, Durable Object SQLite rollback/eviction and Android debug compile.
+- Follow-up commit `97636d9bf7fdbab17e16ab389dcaba68b5773f2f`:
+  [GitHub Actions 47530061486](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47530061486)
+  **SUCCESS** across all three jobs.
+- The latest Android log confirms `:core:test`, `:core:headlessTest`, and
+  `:android:assembleDebug`, with `BUILD SUCCESSFUL` and 61 actionable tasks executed.
+- NativeActorCommandMailboxTest declares 13 @Test methods. The CI log did not emit aggregate JUnit XML
+  counts; no aggregate test total is claimed.
+- Mailbox-level stale-context protection is verified. GameScene/session-generation injection and
+  teardown wiring remain pending; no Native MOVE or ACTION acceptance is inferred.
