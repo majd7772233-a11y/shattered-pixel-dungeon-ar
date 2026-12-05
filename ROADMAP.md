@@ -1706,3 +1706,22 @@ LAN as a playable match until those remaining pieces have tests.
 - Android :android:assembleDebug: BUILD SUCCESSFUL; 46 actionable tasks (1 executed, 45 up-to-date). APK 37,162,255 bytes; SHA-256 88BE85917E9250C83B138D848F31E3E2284144983B56C64DDF0AAD1283B12B02. No production files changed in this continuation.
 - This verifies loopback transport integration only; it is not proof of cross-device Wi-Fi broadcast, physical-device behavior, or playable multiplayer. Existing lifecycle authority tests remain separate from actual Native gameplay. LAN Start remains disabled.
 - Batch 4 remains OPEN: guest Native actions, authoritative contiguous EVENT_BATCH production/consumption, snapshot restore/RemoteHero convergence, publisher continuity/handoff and in-match leave/disconnect still need implementation and direct validation. Batch 5 Bluetooth has not started.
+
+
+## 2026-12-05 - Batch 11-A Native MOVE rollback-journal primitive (foundation only; no executor)
+
+- Added `NativeMoveMutationJournal`, a thread-confined rollback coordinator. Each mutation registers
+  its complete before-image restoration before the forward mutation executes; rollback runs in
+  reverse order and attempts every restoration.
+- The journal distinguishes OPEN, COMMITTED, ROLLED_BACK and sticky ROLLBACK_FAILED states. A failed
+  compensation prevents later commit and must be treated as an unrecovered Native state.
+- Added eight focused unit tests for reverse restoration, partial forward failure, auto-rollback on
+  close, commit behavior, best-effort restoration after failure, sticky/idempotent state,
+  owner-thread confinement and invalid-entry rejection.
+- Boundary: the journal does not capture SPD state automatically and has no production caller.
+  No Hero/Char/Level/Mob/WorldSnapshot mutation is performed by this slice. NativeMoveStepPreflight
+  remains read-only; NativeRoomAuthorityPort.commitMove remains default-null and the SPD adapter has
+  no override. No event, sequence, recipient delivery, ACTION or MOVE was enabled.
+- Exact-head CI is required before accepting this foundation. Do not describe it as complete rollback
+  or playable Native movement.
+

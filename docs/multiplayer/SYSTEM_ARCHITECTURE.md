@@ -244,3 +244,18 @@ On Android, RoomLobbyState validates state/game-status invariants and Multiplaye
 ## Phase 17-B: player-life and terminal-match authority
 
 The Durable Object is authoritative for co-op life state. It derives `DEAD`/`SPECTATOR` transitions from validated native Hero HP and Ankh counts, admits only the native `REVIVE` action while an unblessed Ankh choice is pending, and rejects ordinary actions from non-ALIVE members. A coherent terminal roster produces one sequenced `MATCH_END`; the same SQLite transaction persists `gameStatus = ENDED`, marks the lifecycle ended, revokes `levelPublisher`, clears its ready term and advances the publisher term. Unknown life-state data is not treated as elimination.
+
+
+## 2026-12-05 - Native MOVE journal boundary
+
+The first rollback primitive is `NativeMoveMutationJournal`. It is confined to the thread that
+creates it, records before-image restorations before each forward mutation, and replays compensations
+in reverse order. A rollback failure is sticky and is not equivalent to a recovered rejection.
+The Actor-thread journal must never be finalized directly by a Render-thread callback; a future
+two-thread transaction must return its validation decision to the owner Actor thread before
+commit/rollback.
+
+This is only a coordinator for explicitly registered compensations. It does not discover every
+SPD side effect or capture Hero/Level/occupancy/scheduler state itself. Until a production MOVE
+adapter proves complete before-images and forced rollback over the real supported mutation set,
+the Render-thread room authority must keep MOVE fail-closed.

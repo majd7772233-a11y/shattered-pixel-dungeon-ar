@@ -1,3 +1,15 @@
+## Current continuation checkpoint - 2026-12-05 - Native MOVE rollback-journal primitive (foundation only; no executor)
+
+- Batch 11-A introduces a thread-confined journal that registers a complete restoration before each
+  Native mutation, rolls back in reverse order, attempts every restoration and latches
+  ROLLBACK_FAILED rather than claiming recovery if any restoration fails.
+- Eight focused tests cover partial forward failure, reverse restoration, commit/close semantics,
+  failed compensations and thread confinement.
+- This is not yet a real SPD rollback baseline: no Native source object is captured and there is no
+  production caller. Native MOVE preflight stays read-only, commitMove stays default-null, and raw
+  ACTION / MOVE / LAN gameplay remain disabled.
+- Exact-head CI is the next acceptance gate.
+
 ## Current continuation checkpoint - 2026-12-05 - Native MOVE movement-modifier fence; no executor
 
 - Batch 10 is based on code HEAD bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445. It extends NativeMoveStepPreflight to reject active Vertigo, active GreaterHaste and FREERUNNER subclass moves until those actor-state mutations are represented in a tested rollback journal.

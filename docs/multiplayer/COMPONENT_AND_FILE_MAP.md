@@ -250,3 +250,13 @@ NativeMoveStepPreflight now rejects three known Native movement side effects unt
 ## Batch 10 scheduler boundary audit
 
 The runtime has two relevant threads: GameScene.update on the Render Thread and Actor.process on the dedicated SHPD Actor Thread. Actor.process invokes acting.act() outside its actor-set monitor. Actor.processing() is an observation only, and GameScene.waitForActorThread() is a bounded wait with no retained reservation. Do not let a render-thread room handler mutate RemoteHero, Buff membership, Sprite state or scheduler time while Actor.process may run. The next prerequisite is a tested actor-thread mailbox/lease with a Render Thread result handoff.
+
+
+## Batch 11-A - Native MOVE mutation journal primitive
+
+- `NativeMoveMutationJournal.java`: owner-thread-confined undo journal. Each forward Native mutation
+  has a complete restoration registered first; rollbacks execute in reverse order. If any
+  compensation fails, the journal latches ROLLBACK_FAILED and cannot later commit.
+- `NativeMoveMutationJournalTest.java`: focused forced-failure and lifecycle tests for the journal.
+- The utility has no production caller and does not snapshot SPD objects itself. Do not infer that
+  Native movement or full rollback is implemented.

@@ -1129,3 +1129,28 @@ constructing a full LibGDX application.
 - This verification closes the scheduler/mailbox infrastructure integration only. It does not
   authorize any production multiplayer action submitter, movement, rollback, event commit,
   recipient delivery, or LAN gameplay enablement.
+
+
+## 20. Addendum - 2026-12-05 - Native MOVE mutation journal primitive (Batch 11-A; no executor)
+
+Added `NativeMoveMutationJournal` as a thread-confined compensation coordinator. A caller supplies
+the complete before-image restoration and registers it before running the forward mutation.
+Compensations execute in reverse registration order. The journal attempts every compensation;
+any failure latches ROLLBACK_FAILED, exposes the failed mutation labels and prevents a later commit.
+Closing an open journal rolls it back; committing clears the compensations only after the caller's
+full validation path accepts the transaction.
+
+The journal is deliberately confined to its creation thread. An Actor-thread journal cannot be
+committed or rolled back from the Render-thread completion callback. A future Native MOVE bridge
+must send the Render-thread validation decision back to the owner Actor thread before finalizing.
+The class does not capture Native SPD objects automatically; a real caller must register complete
+restorations for every changed Hero/Char, Actor scheduler, Level occupancy, Buff, sprite and other
+side effect. An incomplete before-image is not a safe transaction.
+
+Eight tests cover reverse-order restoration, a forward mutation that partially changes state and
+then throws, automatic rollback on close, commit without rollback, continuing after a failed
+restoration, sticky rollback-failure state, owner-thread confinement, and invalid registration.
+This is infrastructure only. No production caller is wired, no SPD movement is performed,
+NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove remains default-null,
+and SPDNativeRoomAuthorityPort still has no executor. No room sequence/event, ACTION_ACCEPTED,
+EVENT_BATCH or recipient delivery is produced; raw ACTION/MOVE and LAN gameplay remain disabled.

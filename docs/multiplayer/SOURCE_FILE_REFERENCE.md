@@ -521,3 +521,13 @@ Verification: focused preflight/FOV selection 6/6; full NativeCombatRuntimeInteg
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/Hero.java | Hero.speed() updates HeroSprite sprint presentation; Hero.spend() delegates to Char time scaling for Slow/Chill/Speed. Do not treat speed/cost calculation as a pure read on another thread. |
 
 This source audit did not change these files and adds no runtime test claim. A future Native MOVE must execute its actor mutation at a serialized actor-thread mailbox/lease boundary, then return an immutable outcome to the Render Thread for world identity validation, sequence/event commit and recipient delivery. Neither Actor.processing() nor waitForActorThread() alone is sufficient.
+
+
+## Batch 11-A - Native MOVE mutation journal primitive (2026-12-05; no executor)
+
+| Source path | Responsibility / boundary |
+|---|---|
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveMutationJournal.java` | Thread-confined mutation/compensation coordinator. Registers complete before-image restoration before forward mutation, rolls back in reverse order, attempts every compensation, and latches ROLLBACK_FAILED. It does not capture SPD objects automatically. |
+| `core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveMutationJournalTest.java` | Eight tests for reverse rollback, partially failing forward mutation, close rollback, successful commit, failed restoration, terminal state, owner-thread confinement and invalid entries. |
+
+No production caller is wired. NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove still defaults to null, SPDNativeRoomAuthorityPort has no move override, and ACTION/MOVE remain fail-closed.

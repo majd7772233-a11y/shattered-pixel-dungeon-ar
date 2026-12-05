@@ -357,3 +357,17 @@ Android treats roomStatus as the room authority and separately validates its rel
 ## Phase 17-B — death, revival, leave and match end
 
 Native Hero/Ankh state flows from a validated client snapshot into the Durable Object, which derives the member life state and action permissions. Pending unblessed-Ankh revival (or an inconsistent dead/spectator snapshot) blocks floor transition; a coherent spectator state does not. A voluntary LEAVE is serialized as `PLAYER_LEFT`, removes membership/readiness and sets `LEFT`/disconnected before any resulting `MATCH_END`. `MATCH_END` is sequenced and persisted with terminal room/game status and publisher revocation in the same SQLite transaction.
+
+
+## 2026-12-05 - Native MOVE rollback journal prerequisite
+
+The first actor-thread transaction layer is a thread-confined journal. Before changing any Native
+state, its caller must register the complete restoration for that mutation; the journal records
+restorations and executes them in reverse order on rejection/failure. If any restoration fails,
+the journal enters sticky ROLLBACK_FAILED and the operation must not emit ACTION_ACCEPTED,
+EVENT_BATCH, or advance the room sequence. The journal does not create these messages itself.
+
+The later Render-thread validation callback must not call commit() or rollback() on an Actor-thread
+journal. The decision must be handed back to the owner Actor thread, which alone may finalize it.
+Until that two-thread return path and actual SPD before-images are tested, Native MOVE remains
+unimplemented.

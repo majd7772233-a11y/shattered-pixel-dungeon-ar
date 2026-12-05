@@ -1,3 +1,25 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE ROLLBACK JOURNAL PRIMITIVE; NO EXECUTOR)
+
+- Branch: `multiplayer-framework-core-14118577486727081892`.
+- Starting HEAD: `9be16637976f26f7289cd13b6075dd9226a73f24`; its exact-head CI run
+  [47534318793](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47534318793)
+  initially exposed the existing same-seed Headless terrain assertion, then attempt 2 passed all
+  three jobs. Do not weaken or delete that generation test.
+- The next bounded Native MOVE prerequisite is a thread-confined reversible journal primitive.
+  It records a complete restoration before each forward mutation, replays restorations in reverse
+  order, attempts all restorations, and latches ROLLBACK_FAILED if any compensation fails.
+- This is infrastructure only; no Native SPD object before-images are automatically captured and
+  no production caller is wired. The implementation/test commit SHA and exact-head CI are captured
+  in the next documentation-only checkpoint.
+- Actor.process/NativeActorCommandMailbox integration remains verified at
+  `f1653321759a9034a83906753bb9d4c07568bbb4` / run 47534074057. RemoteHero.act remains passive
+  and spends TICK. ACTION/MOVE and LAN gameplay remain fail-closed.
+- Protected files Hero.java, Mob.java, WorldSnapshot.java and protected untracked paths
+  docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md / server/.wrangler/ remain untouched.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open. Never close it.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PRODUCTION ACTOR SCHEDULER BARRIER VERIFIED)
 
 - Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`.

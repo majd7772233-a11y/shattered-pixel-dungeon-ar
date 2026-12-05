@@ -1184,3 +1184,24 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - This is scheduler/mailbox infrastructure verification only. No actual multiplayer command
   submitter, movement, transaction rollback, event/sequence commit, recipient delivery or
   network gameplay was enabled.
+
+
+## 2026-12-05 - Batch 11-A Native MOVE mutation journal primitive (foundation only)
+
+- Added `NativeMoveMutationJournal`, confined to the constructing thread.
+- `apply(label, mutation, restoration)` registers restoration before the forward mutation executes.
+  `rollback()` runs all restorations in reverse order; any failed restoration latches
+  ROLLBACK_FAILED and prevents commit. Closing an open journal rolls back; commit clears undo state.
+- Added `NativeMoveMutationJournalTest` with eight focused cases:
+  - reverse-order restoration of multiple state fields;
+  - restoration remains registered when forward mutation changes state and throws;
+  - close rolls back uncommitted state;
+  - commit prevents close from undoing accepted local state;
+  - every restoration is attempted after an earlier restoration fails;
+  - rollback failure is sticky and cannot be committed/retried as clean;
+  - wrong-thread access is rejected;
+  - invalid journal entries are rejected before mutation.
+- This is not an SPD snapshot or production executor. No Hero/Char/Level/Mob source is touched, no
+  mutation caller is wired, NativeMoveStepPreflight remains read-only, commitMove remains default-null,
+  and no event/sequence/recipient delivery or ACTION/MOVE enablement is added.
+- Exact-head CI pending.
