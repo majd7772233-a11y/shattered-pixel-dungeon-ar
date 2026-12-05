@@ -1305,3 +1305,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   before-image is restored before awaitRenderCompletion reports the error.
 - Commands without continuations retain their prior fail-closed behavior. No Native MOVE caller,
   live SPD before-image, event/sequence commit or recipient delivery is introduced.
+
+
+### Batch 11-B compile follow-up
+
+- Restored markActorContinuationReady() after execute(); it records the first handoff failure,
+  marks the optional owner-thread continuation ready, and notifies the Actor thread.
+- The prior code commit did not compile because the replacement range removed this helper. The new
+  exact-head CI must compile Core and run the three journal rollback regressions before acceptance.
+- Removed a duplicate Javadoc marker introduced at the await/health-check boundary.

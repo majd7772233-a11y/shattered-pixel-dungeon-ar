@@ -1,3 +1,19 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (CONTINUATION FAILURE-PATH COMPILE FIX)
+
+- Parent: `02f299c2ff72e6f479c49d68fc9d283f2fcc5c3f`.
+- Exact-head run [47538254434](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47538254434)
+  failed at `:core:compileJava`: three unresolved markActorContinuationReady(Command, Throwable)
+  references. The new tests did not run.
+- Cause: replacing the complete execute() block also removed the helper that had been inserted
+  immediately before dispatchCancellation(). The next commit restores it after execute() and removes
+  the duplicated Javadoc marker.
+- Failure-path design remains: Render dispatch rejection, Render callback failure and context
+  invalidation must reach the exact owner Actor-thread continuation; only after it returns may the
+  reservation release. Three journal rollback tests are present but still await compilation/testing.
+- No production MOVE caller or playable Native movement is enabled. WebGPT remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (ACTOR CONTINUATION FAILURE-PATH ROLLBACK)
 
 - Parent: `f02d8e4bad8beff75d714ee4c020cc665388e6e4`. The ordinary two-stage Render-to-Actor handoff passed exact-head CI run

@@ -1283,3 +1283,12 @@ fail-closed behavior.
 Three regressions register a real NativeMoveMutationJournal, mutate an AtomicInteger on the Actor
 thread, and force dispatcher rejection, Render callback failure, or context invalidation. Each proves
 rollback completes before awaitRenderCompletion reports the terminal/context failure.
+
+
+### Batch 11-B compile follow-up
+
+The first failure-path rollback commit exposed a missing helper after the complete execute() method
+was replaced: markActorContinuationReady() had been inserted before dispatchCancellation(), then
+was removed with the old execute-to-dispatchCancellation range. The helper is now placed after
+execute() and before dispatchCancellation(), where both execute and render callback paths can call it.
+No behavioral contract is changed by this compile correction.

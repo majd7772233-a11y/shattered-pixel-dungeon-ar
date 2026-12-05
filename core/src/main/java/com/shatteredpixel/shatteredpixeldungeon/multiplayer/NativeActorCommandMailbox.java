@@ -259,7 +259,6 @@ public final class NativeActorCommandMailbox {
     }
 
     /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
-    /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
     public boolean hasPendingForActor(RemoteHero actor) {
         synchronized (actorThread) {
             synchronized (this) {
@@ -396,6 +395,19 @@ public final class NativeActorCommandMailbox {
             });
         } catch (Throwable dispatchFailure) {
             failTerminal(command, dispatchFailure);
+        }
+    }
+
+    private void markActorContinuationReady(Command<?> command, Throwable failure) {
+        synchronized (actorThread) {
+            synchronized (this) {
+                if (inFlight.get(command.actor) != command) return;
+                if (failure != null && command.actorContinuationFailure == null) {
+                    command.actorContinuationFailure = failure;
+                }
+                command.renderCompletionFinished = true;
+            }
+            actorThread.notifyAll();
         }
     }
 
