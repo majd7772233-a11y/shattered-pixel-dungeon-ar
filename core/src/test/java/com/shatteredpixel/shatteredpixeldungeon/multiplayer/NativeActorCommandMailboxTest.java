@@ -338,6 +338,64 @@ public class NativeActorCommandMailboxTest {
         }
     }
     @Test
+    public void terminalFailureSkipsAlreadyQueuedCompletionCallbacks() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero firstActor = new RemoteHero();
+            RemoteHero secondActor = new RemoteHero();
+            AtomicBoolean secondCompletionCalled = new AtomicBoolean(false);
+            AtomicReference<Throwable> secondWaitFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(firstActor, () -> "first",
+                    (value, failure) -> {
+                        throw new IllegalStateException("first-render-callback-failed");
+                    }));
+            Assert.assertTrue(mailbox.submit(secondActor, () -> "second",
+                    (value, failure) -> secondCompletionCalled.set(true)));
+
+            actorThread.run(() -> {
+                Assert.assertTrue(mailbox.runForActor(firstActor));
+                Assert.assertTrue(mailbox.runForActor(secondActor));
+            });
+            Assert.assertEquals(2, mailbox.inFlightCount());
+            Assert.assertEquals(2, renderDispatcher.size());
+
+            // The first callback fails and puts the entire mailbox into terminal state.
+            renderDispatcher.runNext();
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(1, mailbox.inFlightCount());
+
+            // The second callback was already queued, but must not perform its completion
+            // after the mailbox has become terminal.
+            renderDispatcher.runNext();
+            Assert.assertFalse("No queued completion may commit after terminal failure",
+                    secondCompletionCalled.get());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+
+            actorThread.run(() -> {
+                try {
+                    mailbox.awaitRenderCompletion(secondActor);
+                    Assert.fail("A previously queued command must observe terminal failure");
+                } catch (IllegalStateException terminal) {
+                    secondWaitFailure.set(terminal);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    Assert.fail("No wait should remain after queued callback cleanup");
+                }
+            });
+            Assert.assertNotNull(secondWaitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE",
+                    secondWaitFailure.get().getMessage());
+            Assert.assertEquals("first-render-callback-failed",
+                    secondWaitFailure.get().getCause().getMessage());
+            Assert.assertFalse(mailbox.submit(new RemoteHero(), () -> "retry",
+                    (value, failure) -> Assert.fail("Terminal mailbox must reject new commands")));
+        }
+    }
+
+    @Test
     public void runForActorRejectsCallsFromNonOwnerThreads() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {

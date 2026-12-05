@@ -1,3 +1,14 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 FOLLOW-UP: SUPPRESS QUEUED COMPLETIONS AFTER TERMINAL FAILURE)
+
+- Parent: df111685b2be3fbe70b6790e3f5a7771889cbc13 on multiplayer-framework-core-14118577486727081892. Part 2 terminal failure state and failure propagation are in place.
+- Follow-up hardening: before a queued render completion invokes its callback, it checks whether an earlier callback has already put the mailbox into terminal failure. If so, it skips the callback body and releases only that queued command's in-flight reservation.
+- New regression terminalFailureSkipsAlreadyQueuedCompletionCallbacks queues two completions, forces the first callback to fail, and verifies the second callback cannot execute after terminal failure and its waiter observes the original failure.
+- NativeActorCommandMailboxTest declares nine tests. Exact-head CI for this follow-up is pending.
+- No Actor.process/GameScene integration yet; scheduler stop-on-terminal failure is next. No movement, rollback, event/sequence, recipient delivery or ACTION/MOVE enablement.
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 MAILBOX TERMINAL FAILURE SEMANTICS)
 
 - Branch: multiplayer-framework-core-14118577486727081892; parent checkpoint: 584d1859662a25fc5b23439ad9748ac93e2118cb. Part 1's conditional awaitRenderCompletion primitive is complete and passed exact-head CI run 47525041065 at f06d015f982da399fe994849c9498315611b29fa.

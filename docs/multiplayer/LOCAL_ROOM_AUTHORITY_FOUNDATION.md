@@ -972,3 +972,10 @@ Regression coverage:
 - Existing operation-failure delivery remains non-terminal when the completion callback successfully handles the failure.
 
 Scope: part 2 makes mailbox completion fail closed. It is not yet wired into Actor.process() or GameScene. The next integration must deliberately handle the terminal exception by stopping the Actor scheduler rather than allowing normal turns to proceed. No Native MOVE, rollback journal, event/sequence commit, recipient delivery or ACTION/MOVE enablement is introduced.
+
+
+### Part 2 follow-up - suppress completion callbacks queued before terminal failure
+
+The render dispatcher is the serialized game/render thread. Each queued command completion now checks the retained terminal-failure state immediately before invoking its completion callback. If an earlier callback has already failed, later callbacks that were queued before that failure are skipped and their in-flight reservations are released; they cannot continue mutating room state after the mailbox has failed closed.
+
+NativeActorCommandMailboxTest adds terminalFailureSkipsAlreadyQueuedCompletionCallbacks. It queues two actor completions, forces the first to throw, then proves the second callback body is never invoked, its reservation is released, its waiter observes the original terminal cause, and new commands remain rejected.

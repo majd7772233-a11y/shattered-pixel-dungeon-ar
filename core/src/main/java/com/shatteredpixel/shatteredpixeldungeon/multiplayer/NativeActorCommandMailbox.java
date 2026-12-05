@@ -215,6 +215,13 @@ public final class NativeActorCommandMailbox {
         final Throwable completedFailure = failure;
         try {
             renderThreadDispatcher.execute(() -> {
+                // Render dispatch is serialized on the game thread. A different command
+                // may have failed before this queued callback begins; never commit after
+                // the mailbox entered its terminal failure state.
+                if (hasTerminalFailure()) {
+                    releaseInFlight(command);
+                    return;
+                }
                 try {
                     command.completion.accept(completedResult, completedFailure);
                 } catch (Throwable callbackFailure) {
@@ -239,6 +246,14 @@ public final class NativeActorCommandMailbox {
             });
         } catch (Throwable dispatchFailure) {
             failTerminal(null, dispatchFailure);
+        }
+    }
+
+    private boolean hasTerminalFailure() {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return terminalFailure != null;
+            }
         }
     }
 

@@ -1054,3 +1054,10 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Existing operationFailureIsReturnedToCompletionWithoutEscapingActorThread remains deliberately non-terminal when the completion callback handles the operation error and returns normally; transaction rollback/acceptance is a later layer.
 - Verification for this exact commit: pending exact-head GitHub Actions. Do not claim success before :core:compileTestJava, :core:test, :core:headlessTest and :android:assembleDebug pass.
 - Scope: mailbox failure semantics only; no Actor.process/GameScene integration, Native move or scheduler mutation, rollback, event/sequence commit, recipient delivery or ACTION/MOVE enablement.
+
+
+### Part 2 follow-up regression: suppress already-queued completions
+
+- Added terminalFailureSkipsAlreadyQueuedCompletionCallbacks. It verifies a callback queued behind a failing completion is skipped after terminal failure, its in-flight slot is released, and its waiter observes the original terminal cause.
+- NativeActorCommandMailboxTest now declares nine tests.
+- This exact follow-up SHA's GitHub Actions result is pending; see the next checkpoint.
