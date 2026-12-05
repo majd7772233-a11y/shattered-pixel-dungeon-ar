@@ -293,7 +293,8 @@ public class NativeActorCommandMailboxTest {
             }));
             startScheduler.countDown();
 
-            Assert.assertTrue("Actor.process must reach the exact RemoteHero mailbox turn",
+            Assert.assertTrue("Actor.process must reach the exact RemoteHero mailbox turn; thread failure: "
+                            + threadFailure.get(),
                     operationRan.await(2, TimeUnit.SECONDS));
             Assert.assertSame(scheduler, operationThread.get());
             Assert.assertEquals(startingCooldown + Actor.TICK, cooldownAtOperation.get(), 0.0001f);
@@ -359,7 +360,8 @@ public class NativeActorCommandMailboxTest {
             }, (value, failure) -> Assert.fail("Rejected render dispatcher cannot complete")));
             startScheduler.countDown();
 
-            Assert.assertTrue(operationRan.await(2, TimeUnit.SECONDS));
+            Assert.assertTrue("Actor scheduler must run the command; thread failure: " + threadFailure.get(),
+                    operationRan.await(2, TimeUnit.SECONDS));
             scheduler.join(2000);
 
             Assert.assertFalse("Terminal mailbox failure must stop Actor.process", scheduler.isAlive());

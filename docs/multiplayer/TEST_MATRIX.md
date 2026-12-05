@@ -1156,3 +1156,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   invalidation has won the lock; an already-admitted operation remains in-flight and its stale
   render callback is discarded.
 - Existing stale-context regressions cover pending-command suppression and old callback rejection.
+
+
+### Part 3 headless Actor.process test support
+
+- Made Actor.process scene-switch preflight null-safe when no Game.instance exists in isolated
+  Core tests. Runtime GameScene scheduling still uses Game.switchingScene() whenever the game
+  singleton is present.
+- Added thread-failure details to the two Actor.process integration-test wait assertions for
+  actionable diagnostics if scheduler startup regresses.

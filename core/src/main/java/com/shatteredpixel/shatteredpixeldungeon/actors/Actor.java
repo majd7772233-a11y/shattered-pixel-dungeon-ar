@@ -396,7 +396,8 @@ public abstract class Actor implements Bundlable {
                 }
 
                 if (keepActorThreadAlive && awaitingNativeCommandCompletion == null
-                        && !completedMailboxTurn && !interrupted && !Game.switchingScene()) {
+                        && !completedMailboxTurn && !interrupted
+                        && (Game.instance == null || !Game.switchingScene())) {
                     current = null;
                     float earliest = Float.MAX_VALUE;
                     synchronized (Actor.class) {

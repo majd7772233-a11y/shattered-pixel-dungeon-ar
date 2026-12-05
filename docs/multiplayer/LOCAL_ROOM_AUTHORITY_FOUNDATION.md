@@ -1099,3 +1099,12 @@ the completion lock. This gives scene/session teardown a defined ordering: a sta
 rejected before it is admitted, or it was already admitted as in-flight and may finish its Native
 operation while its render callback is suppressed by the lifecycle guard. This closes the gap
 between the earlier context preflight and the actual pending-to-inFlight transition.
+
+
+### Part 3 headless scheduler-test compatibility
+
+Actor.process now treats a missing Game singleton as "not currently switching scenes" for its
+scene-switch preflight. This is only relevant to isolated/headless Core tests; in the running game
+Game.instance is present and the existing Game.switchingScene() guard remains authoritative.
+This allows the production scheduler loop itself to be exercised in a plain JVM without
+constructing a full LibGDX application.
