@@ -18,6 +18,8 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Fire;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.ToxicGas;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.GreaterHaste;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Vertigo;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Amok;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.SnipersMark;
 import com.shatteredpixel.shatteredpixeldungeon.ui.ActionIndicator;
@@ -35,6 +37,7 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.MonkEnergy;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Poison;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroClass;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroSubClass;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Talent;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
@@ -149,6 +152,37 @@ public class NativeCombatRuntimeIntegrationTest {
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_ROOTED,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
     }
+    @Test
+    public void nativeMovePreflightRejectsUnjournaledMovementModifiers() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.ROGUE;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+
+        Buff.affect(remote, Vertigo.class);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_VERTIGO_ACTIVE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+        remote.remove(Vertigo.class);
+
+        GreaterHaste haste = Buff.affect(remote, GreaterHaste.class);
+        haste.set(2);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_GREATER_HASTE_ACTIVE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+        haste.detach();
+
+        remote.subClass = HeroSubClass.FREERUNNER;
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_FREERUNNER_MOVEMENT_EFFECT,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        remote.subClass = HeroSubClass.NONE;
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+
     @Test
     public void nativeMovePreflightRejectsUnsupportedTerrainAndTrapCells() {
         RemoteHero remote = new RemoteHero();

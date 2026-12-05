@@ -1,0 +1,239 @@
+package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
+
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
+import com.watabou.noosa.Game;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
+
+/**
+ * Serializes remote-hero commands at that hero's real Actor scheduler turn.
+ *
+ * <p>Submission is thread-safe and wakes the Actor thread. A command is only removed and
+ * executed when Actor.process selects its target RemoteHero. Its result is then dispatched
+ * to the render thread. The Actor thread can yield after the command so room state/event
+ * validation completes before the scheduler is allowed to continue.</p>
+ *
+ * <p>This class does not implement movement, spend actor time, or commit room state. The
+ * submitted operation owns its Native mutations and must return a result suitable for
+ * render-thread validation.</p>
+ */
+public final class NativeActorCommandMailbox {
+
+    public static final int DEFAULT_MAX_OUTSTANDING = 32;
+
+    private final Thread actorThread;
+    private final Executor renderThreadDispatcher;
+    private final int maxOutstanding;
+
+    private final Map<RemoteHero, Command<?>> pending = new IdentityHashMap<>();
+    private final Map<RemoteHero, Command<?>> inFlight = new IdentityHashMap<>();
+    private boolean closed;
+
+    public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher) {
+        this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING);
+    }
+
+    public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher,
+                                     int maxOutstanding) {
+        if (actorThread == null || renderThreadDispatcher == null || maxOutstanding < 1) {
+            throw new IllegalArgumentException("INVALID_ACTOR_COMMAND_MAILBOX_CONFIGURATION");
+        }
+        this.actorThread = actorThread;
+        this.renderThreadDispatcher = renderThreadDispatcher;
+        this.maxOutstanding = maxOutstanding;
+    }
+
+    /**
+     * Queue one command for a RemoteHero. At most one command per hero may be pending or
+     * awaiting its render-thread completion callback.
+     *
+     * @return false when the actor thread is unavailable, the mailbox is closed/full, or
+     *         the hero already has a pending/in-flight command
+     */
+    public <T> boolean submit(RemoteHero actor, Callable<T> operation,
+                              BiConsumer<? super T, ? super Throwable> completion) {
+        if (actor == null || operation == null || completion == null) return false;
+
+        // Actor.process waits on this same monitor. Enqueue + notify under the monitor
+        // prevents a command wakeup from being lost immediately before wait().
+        synchronized (actorThread) {
+            if (closed || !actorThread.isAlive()) return false;
+            synchronized (this) {
+                if (closed || pending.size() + inFlight.size() >= maxOutstanding
+                        || pending.containsKey(actor) || inFlight.containsKey(actor)) {
+                    return false;
+                }
+                pending.put(actor, new Command<>(actor, operation, completion));
+            }
+            actorThread.notifyAll();
+            return true;
+        }
+    }
+
+    /**
+     * Runs the pending command only when called by the owner Actor thread for the exact
+     * RemoteHero selected by the SPD scheduler.
+     *
+     * @return true when a command was consumed and dispatched
+     */
+    public boolean runForActor(RemoteHero actor) {
+        if (Thread.currentThread() != actorThread) {
+            throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
+        }
+        if (actor == null) return false;
+
+        final Command<?> command;
+        synchronized (actorThread) {
+            synchronized (this) {
+                command = pending.remove(actor);
+                if (command != null) inFlight.put(actor, command);
+            }
+        }
+        if (command == null) return false;
+
+        execute(command);
+        return true;
+    }
+
+    /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
+    public boolean hasPendingForActor(RemoteHero actor) {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return !closed && pending.containsKey(actor);
+            }
+        }
+    }
+
+    public int pendingCount() {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return pending.size();
+            }
+        }
+    }
+
+    public int inFlightCount() {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return inFlight.size();
+            }
+        }
+    }
+
+    public boolean isClosed() {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return closed;
+            }
+        }
+    }
+
+    /**
+     * Rejects future submissions and returns every not-yet-started command as cancelled on
+     * the render dispatcher. A command already running is allowed to finish and hand off
+     * its result; callers must still guard scene/session identity in that completion.
+     */
+    public void close() {
+        List<Command<?>> cancelled;
+        synchronized (actorThread) {
+            synchronized (this) {
+                if (closed) return;
+                closed = true;
+                cancelled = new ArrayList<>(pending.values());
+                pending.clear();
+            }
+            actorThread.notifyAll();
+        }
+
+        CancellationException cancellation =
+                new CancellationException("NATIVE_ACTOR_COMMAND_MAILBOX_CLOSED");
+        for (Command<?> command : cancelled) {
+            dispatchCancellation(command, cancellation);
+        }
+    }
+
+    private <T> void execute(Command<T> command) {
+        T result = null;
+        Throwable failure = null;
+        try {
+            result = command.operation.call();
+        } catch (Throwable commandFailure) {
+            failure = commandFailure;
+        }
+
+        final T completedResult = result;
+        final Throwable completedFailure = failure;
+        dispatch(() -> {
+            try {
+                command.completion.accept(completedResult, completedFailure);
+            } catch (RuntimeException | Error callbackFailure) {
+                Game.reportException(callbackFailure);
+            } finally {
+                releaseInFlight(command);
+            }
+        }, () -> releaseInFlight(command));
+    }
+
+    private void dispatchCancellation(Command<?> command, Throwable cancellation) {
+        dispatch(() -> {
+            try {
+                command.completeCancellation(cancellation);
+            } catch (RuntimeException | Error callbackFailure) {
+                Game.reportException(callbackFailure);
+            }
+        }, null);
+    }
+
+    private void dispatch(Runnable callback, Runnable onDispatchFailure) {
+        try {
+            renderThreadDispatcher.execute(callback);
+        } catch (RuntimeException | Error dispatchFailure) {
+            if (onDispatchFailure != null) {
+                try {
+                    onDispatchFailure.run();
+                } catch (RuntimeException | Error cleanupFailure) {
+                    dispatchFailure.addSuppressed(cleanupFailure);
+                }
+            }
+            Game.reportException(dispatchFailure);
+        }
+    }
+
+    private void releaseInFlight(Command<?> command) {
+        synchronized (actorThread) {
+            boolean released = false;
+            synchronized (this) {
+                if (inFlight.get(command.actor) == command) {
+                    inFlight.remove(command.actor);
+                    released = true;
+                }
+            }
+            if (released) actorThread.notifyAll();
+        }
+    }
+
+    private static final class Command<T> {
+        final RemoteHero actor;
+        final Callable<T> operation;
+        final BiConsumer<? super T, ? super Throwable> completion;
+
+        Command(RemoteHero actor, Callable<T> operation,
+                BiConsumer<? super T, ? super Throwable> completion) {
+            this.actor = actor;
+            this.operation = operation;
+            this.completion = completion;
+        }
+
+        @SuppressWarnings("unchecked")
+        void completeCancellation(Throwable cancellation) {
+            completion.accept(null, cancellation);
+        }
+    }
+}

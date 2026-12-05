@@ -1,7 +1,19 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (BATCH 10 MOVEMENT-MODIFIER PREFLIGHT FENCE; NO EXECUTOR)
+
+- WebGPT task token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923 / task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
+- Repository D:MyAppsshattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892; parent HEAD bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445. No push, PR, merge, deploy or main-branch operation.
+- Batch 10 narrows NativeMoveStepPreflight before any future mutation: reject Vertigo (the legacy Char.move path may redirect the intended cell), GreaterHaste (Hero.getCloser consumes a charge), and FREERUNNER subclass (Hero.getCloser grants Momentum). These actor-state mutations are not covered by a rollback journal.
+- NativeCombatRuntimeIntegrationTest adds nativeMovePreflightRejectsUnjournaledMovementModifiers. It checks each rejection and confirms a neutral RemoteHero returns to Rejection.NONE after removing the unsupported modifiers.
+- Focused command (preflight + actor-owned FOV): BUILD SUCCESSFUL; 6 tests / 0 failures / 0 errors / 0 skipped. Full NativeCombatRuntimeIntegrationTest class: BUILD SUCCESSFUL; 105 tests / 0 failures / 0 errors / 0 skipped. This is one JUnit class, not the full Core suite.
+- This remains a read-only admission guard. No Char.move/occupyCell, Hero.getCloser, scheduler spend, rollback, event creation, sequence commit, delivery or action-handler wiring was added. RemoteHero.act remains passive; LocalRoomAuthority still rejects raw ACTION; LAN Start/gameplay stays disabled.
+- Actor-specific scheduler cost, full buff/item effects, Sprite/scene effects, mutation capture/restore, server-authored PLAYER_MOVED/EVENT_BATCH creation and all-recipient room delivery remain open. Next safe increment is to specify/test a bounded mutation journal and prove rollback of every admitted mutation before writing an executor.
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and unstaged.
+
+---
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-04 (BATCH 9 ACTOR-OWNED FOV + FAIL-CLOSED MOVE PREFLIGHT; NO MOVE EXECUTOR)
 
 - WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923, task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.
-- Repository D:\MyApps\shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e. Changes are local only; no push, PR, merge, deploy or main operation.
+- Repository D:\MyApps\shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only); no push, PR, merge, deploy or main operation.
 - RemoteHero.refreshNativeFieldOfView() now recalculates the actor's FOV into its own Char.fieldOfView array. It does not call Hero.act(), Dungeon.observe(), UI updates or write Level.heroFOV. It must be called on the game/render thread and after verifying the RemoteHero belongs to the active level/session.
 - EyeOfNewt.visionRangeMultiplier(Hero) calculates the trinket modifier from the supplied Hero's own belongings. Level.updateFieldOfView uses this actor overload for Hero instances; local Hero behavior remains covered. MindVision and heroMindFov branches remain explicitly local-Hero-only; Item.buffedLvl still has existing Dungeon.hero-based Degrade semantics.
 - NativeMoveStepPreflight is a read-only, fail-closed preflight. It requires active Dungeon.level, registered/live/unrooted/unparalyzed RemoteHero, source and target on EMPTY/EMPTY_SP floor, adjacent visible target, no other Char, trap, plant, heap or active Blob at the target. It refreshes the actor-owned FOV before accepting. It does not call Char.move, change position, spend scheduler time, press a cell, create events, advance sequence or perform rollback.
@@ -1006,3 +1018,12 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Batch 4 remains OPEN and LAN Start stays disabled. Authenticated Native guest-action commit, committed ordered EVENT_BATCH generation/delivery, snapshot restore and RemoteHero convergence, publisher handoff/continuity, and in-match leave/disconnect remain unresolved. Batch 5 (Bluetooth) has not started.
 - Do not edit or stage docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md or server/.wrangler/. No push, PR, merge, deploy, or branch switch.
 - WebGPT token d32bbabf-cc5f-4ae0-99e7-bfca30f23c13 must remain RUNNING/open. Do not submit or close it.
+
+### Batch 10 scheduler-concurrency audit (2026-12-05; source audit, no code change)
+
+- GameScene.update runs the Render Thread and creates/notifies a separate "SHPD Actor Thread" that calls Actor.process().
+- Actor.process chooses current under synchronized(Actor.class), then invokes acting.act() outside that monitor. Actor.now is a shared static clock and the actor's private time/cooldowns are read/written by the scheduler.
+- LocalRoomAuthority.handle requires NativeRoomAuthorityPort.isOnGameThread(), which is the render thread. A future synchronous commitMove implementation would therefore mutate RemoteHero on the render thread while Actor.process may be active on the actor thread.
+- Actor.processing() only reports current != null. GameScene.waitForActorThread() is a bounded wait followed by the same observation; it does not retain a scheduler reservation, and GameScene.update can notify the actor thread again. Neither API is a lease that prevents the next turn.
+- Hero.getCloser's speed path is not a pure calculation: Hero.speed() calls HeroSprite.sprint(), and Hero.spend() applies Slow/Chill/Speed time scaling. The action also interacts with actor-relative cooldown and global Actor.now.
+- Do not mutate RemoteHero position, Sprite, Buff membership or scheduler time from the render thread until an explicit actor-thread mailbox/lease (or equivalent scheduler boundary) is implemented and tested. A proper future flow must hand the completed Native result back to the render thread for room state/event commit and delivery.

@@ -489,7 +489,7 @@ Batch 8 starts from 4d742cb147920a89a3c325f8951ebba53430e3c9; implementation/tes
 Final combined focused Gradle run: BUILD SUCCESSFUL in 53s; NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest 19/19, zero failures/errors/skips. This validates the synthetic output contract and the existing gameplay rejection guard only. No full suite, Android APK, Worker, device, two-peer LAN or exact-head CI result is claimed.
 ## Batch 9 - Actor-owned FOV and fail-closed Native MOVE preflight (2026-12-04)
 
-Batch 9 starts from 03bdd47bb6dc668618767e441f8c171227448f3e. It adds actor-identity prerequisites only; no native movement is executed.
+Batch 9 starts from 03bdd47bb6dc668618767e441f8c171227448f3e; implementation/test/docs commit bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only). It adds actor-identity prerequisites only; no native movement is executed.
 
 | Source path | Current behavior / limitation |
 |---|---|
@@ -500,3 +500,24 @@ Batch 9 starts from 03bdd47bb6dc668618767e441f8c171227448f3e. It adds actor-iden
 | core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Four new preflight regressions and one actor-owned FOV regression. Focused selection passes 5/5; full class passes 104/104, 0 failures/errors/skips. |
 
 This does not invoke Char.move(), occupyCell(), Hero.getCloser(), Actor.spend() or any scheduler tick. It does not capture rollback, create a server-authoritative sequence/event or deliver messages. No ACTION handler invokes this preflight. Full-Core, Android APK, Worker, emulator/device, LAN peer and exact-head CI were not run for Batch 9.
+## Batch 10 - Native MOVE actor-effect preflight fence (2026-12-05; no executor)
+
+Parent code HEAD: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445. This slice adds no action executor.
+
+| Source path | Current behavior / limitation |
+|---|---|
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveStepPreflight.java | Additionally rejects Vertigo, GreaterHaste and FREERUNNER because the original Native movement path redirects the target, consumes a buff charge or gains Momentum. These effects are not journaled yet. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Adds nativeMovePreflightRejectsUnjournaledMovementModifiers; tests all three rejections and the neutral state returning to NONE. |
+
+Verification: focused preflight/FOV selection 6/6; full NativeCombatRuntimeIntegrationTest class 105/105, zero failures/errors/skips. The preflight remains read-only and is not called by LocalRoomAuthority or SPDNativeRoomAuthorityPort. No scheduler, occupancy, rollback, event producer or recipient delivery is implemented.
+
+## Batch 10 scheduler concurrency boundary audit (2026-12-05; no implementation)
+
+| Source path | Verified behavior / integration constraint |
+|---|---|
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/Actor.java | Actor.process selects under synchronized(Actor.class), then calls acting.act() outside the monitor. Actor.now is global and actor times/cooldowns are mutable scheduler state. Actor.processing() is only a current-actor observation. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/scenes/GameScene.java | GameScene.update runs on the Render Thread and creates/notifies the dedicated SHPD Actor Thread. waitForActorThread() is only a bounded wait followed by Actor.processing(); it does not retain a scheduler reservation. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/LocalRoomAuthority.java | handle() requires NativeRoomAuthorityPort.isOnGameThread(), binding room command handling to the Render Thread. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/Hero.java | Hero.speed() updates HeroSprite sprint presentation; Hero.spend() delegates to Char time scaling for Slow/Chill/Speed. Do not treat speed/cost calculation as a pure read on another thread. |
+
+This source audit did not change these files and adds no runtime test claim. A future Native MOVE must execute its actor mutation at a serialized actor-thread mailbox/lease boundary, then return an immutable outcome to the Render Thread for world identity validation, sequence/event commit and recipient delivery. Neither Actor.processing() nor waitForActorThread() alone is sufficient.

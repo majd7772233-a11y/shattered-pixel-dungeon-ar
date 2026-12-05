@@ -269,7 +269,7 @@ Do not infer rollback safety from Commit validation. Before a production overrid
 
 ### 2.8 Actor-owned RemoteHero FOV and fail-closed MOVE preflight (2026-12-04; no execution)
 
-Batch 9 introduces two Native preconditions without enabling gameplay:
+Batch 9 implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only). It introduces two Native preconditions without enabling gameplay:
 
 - RemoteHero.refreshNativeFieldOfView() recalculates the remote actor's own Char.fieldOfView array through Level.updateFieldOfView(this, fieldOfView). It does not alias Level.heroFOV, call Hero.act(), invoke Dungeon.observe() or mutate discovery/UI state. It must be invoked on the game/render thread after the caller verifies that this RemoteHero is authenticated and bound to the active level.
 - EyeOfNewt.visionRangeMultiplier(Hero) resolves the trinket from the supplied Hero's belongings. Level.updateFieldOfView passes the Hero being evaluated, preventing a RemoteHero from borrowing the host's Eye of Newt range.
@@ -282,6 +282,18 @@ Remaining FOV boundaries: Level's MindVision/heroMindFov handling is still exact
 
 Keep RemoteHero.act() passive, raw ACTION rejected and LAN Start/gameplay disabled. Before any movement execution, implement Native scheduler timing, actor-scoped movement/occupancy effects, complete rollback, event/sequence commit and recipient-bound delivery to every peer.
 
+### 2.9 Native MOVE actor movement-modifier preflight fence (2026-12-05; no execution)
+
+Batch 10 tightens the read-only admission decision. A plain-floor destination alone is not enough: the existing Native Hero movement path has actor-state effects that the first transaction journal does not capture.
+
+- Vertigo is rejected as ACTOR_VERTIGO_ACTIVE: the legacy Char.move() branch can replace the requested adjacent destination with a random neighbor.
+- GreaterHaste is rejected as ACTOR_GREATER_HASTE_ACTIVE: Hero.getCloser() consumes one charge through spendMove().
+- HeroSubClass.FREERUNNER is rejected as ACTOR_FREERUNNER_MOVEMENT_EFFECT: Hero.getCloser() creates/updates the Hero's Momentum buff.
+- The new integration test checks all three explicit rejections, removes the modifiers, then verifies that the otherwise-valid plain-floor step returns NONE.
+
+Verification: focused preflight/FOV selection 6/6; the full NativeCombatRuntimeIntegrationTest class 105/105; zero failures, errors or skipped tests. Exact commands are in TEST_MATRIX.md.
+
+These are preflight-only fences, not implemented Native movement semantics. No journal, actor cooldown update, cell occupancy, Sprite movement, event creation, sequence advance or room delivery is performed. ACTION remains excluded; keep RemoteHero.act() passive and LAN Start/gameplay disabled until rollback and the full event/delivery transaction are proven.
 ## 3. Existing EVENT_BATCH consumer contract
 
 `MessageRouter.handleEventBatchMessage()` already provides the client-side ordered application boundary:
@@ -416,3 +428,15 @@ Current verification: LocalRoomAuthorityTest 19/19 (0 failures/errors/skips), in
 - `MultiplayerActionDispatcher.java`: reads `Dungeon.hero` instead of an explicit acting-hero context and rejects uncommitted local LAN actions.
 - `MessageRouter.java`: validated contiguous EVENT_BATCH consumer; no local authority batch producer exists yet.
 - `LocalRoomAuthorityTest.authenticatedMemberCannotSubmitLegacyGameplayOrAuthorityDeliveryFrames`: regression proving gameplay output/legacy commands remain rejected before a Native commit implementation exists.
+
+### 2.10 Actor scheduler concurrency boundary (2026-12-05; source audit, no executor)
+
+The Native MOVE executor has an additional threading prerequisite beyond render-thread validation:
+
+- GameScene.update runs on the Render Thread, creates a separate "SHPD Actor Thread", and notifies that thread to continue Actor.process().
+- Actor.process selects its current Actor under synchronized(Actor.class), but calls acting.act() after leaving that monitor. Actor.now is global, and actor times/cooldowns are mutable scheduler state.
+- LocalRoomAuthority.handle requires the Native port's game-thread check. A synchronous commitMove() would therefore execute on the Render Thread while the Actor Thread may be in (or about to enter) another actor turn.
+- Actor.processing() only observes whether the volatile current actor is non-null; it does not reserve the scheduler or prevent a new act() call after a check. GameScene.waitForActorThread() is only a bounded wait followed by the same check; it does not hold a reservation and GameScene.update can notify the actor thread again.
+- Hero.speed() has a presentation side effect through HeroSprite.sprint(), while Hero.spend() applies actor Buff scaling. Directly invoking these on the Render Thread is not a safe substitute for a Native actor turn.
+
+Before a mutation journal or executor is added, implement a real actor-thread mailbox/lease or equivalent scheduler boundary, and test that no Actor.act() overlaps a requested Native MOVE. Return the actor-thread result to the Render Thread before validating WorldState, advancing the room sequence, constructing the one-event PLAYER_MOVED receipt/batch and delivering it to recipients. Do not rely on Actor.processing() as a concurrency lock.

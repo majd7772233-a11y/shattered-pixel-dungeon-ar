@@ -900,6 +900,8 @@ Focused verification: NativeMoveTransactionTest 11/11 and LocalRoomAuthorityTest
 
 ## 12. Addendum - 2026-12-04 - actor-owned FOV and read-only MOVE preflight (no executor)
 
+Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only).
+
 RemoteHero now has refreshNativeFieldOfView(), which invokes the real Level.updateFieldOfView() using a dedicated Char.fieldOfView buffer. It does not call Hero.act(), observe the local hero, or mutate Level.heroFOV. The caller must run on the game/render thread and must already have authenticated and bound the RemoteHero to the active Native level.
 
 Level.updateFieldOfView now asks EyeOfNewt.visionRangeMultiplier(Hero) for Hero vision. The overload resolves the trinket from the passed Hero's own belongings, avoiding host inventory leakage into remote FOV. MindVision/heroMindFov remain local-Hero-only, and Item.buffedLvl still contains the original Dungeon.hero-based Degrade behavior.
@@ -907,3 +909,40 @@ Level.updateFieldOfView now asks EyeOfNewt.visionRangeMultiplier(Hero) for Hero 
 NativeMoveStepPreflight is a pure read-only precondition check for a single adjacent visible EMPTY/EMPTY_SP floor cell from plain floor to plain floor. It denies unsupported actor state, non-adjacency, unsupported terrain, unseen/occupied cells, traps, plants, heaps and active Blob effects. It does not invoke the Native move or occupancy pipeline, spend scheduler time, mutate position/world, capture rollback, advance sequence or construct event output. It is not yet called by LocalRoomAuthority or SPDNativeRoomAuthorityPort.
 
 Verification: focused preflight/FOV tests 5/5; full NativeCombatRuntimeIntegrationTest class 104/104, zero failures/errors/skips. This is not movement acceptance. Raw ACTION and LAN Start/gameplay remain disabled pending actor-scoped Native execution, complete mutation journal/rollback, event/sequence commit and recipient-bound delivery.
+
+## 13. Addendum - 2026-12-05 - reject unjournaled Native movement modifiers (no executor)
+
+Batch 10 extends NativeMoveStepPreflight with three actor-state fences:
+
+- ACTOR_VERTIGO_ACTIVE: the Native Char.move() path can redirect the intended step to a randomized neighbor.
+- ACTOR_GREATER_HASTE_ACTIVE: the Native Hero.getCloser() path consumes one GreaterHaste charge using spendMove().
+- ACTOR_FREERUNNER_MOVEMENT_EFFECT: the Native Hero.getCloser() path grants/updates Momentum for the Freerunner subclass.
+
+The first rollback journal does not yet capture/restore those mutations. Rejecting the state is therefore safer than permitting a transaction whose expected position, buff inventory or buff value could diverge. The regression nativeMovePreflightRejectsUnjournaledMovementModifiers checks each rejection and confirms an otherwise valid actor is accepted after all three modifiers are removed.
+
+Verification: focused preflight/FOV test selection 6/6; full NativeCombatRuntimeIntegrationTest class 105/105, zero failures/errors/skips. This is not the complete Core suite and does not claim movement acceptance.
+
+No Native executor, scheduler spend, Char.move(), Level.occupyCell(), rollback, event/sequence producer or recipient delivery was added. SPDNativeRoomAuthorityPort still inherits commitMove()'s fail-closed null default and raw ACTION remains rejected.
+
+## 14. Addendum - 2026-12-05 - Actor scheduler and render-thread boundary (source audit; no executor)
+
+GameScene.update runs on the Render Thread and starts/notifies a separate SHPD Actor Thread that calls Actor.process(). Actor.process picks current under synchronized(Actor.class) and then runs acting.act() outside that monitor. The scheduler's now is global and Actor time/cooldowns are mutable.
+
+LocalRoomAuthority.handle requires NativeRoomAuthorityPort.isOnGameThread(), which is the render thread. A direct future SPDNativeRoomAuthorityPort.commitMove() would therefore mutate a RemoteHero from the render thread while the Actor Thread can be acting on it or can start a new turn. Actor.processing() is only a read of the volatile current; it is not a lock/reservation and cannot close this race. GameScene.waitForActorThread() only waits for a bounded interval and then checks Actor.processing(); it does not retain a reservation, and GameScene.update can notify the actor thread again.
+
+Hero movement cost is not a pure time calculation: Hero.speed() updates HeroSprite.sprint() presentation, and Hero.spend() applies Slow/Chill/Speed scaling on top of Actor time. The future transaction must perform actor mutation and scheduler spend at a serialized actor-thread boundary, then hand the immutable result back to the render thread to validate room world identity and create/deliver the accepted event.
+
+No code was changed by this audit. Before adding Native MOVE journaling/execution, implement and test an actor-thread mailbox/lease (or equivalent explicit scheduler barrier). Do not treat Actor.processing() as synchronization and do not mutate scheduler time from the render thread.
+
+## 15. Addendum - 2026-12-05 - Native actor command mailbox foundation (standalone; scheduler integration pending)
+
+NativeActorCommandMailbox now provides a bounded, actor-identity-scoped queue for a future native command executor. It accepts at most one pending or in-flight command per RemoteHero, applies a configurable global outstanding-command cap (default 32), and only consumes work when runForActor is invoked by the exact owner Actor thread for the matching object identity.
+
+The operation result is handed to the supplied render-thread executor. Its in-flight slot remains reserved until the completion callback returns, then the slot is released and the Actor thread monitor is notified. Dispatcher rejection also releases the slot and reports the failure. Closing the mailbox rejects later submissions and dispatches cancellation for commands that have not started; already-running work is allowed to finish, so any future caller must still validate scene and session identity before applying a result.
+
+Focused verification:
+- NativeActorCommandMailboxTest: 6 tests / 0 failures / 0 errors / 0 skipped.
+- Covered exact actor identity, owner-thread enforcement, render-dispatch completion, duplicate/capacity rejection, pending cancellation, operation-failure delivery and render-dispatch rejection cleanup.
+- Command: gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailboxTest --no-daemon --console=plain --max-workers=1.
+
+This is a tested standalone synchronization primitive only. It is **not yet bound to the production Actor.process() scheduler or GameScene lifecycle**; the current Actor.bindNativeActorCommandMailbox method is not called. The mailbox has no production submit path, no movement operation, no rollback journal, and no Native event/sequence/delivery commit. It does not authorize ACTION or MOVE; the existing fail-closed gameplay gates remain unchanged.

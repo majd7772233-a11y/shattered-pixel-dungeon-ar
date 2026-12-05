@@ -1,8 +1,15 @@
+## Current continuation checkpoint - 2026-12-05 - Native MOVE movement-modifier fence; no executor
+
+- Batch 10 is based on code HEAD bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445. It extends NativeMoveStepPreflight to reject active Vertigo, active GreaterHaste and FREERUNNER subclass moves until those actor-state mutations are represented in a tested rollback journal.
+- Vertigo may redirect the cell selected by the legacy Char.move path; GreaterHaste is consumed by Hero.getCloser; Freerunner gains Momentum there. The preflight does not allow those effects to be silently skipped or mutated without capture.
+- Focused preflight/FOV selection passes 6/6; full NativeCombatRuntimeIntegrationTest passes 105/105, with zero failures/errors/skips. See TEST_MATRIX.md.
+- This is still read-only. No Native move, occupancy, scheduler action, rollback, event/sequence production or delivery exists. SPDNativeRoomAuthorityPort still inherits commitMove's null default; LocalRoomAuthority still rejects ACTION. Keep RemoteHero.act passive and LAN Start/gameplay disabled.
+- The next gate is a mutation journal with forced-failure rollback tests, not action-handler wiring.
 # Multiplayer Engineering Documentation
 
 ## Current continuation checkpoint - 2026-12-04 - actor-owned RemoteHero FOV and Native MOVE preflight; no move execution
 
-- Batch 9 started at 03bdd47bb6dc668618767e441f8c171227448f3e on branch multiplayer-framework-core-14118577486727081892. Source/test/docs changes are local only.
+- Batch 9 started at 03bdd47bb6dc668618767e441f8c171227448f3e on branch multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only).
 - RemoteHero.refreshNativeFieldOfView() calculates a private actor FOV array through Level.updateFieldOfView. It does not alias or mutate Level.heroFOV, run Hero.act(), call Dungeon.observe() or update UI. Invoke it only on the game/render thread for an authenticated RemoteHero bound to the active level.
 - EyeOfNewt.visionRangeMultiplier(Hero) resolves from the supplied Hero's inventory; Level.updateFieldOfView passes the Hero being observed. MindVision/heroMindFov remain local-Hero-only; existing Item.buffedLvl Degrade handling still reads Dungeon.hero.
 - NativeMoveStepPreflight is read-only and allows only one adjacent visible EMPTY/EMPTY_SP step from a registered/live/unrooted/unparalyzed RemoteHero. It rejects all other terrain and targets with other actors, traps, plants, heaps or active Blob effects.
@@ -429,3 +436,7 @@ gameplay ACTION/LEVEL_DATA processing is not implemented yet.
 
 Full Core: 370/370 tests across 42 reports; Android Debug build passed (46 actionable tasks, 9
 executed). This is not a playable LAN match and has no live two-device acceptance.
+
+## Batch 10 scheduler-thread boundary audit
+
+The Native MOVE integration must bridge two existing threads: GameScene.update()/LocalRoomAuthority.handle() run on the Render Thread, while Actor.process() runs on the dedicated SHPD Actor Thread. Actor.process() calls acting.act() outside its actor-set monitor; Actor.processing() is only a current-actor observation, not a lock. GameScene.waitForActorThread() is a bounded wait followed by that observation, not a retained scheduler reservation. Hero speed/spend also has Sprite and Buff/scheduler side effects. A proper actor-thread mailbox/lease and Render Thread result handoff must precede mutation journaling or a production MOVE executor. No source change or test result is claimed for this source audit.

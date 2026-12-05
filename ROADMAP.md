@@ -8,6 +8,22 @@
 > Latest validated snapshot-consistency code SHA: `73cf9c76c936f0dd0eade1689c8f9e8bbdb1af30`  
 > CI for that exact code SHA: [run 39655327420 — success](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/39655327420) (backend TypeScript build/tests and Android JVM tests/debug APK both passed).
 
+### 2026-12-05 - Native MOVE preflight fences unjournaled actor movement effects (Batch 10; no executor)
+
+- Parent code HEAD: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 on multiplayer-framework-core-14118577486727081892. Changes are local; no push, PR, merge, deploy or main-branch operation.
+- NativeMoveStepPreflight now rejects active Vertigo because Char.move may redirect the target, active GreaterHaste because Hero.getCloser consumes one charge, and HeroSubClass.FREERUNNER because Hero.getCloser grants Momentum. The transaction journal does not yet capture these actor-state changes.
+- Added nativeMovePreflightRejectsUnjournaledMovementModifiers, which validates all three rejection reasons and that the plain neutral step is accepted after the modifiers are removed.
+- Focused preflight/FOV selection: BUILD SUCCESSFUL; 6 tests / 0 failures / 0 errors / 0 skipped. Full NativeCombatRuntimeIntegrationTest class: BUILD SUCCESSFUL; 105 tests / 0 failures / 0 errors / 0 skipped.
+- This is a stricter read-only gate, not movement execution, scheduler support or rollback. RemoteHero.act remains passive; ACTION remains rejected and LAN Start/gameplay disabled. No full Core suite, Android APK, Worker, emulator/ADB, physical device, two-peer LAN or exact-head CI was run.
+- Next: design and test a bounded Native mutation journal that captures actor cooldown/buff state, actor position/FOV and every admitted world/display mutation; prove forced-failure rollback before adding the executor or enabling ACTION.
+### 2026-12-05 - Native MOVE scheduler-thread boundary audit (Batch 10 follow-up; no code change)
+
+- GameScene.update is the Render Thread and launches a dedicated SHPD Actor Thread to run Actor.process().
+- Actor.process selects the current actor under synchronized(Actor.class), but calls acting.act() outside that monitor. Actor.now is a global clock; actor times/cooldowns are mutable actor state.
+- LocalRoomAuthority.handle rejects calls outside the game/render thread. Therefore a direct future SPDNativeRoomAuthorityPort.commitMove on the render thread could race Actor.process while the selected actor is executing or while a following turn begins.
+- Actor.processing() is only a volatile-current observation; it is not a scheduler lock or reservation. GameScene.waitForActorThread() waits for a bounded interval and then checks that same observation; it does not retain a reservation, and GameScene.update can notify the actor thread again. Checking either API in preflight cannot close the race.
+- Hero speed/cost evaluation is not read-only: Hero.speed() mutates HeroSprite sprint presentation and Hero.spend() applies Slow/Chill/Speed scaling. Scheduler advancement must be integrated with the actor thread rather than manually applied from render.
+- Next prerequisite: implement and test an explicit actor-thread command mailbox/lease (or equivalent scheduler barrier), with render-thread result handoff for room-world validation, sequence/event construction and recipient delivery. Do not write the movement journal/executor against an unsynchronized render-thread mutation model.
 ## Product Goal and Definition of Done
 
 Deliver genuine multiplayer Shattered Pixel Dungeon gameplay on two or more Android devices. Players must enter the same real match and share a coherent native SPD run through actions, Mob turns, combat, inventory and loot, timed effects, death/revival, floor transitions, disconnects, reconnects and authority changes.
@@ -89,7 +105,7 @@ The historical documentation batches established the technical references now in
 
 ### 2026-12-04 - Actor-owned FOV and fail-closed Native MOVE preflight (Batch 9; no execution)
 
-- Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e on multiplayer-framework-core-14118577486727081892. This work is local only and does not complete any gameplay phase.
+- Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e on multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only); no gameplay phase is completed.
 - RemoteHero gained refreshNativeFieldOfView(), which calculates visibility into the RemoteHero's own Char.fieldOfView without changing Level.heroFOV or invoking Hero.act()/Dungeon.observe(). EyeOfNewt gained an owner-aware multiplier; Level.updateFieldOfView resolves the trinket from the Hero whose vision is being calculated.
 - Added NativeMoveStepPreflight as a read-only allow/deny boundary for direct adjacent visible EMPTY/EMPTY_SP cells only. It rejects invalid/unregistered/dead/rooted/paralyzed actors, unsupported source/destination terrain, unseen/non-adjacent/occupied targets, traps, plants, heaps and active Blob effects.
 - Focused five-test preflight/FOV selection passed 5/5. Full NativeCombatRuntimeIntegrationTest class passed 104/104 with zero failures/errors/skips. Exact commands and evidence are in docs/multiplayer/TEST_MATRIX.md.

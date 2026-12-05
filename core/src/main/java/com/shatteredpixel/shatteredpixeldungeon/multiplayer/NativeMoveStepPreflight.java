@@ -2,7 +2,10 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.GreaterHaste;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Vertigo;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroSubClass;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
@@ -26,6 +29,9 @@ public final class NativeMoveStepPreflight {
         ACTOR_DEAD,
         ACTOR_ROOTED,
         ACTOR_PARALYZED,
+        ACTOR_VERTIGO_ACTIVE,
+        ACTOR_GREATER_HASTE_ACTIVE,
+        ACTOR_FREERUNNER_MOVEMENT_EFFECT,
         ACTOR_NOT_REGISTERED,
         POSITION_OUT_OF_RANGE,
         NOT_ADJACENT,
@@ -57,6 +63,17 @@ public final class NativeMoveStepPreflight {
         }
         if (actor.paralysed > 0) {
             return Rejection.ACTOR_PARALYZED;
+        }
+        // The legacy Hero movement path can redirect Vertigo steps, consume Greater Haste,
+        // and grant Freerunner Momentum. None of these actor-state mutations is journaled yet.
+        if (actor.buff(Vertigo.class) != null) {
+            return Rejection.ACTOR_VERTIGO_ACTIVE;
+        }
+        if (actor.buff(GreaterHaste.class) != null) {
+            return Rejection.ACTOR_GREATER_HASTE_ACTIVE;
+        }
+        if (actor.subClass == HeroSubClass.FREERUNNER) {
+            return Rejection.ACTOR_FREERUNNER_MOVEMENT_EFFECT;
         }
 
         int source = actor.pos;

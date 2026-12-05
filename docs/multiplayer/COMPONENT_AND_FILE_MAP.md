@@ -52,7 +52,7 @@ The multiplayer package contains 55 Java files at the Phase 21-B local checkpoin
 | NativeHeroBuffTickPublisher.java | Captures native Hero timed-effect tick state and publishes before/after information. | Actor, Hero, Worker buff validators, NativeCombatRuntimeIntegrationTest; newly allowed effects need full side-effect coverage. |
 | NativeMoveTransaction.java | Strict Request/Commit envelope validator for a single sequenced Native PLAYER_MOVED result. | Validates output shape only; it executes no move, captures no rollback state and is not wired to room command handling. |
 | EyeOfNewt.java | Owner-aware visionRangeMultiplier(Hero) resolves Eye of Newt from the Hero being observed; the original no-argument helper remains. | Item.buffedLvl retains existing global Degrade handling; this does not establish full actor-scoped item/buff semantics. |
-| NativeMoveStepPreflight.java | Read-only fail-closed admission for direct adjacent visible plain-floor RemoteHero steps. | Rejects unmodeled terrain/cell effects; does not move, tick, mutate, rollback, sequence or emit events. |
+| NativeMoveStepPreflight.java | Read-only fail-closed admission for direct adjacent visible plain-floor RemoteHero steps. | Also rejects Vertigo, GreaterHaste and Freerunner movement effects until their mutations are journaled; does not move, tick, mutate, rollback, sequence or emit events. |
 | SpiritBow.java | Native SpiritArrow generation and asynchronous projectile completion; multiplayer callback context is optional so solo SPD remains native. | SnipersMark, Hero pending report, stable Bow/Mob IDs; publisher authority result, correlated event commit and stable-ID requester reconciliation are covered by Backend/JVM regressions. SPEED volleys and non-Mob targets remain fail-closed. |
 | SnipersMark.java | Local mark action/expiry, SpiritBow selection, marked target selection and bonus. | `Hero.beginNativeSpiritArrowAttack`, `SpiritArrow.cast`, stable entity mapping, cancel/resync; expiry and action are separate behaviors. |
 | NativeItemActionPublisher.java | Executes/wraps selected native item actions and publishes resulting state. | Hero, NativeItemUse, item classes, inventory and Worker mutation validators. |
@@ -243,3 +243,10 @@ The current Phase 21-B follow-up keeps feature controls grouped by the real tran
 ## Batch 9 actor-owned FOV and movement preflight
 
 RemoteHero.refreshNativeFieldOfView() calculates the remote actor's own FOV array. EyeOfNewt.visionRangeMultiplier(Hero) scopes the trinket lookup to the observed Hero. NativeMoveStepPreflight is a read-only fence for the first adjacent plain-floor candidate and is not wired to an action path. The full NativeCombatRuntimeIntegrationTest class passes 104/104; no full Core/APK/device or gameplay acceptance is implied.
+## Batch 10 movement-modifier fence
+
+NativeMoveStepPreflight now rejects three known Native movement side effects until a transaction journal can capture them: Vertigo destination redirection in Char.move(), GreaterHaste charge consumption in Hero.getCloser(), and Freerunner Momentum gain in Hero.getCloser(). The dedicated regression covers the rejection and neutral recovery. Focused preflight/FOV is 6/6 and the full NativeCombatRuntimeIntegrationTest class is 105/105; this is not movement execution or full Core acceptance.
+
+## Batch 10 scheduler boundary audit
+
+The runtime has two relevant threads: GameScene.update on the Render Thread and Actor.process on the dedicated SHPD Actor Thread. Actor.process invokes acting.act() outside its actor-set monitor. Actor.processing() is an observation only, and GameScene.waitForActorThread() is a bounded wait with no retained reservation. Do not let a render-thread room handler mutate RemoteHero, Buff membership, Sprite state or scheduler time while Actor.process may run. The next prerequisite is a tested actor-thread mailbox/lease with a Render Thread result handoff.

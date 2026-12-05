@@ -28,6 +28,7 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
 import com.shatteredpixel.shatteredpixeldungeon.levels.VaultLevel;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailbox;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeHeroBuffTickPublisher;
 import com.watabou.noosa.Game;
 import com.watabou.utils.Bundlable;
@@ -190,6 +191,8 @@ public abstract class Actor implements Bundlable {
 	private static volatile Actor current;
 	private static volatile Actor pendingMultiplayerSharedActorResult;
 
+    private static volatile NativeActorCommandMailbox nativeActorCommandMailbox;
+
 	private static SparseArray<Actor> ids = new SparseArray<>();
 	private static int nextID = 1;
 
@@ -275,7 +278,11 @@ public abstract class Actor implements Bundlable {
 		publishDeferredMultiplayerSharedActorResult(this);
 	}
 
-	public static boolean processing(){
+	public static void bindNativeActorCommandMailbox(NativeActorCommandMailbox mailbox) {
+        nativeActorCommandMailbox = mailbox;
+    }
+
+    public static boolean processing(){
 		return current != null;
 	}
 

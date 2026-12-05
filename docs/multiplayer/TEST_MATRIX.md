@@ -3,9 +3,9 @@
 
 ## 2026-12-04 - Actor-owned FOV and fail-closed Native MOVE preflight (Batch 9; no execution)
 
-- Source parent: 03bdd47bb6dc668618767e441f8c171227448f3e. New file: NativeMoveStepPreflight.java. Modified RemoteHero.java, EyeOfNewt.java, Level.java and NativeCombatRuntimeIntegrationTest.java.
+- Source parent: 03bdd47bb6dc668618767e441f8c171227448f3e. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only). New file: NativeMoveStepPreflight.java. Modified RemoteHero.java, EyeOfNewt.java, Level.java and NativeCombatRuntimeIntegrationTest.java.
 - Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMovePreflight* --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt --no-daemon --console=plain --max-workers=1.
-- Focused result: BUILD SUCCESSFUL; NativeCombatRuntimeIntegrationTest selection 5 tests / 0 failures / 0 errors / 0 skipped. The selection covers an allowed adjacent visible plain-floor step and rejects non-adjacent, rooted, unsupported terrain, trap, plant, heap, occupied and Blob-affected cells, plus host/remote FOV independence.
+- Focused result: BUILD SUCCESSFUL; NativeCombatRuntimeIntegrationTest selection 6 tests / 0 failures / 0 errors / 0 skipped. The selection covers an allowed adjacent visible plain-floor step and rejects non-adjacent, rooted, unsupported terrain, trap, plant, heap, occupied and Blob-affected cells, plus host/remote FOV independence.
 - Full class command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1.
 - Full class result: BUILD SUCCESSFUL in 2m 1s; 104 tests / 0 failures / 0 errors / 0 skipped. This validates the entire NativeCombatRuntimeIntegrationTest class, not the complete Core suite.
 - RemoteHero.refreshNativeFieldOfView() calculates FOV into actor.fieldOfView and leaves Level.heroFOV unchanged. EyeOfNewt's owner overload is applied to the Hero being viewed. MindVision/heroMindFov remain local-Hero-only and Item.buffedLvl keeps its existing Dungeon.hero-based Degrade check.
@@ -1000,3 +1000,38 @@ No live Worker/WebSocket smoke, app launch, emulator, ADB, LAN, Wi-Fi, Bluetooth
 - Android Debug APK: 35,304,581 bytes; SHA-256 7DF0ED3BBF48E7D240BB9AEE6FDCBBA06B4BE6E8886AC00055418021373EAC71; :android:assembleDebug --rerun-tasks PASS (46/46 actionable tasks executed).
 - EN/AR resource contract: exact key parity, no duplicate/blank keys, and no missing UI resource references.
 - Local automated/source-level results only; no actual keyboard/IME/clipboard rendering, landscape/tablet/accessibility presentation, live Worker or device gameplay is claimed.
+
+## 2026-12-05 - Batch 10 Native MOVE actor movement-modifier fence
+
+Focused command:
+
+.gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMovePreflight* --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt --no-daemon --console=plain --max-workers=1
+
+Result: BUILD SUCCESSFUL; JUnit XML for NativeCombatRuntimeIntegrationTest selection: 6 tests / 0 failures / 0 errors / 0 skipped.
+
+Full class command:
+
+.gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1
+
+Result: BUILD SUCCESSFUL; JUnit XML: 106 tests / 0 failures / 0 errors / 0 skipped. This is one Core test class, not the complete :core:test suite.
+
+The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression proves rejection of Vertigo, GreaterHaste and Freerunner movement effects, then verifies NONE after returning the actor to a neutral subclass/buff state. No gameplay move was executed. Gradle/JDK emitted the existing native-access and Gradle 10 deprecation warnings; neither prevented a successful build.
+
+## 2026-12-05 - Native actor command mailbox standalone tests
+
+- Command: gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailboxTest --no-daemon --console=plain --max-workers=1.
+- Result: BUILD SUCCESSFUL; NativeActorCommandMailboxTest JUnit XML: 6 tests / 0 failures / 0 errors / 0 skipped.
+- The five tests cover exact RemoteHero identity selection, operation execution on the owner Actor thread, completion via the supplied render dispatcher, in-flight reservation through callback completion, non-owner thread rejection, capacity/duplicate rejection, close cancellation, operation-failure delivery, and render-dispatch rejection cleanup.
+- This is not an Actor.process() or GameScene integration test, and it does not exercise movement or enable network gameplay.
+## 2026-12-05 - Full Core test suite after Native MOVE/mailbox preparation
+
+- Command: gradlew.bat :core:test --no-daemon --console=plain --max-workers=1.
+- Result: BUILD SUCCESSFUL; 47 Core JUnit XML reports / 425 tests / 0 failures / 0 errors / 0 skipped.
+- This run includes NativeActorCommandMailboxTest (5/5) and NativeCombatRuntimeIntegrationTest (105/105).
+- Local JVM/Core verification only. It is not an Android APK build, emulator/device run, LAN pair test, or live Native gameplay acceptance.
+### Android Debug packaging - 2026-12-05
+
+- Command: set process-scoped ANDROID_HOME to C:\Users\Magd\AppData\Local\Android\Sdk, then run gradlew.bat :android:assembleDebug --no-daemon --console=plain --max-workers=1.
+- Result: BUILD SUCCESSFUL; 46 actionable tasks (7 executed, 39 up-to-date).
+- APK: android/build/outputs/apk/debug/android-debug.apk; 37,183,235 bytes; SHA-256 3B8A905F70FE887FCEC4A043DFCBEBB0EAB74F693237AEEED52F0791F361FE6D.
+- Packaging and Java compilation passed. No install, emulator, ADB rendering, device, or multiplayer gameplay run is claimed.
