@@ -1,3 +1,19 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE SPRITE PREFLIGHT FENCE; NO EXECUTOR)
+
+- Parent: `65928f37480ee47f055d2de4d018dd7572c88855` on `multiplayer-framework-core-14118577486727081892`.
+- Added sprite-lifecycle checks to NativeMoveStepPreflight: the exact RemoteHero must have a live,
+  non-destroyed CharSprite linked back to that actor and attached to a Group; an already-moving
+  sprite is rejected. Rejections are ACTOR_SPRITE_UNAVAILABLE and ACTOR_SPRITE_MOVING.
+- Added six isolated NativeMoveStepPreflightTest cases. The movement path source audit confirms
+  Hero.move() delegates to Char.move()/Level.occupyCell(), while CharSprite.move() creates a
+  PosTweener under sprite.parent. The test gate protects against missing/overlapping visual motion.
+- This does not create a before-image or move executor. Existing NativeMoveMutationJournal remains
+  a generic actor-thread rollback primitive only. No real SPD object rollback, ACTION, MOVE,
+  EVENT_BATCH, sequence commit or peer delivery was enabled.
+- Exact-head CI is required before acceptance. WebGPT task remains RUNNING/open.
+  
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE ROLLBACK JOURNAL FOUNDATION VERIFIED)
 
 - Branch: `multiplayer-framework-core-14118577486727081892`.

@@ -1219,3 +1219,15 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - NativeMoveMutationJournalTest declares eight @Test methods. This verifies only the generic
   thread-confined journal primitive; it does not prove complete rollback of SPD Native objects or
   enable a MOVE executor.
+
+
+## 2026-12-05 - Batch 11-B groundwork: Native MOVE sprite-state preflight
+
+- NativeMoveStepPreflight now rejects an absent/destroyed/detached sprite, a sprite linked to a
+  different RemoteHero, and a sprite with an active movement tween.
+- Added six NativeMoveStepPreflightTest cases for sprite lifecycle, ownership, movement and valid
+  stationary scene attachment.
+- The source audit records the other bounded-step side effects that a future before-image/adapter
+  must account for: RemoteHero position, post-TICK cooldown, sprite tween/presentation and actor FOV.
+- Movement audio and Hero.speed() presentation mutation must not occur before authoritative commit.
+- This is a rejection/preflight layer only. No before-image or MOVE executor is wired.

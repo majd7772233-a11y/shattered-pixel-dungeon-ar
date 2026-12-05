@@ -1167,3 +1167,33 @@ EVENT_BATCH or recipient delivery is produced; raw ACTION/MOVE and LAN gameplay 
 - This closes the journal primitive and its unit-test slice only. No Native SPD state capture,
   production caller, rollback coverage of real actor/world objects, event/sequence or peer delivery
   is implemented. Keep ACTION/MOVE fail-closed.
+
+
+## 21. Addendum - 2026-12-05 - Native MOVE sprite-state preflight fence (Batch 11-B groundwork)
+
+Source audit of the restricted plain-floor path confirmed that Hero.move() delegates to Char.move(),
+which updates the actor position and calls Level.occupyCell(). The occupancy path can execute
+environmental effects and pressCell() can trigger terrain, traps, plants and webs. The existing
+preflight therefore continues to require plain EMPTY/EMPTY_SP cells, no trap/plant/heap, and no
+active blob volume at the destination; Vertigo, Greater Haste and Freerunner remain rejected.
+
+The animation path CharSprite.move() creates a PosTweener and calls parent.add(). It cannot be
+invoked safely when the RemoteHero has no live linked sprite, a detached sprite, or an already
+running motion. NativeMoveStepPreflight now rejects those cases with
+ACTOR_SPRITE_UNAVAILABLE / ACTOR_SPRITE_MOVING. Six focused tests cover missing/detached/destroyed
+sprites, wrong actor linkage, an in-progress motion, and a valid live stationary sprite in a Group.
+
+Additional transaction requirements from the audit:
+- capture RemoteHero position and its Actor cooldown after the scheduler has already spent the
+  normal RemoteHero TICK; a failed MOVE must not refund that tick;
+- capture sprite identity, position, visibility, facing and motion state, and cancel any partially
+  created tween before restoring the source position;
+- restore the RemoteHero's actor-local FOV by recalculating it from the restored source position;
+- use a movement path that does not run Hero.speed() as a preflight getter because Hero.speed()
+  mutates HeroSprite sprint presentation;
+- avoid irreversible movement audio before authoritative acceptance; the future adapter must not
+  invoke the travelling sound path while the move is still provisional;
+- recheck exact Level/scene/session identity before commit and keep the journal Actor-thread confined.
+
+This is still a preflight safety fence only. No before-image capture, mutation caller, Native MOVE
+execution, rollback of real SPD objects, event/sequence commit or peer delivery is implemented.

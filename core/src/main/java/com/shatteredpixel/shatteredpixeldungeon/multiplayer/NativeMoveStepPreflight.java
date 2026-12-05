@@ -32,6 +32,8 @@ public final class NativeMoveStepPreflight {
         ACTOR_VERTIGO_ACTIVE,
         ACTOR_GREATER_HASTE_ACTIVE,
         ACTOR_FREERUNNER_MOVEMENT_EFFECT,
+        ACTOR_SPRITE_UNAVAILABLE,
+        ACTOR_SPRITE_MOVING,
         ACTOR_NOT_REGISTERED,
         POSITION_OUT_OF_RANGE,
         NOT_ADJACENT,
@@ -57,6 +59,10 @@ public final class NativeMoveStepPreflight {
         }
         if (!actor.isAlive()) {
             return Rejection.ACTOR_DEAD;
+        }
+        Rejection spriteState = validateSprite(actor);
+        if (spriteState != Rejection.NONE) {
+            return spriteState;
         }
         if (actor.rooted) {
             return Rejection.ACTOR_ROOTED;
@@ -123,6 +129,23 @@ public final class NativeMoveStepPreflight {
             return Rejection.TARGET_BLOB_EFFECT_PRESENT;
         }
 
+        return Rejection.NONE;
+    }
+
+    /**
+     * A Native step that animates through CharSprite.move() requires the exact live sprite
+     * linked to this RemoteHero and attached to a scene Group. A moving tween means its
+     * visual before-image is already changing, so reject rather than overlap two motions.
+     */
+    static Rejection validateSprite(RemoteHero actor) {
+        if (actor == null || actor.sprite == null
+                || !actor.sprite.exists || !actor.sprite.alive
+                || actor.sprite.ch != actor || actor.sprite.parent == null) {
+            return Rejection.ACTOR_SPRITE_UNAVAILABLE;
+        }
+        if (actor.sprite.isMoving) {
+            return Rejection.ACTOR_SPRITE_MOVING;
+        }
         return Rejection.NONE;
     }
 
