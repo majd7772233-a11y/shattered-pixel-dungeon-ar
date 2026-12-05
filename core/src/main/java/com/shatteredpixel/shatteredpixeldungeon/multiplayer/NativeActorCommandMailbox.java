@@ -163,8 +163,7 @@ public final class NativeActorCommandMailbox {
                                 "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
                     }
                     if (contextInvalidated) {
-                        throw new IllegalStateException(
-                                "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
                     }
                     if (pending.containsKey(actor)) {
                         throw new IllegalStateException("NATIVE_ACTOR_COMMAND_NOT_STARTED");

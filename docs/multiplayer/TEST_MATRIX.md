@@ -1138,3 +1138,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - No production user/network command submitter, movement, rollback, event/sequence commit,
   recipient delivery or ACTION/MOVE enablement is introduced.
 - Exact-head Core/Headless/Android CI is required before acceptance.
+
+
+### Part 3 follow-up - lifecycle error classification
+
+- Corrected awaitRenderCompletion() to report NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED for ordinary
+  context invalidation; NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE remains reserved for infrastructure
+  failures with a retained cause.
+- Existing contextInvalidationWakesActorWaiterAsFailure covers the exact lifecycle error and ensures
+  stale callbacks remain suppressed.

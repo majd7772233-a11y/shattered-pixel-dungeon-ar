@@ -1080,3 +1080,13 @@ Regression coverage:
 No production submitter is connected to user/network actions. No Native MOVE/ACTION executor,
 rollback journal, EVENT_BATCH/sequence commit, recipient-bound delivery or LAN Start enablement is
 added. The scheduler barrier is infrastructure only.
+
+
+### Part 3 follow-up - preserve the distinct lifecycle invalidation signal
+
+The owner-thread wait now throws NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED when the mailbox was
+explicitly invalidated by scene/session teardown. The separate
+NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE signal remains reserved for a retained infrastructure failure.
+This distinction prevents normal scene teardown from being latched as a permanent scheduler failure.
+The existing contextInvalidationWakesActorWaiterAsFailure regression asserts the exact lifecycle
+message.
