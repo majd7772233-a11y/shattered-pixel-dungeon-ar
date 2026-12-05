@@ -1108,3 +1108,24 @@ scene-switch preflight. This is only relevant to isolated/headless Core tests; i
 Game.instance is present and the existing Game.switchingScene() guard remains authoritative.
 This allows the production scheduler loop itself to be exercised in a plain JVM without
 constructing a full LibGDX application.
+
+
+### Part 3/4 production integration exact-head verification closeout
+
+- Production Actor scheduler / GameScene binding code is at SHA
+  `763f41b2a56ed5c58ff081f1198296a0da5fb38a`, with lifecycle signal correction
+  `b939dd1c6ea19774249153a1069350b3e2706d4a` and atomic command-admission follow-up
+  `a17cecbeec172167607a81ca53ed1a478bfe273b`.
+- A first exact-head run on `a17cecbe` exposed two Core test failures because
+  `Game.switchingScene()` assumes a non-null Game singleton in isolated tests. Commit
+  `f1653321759a9034a83906753bb9d4c07568bbb4` made the Actor scheduler preflight null-safe for
+  headless tests while preserving the real runtime switching-scene check.
+- Exact-head run [47534074057](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47534074057)
+  passed all three jobs: Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android
+  debug APK compile. Android Gradle ran `:core:test`, `:core:headlessTest` and
+  `:android:assembleDebug`, then reported `BUILD SUCCESSFUL` with 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 15 tests. The successful CI log did not print an aggregate
+  JUnit count, so no combined total is inferred.
+- This verification closes the scheduler/mailbox infrastructure integration only. It does not
+  authorize any production multiplayer action submitter, movement, rollback, event commit,
+  recipient delivery, or LAN gameplay enablement.

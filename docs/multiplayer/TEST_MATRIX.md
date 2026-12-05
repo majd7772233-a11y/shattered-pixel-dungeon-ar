@@ -1165,3 +1165,22 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   singleton is present.
 - Added thread-failure details to the two Actor.process integration-test wait assertions for
   actionable diagnostics if scheduler startup regresses.
+
+
+## 2026-12-05 - Part 3/4 exact-head production scheduler verification
+
+- Tested code SHA: `f1653321759a9034a83906753bb9d4c07568bbb4`.
+- Exact-head GitHub Actions run
+  [47534074057](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47534074057)
+  completed **SUCCESS** across all jobs: Backend typecheck/tests, Durable Object SQLite
+  rollback/eviction and Android debug APK compile.
+- Android verification ran `:core:test`, `:core:headlessTest` and
+  `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL`, 61 actionable tasks.
+- NativeActorCommandMailboxTest contains 15 @Test declarations. The workflow log did not print a
+  JUnit aggregate count; no total is claimed.
+- First scheduler test run exposed the missing Game singleton in headless Core tests; the latest
+  code guards Game.switchingScene() when no Game.instance exists. Production GameScene behavior
+  remains guarded by the actual scene-switch request.
+- This is scheduler/mailbox infrastructure verification only. No actual multiplayer command
+  submitter, movement, transaction rollback, event/sequence commit, recipient delivery or
+  network gameplay was enabled.

@@ -1,3 +1,56 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PRODUCTION ACTOR SCHEDULER BARRIER VERIFIED)
+
+- Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`.
+- Working branch: `multiplayer-framework-core-14118577486727081892`.
+- Latest tested code SHA: `f1653321759a9034a83906753bb9d4c07568bbb4`.
+- Latest exact-head GitHub Actions run:
+  [47534074057](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47534074057)
+  completed **SUCCESS** on that exact SHA. Backend typecheck/tests, Durable Object SQLite rollback/
+  eviction and Android debug compile all passed. Android job ran `:core:test`,
+  `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL`
+  with 61 actionable tasks. The successful log does not print an aggregate JUnit count, so no total
+  test count is claimed.
+- Current `NativeActorCommandMailboxTest` contains 15 @Test methods, including real
+  `Actor.process()` regressions for:
+  - consuming a command only on the exact scheduled `RemoteHero` turn after its normal `act()`;
+  - keeping `Actor.processing()` true while waiting for render-thread completion;
+  - preserving the one-`TICK` cooldown increase before executing the command;
+  - stopping the production scheduler on terminal mailbox infrastructure failure.
+- Production binding:
+  - `Actor.process()` captures the mailbox bound to its exact Actor thread, validates it before
+    selecting another actor, and consumes a mailbox command only for the selected RemoteHero.
+  - `RemoteHero.act()` remains unchanged: spends exactly `TICK` and returns true.
+  - The scheduler retains `current` during the render completion barrier; interruption does not
+    release the reservation or admit another turn.
+  - `GameScene` creates the mailbox before starting Actor Thread. Its context guard captures the
+    exact GameScene object, current Level object, sessionGeneration and teardown state.
+  - `GameScene.destroy()` invalidates the mailbox before requesting thread exit and waits for the
+    Actor thread to terminate. Terminal failures block automatic restart and disable cell input for
+    that scene; lifecycle invalidation is distinct and does not poison a subsequent scene/session.
+  - `runForActor()` admission is serialized with context invalidation, so stale pending work cannot
+    cross into in-flight execution after invalidation wins the lock.
+- Follow-up commits after the previous mailbox checkpoint:
+  - `763f41b2a56ed5c58ff081f1198296a0da5fb38a` — production Actor/GameScene binding and tests.
+  - `b939dd1c6ea19774249153a1069350b3e2706d4a` — preserve distinct context-invalidated error.
+  - `a17cecbeec172167607a81ca53ed1a478bfe273b` — serialize actor command admission with invalidation.
+  - `f1653321759a9034a83906753bb9d4c07568bbb4` — headless Game singleton guard and improved diagnostics.
+- Earlier lifecycle mailbox groundwork at `9b27ff781980dd38e4df2158e17e12297f8bb6d6` and
+  `97636d9bf7fdbab17e16ab389dcaba68b5773f2f` also passed exact-head CI runs 47529873271 and
+  47530061486 respectively.
+- Scope boundary: scheduler/mailbox infrastructure is wired and tested, but no production command
+  submitter is connected to actual multiplayer actions. No Native MOVE/ACTION executor, transaction
+  rollback journal, EVENT_BATCH/sequence commit, recipient-bound delivery or LAN Start enablement
+  was introduced. Network gameplay remains fail-closed pending those layers.
+- No emulator/ADB/physical-device/two-client gameplay acceptance is claimed.
+- Protected untracked `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md` and
+  `server/.wrangler/` remain excluded and untouched. Protected sources `Hero.java`, `Mob.java`
+  and `WorldSnapshot.java` were not modified.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` /
+  token `652b77e3-a7f9-4139-9b6f-35d6f4e8a923` remains RUNNING/open. Never close it unless explicitly
+  instructed.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MAILBOX LIFECYCLE-CONTEXT FENCE)
 
 - Repository: `majd7772233-a11y/shattered-pixel-dungeon-ar`; branch:
