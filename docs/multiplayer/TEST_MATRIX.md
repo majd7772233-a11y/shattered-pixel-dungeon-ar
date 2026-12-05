@@ -1068,3 +1068,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Added a shared completionLock around the terminal-state check and each command completion callback. This closes the race where a terminal failure could be recorded from Actor Thread while another queued completion callback concurrently passed its preflight check.
 - This follow-up keeps callback execution serialized and ensures callbacks queued after a terminal transition are skipped. No new @Test declaration was needed; the existing terminalFailureSkipsAlreadyQueuedCompletionCallbacks regression covers queued callback suppression.
 - Commit 12320a33e8dfceefcaf7ac11a7d951f58dc87660 passed GitHub Actions run 47526124001 (all three jobs; see its exact-head verification entry). This additional lock hardening requires its own exact-head CI before acceptance.
+
+
+### Part 2 exact-head verification closeout
+
+- Code SHA: `3ddc7dccdbbb1c19948ce14e46bf4b1e64afe223`.
+- GitHub Actions run [47526341006](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47526341006): **SUCCESS** for Backend typecheck/tests, Durable Object SQLite rollback/eviction and Android debug APK compile.
+- Android Gradle log: `:core:test`, `:core:headlessTest`, and `:android:assembleDebug` completed; `BUILD SUCCESSFUL`, 61 actionable tasks executed.
+- NativeActorCommandMailboxTest contains nine @Test methods. The workflow did not print an aggregate JUnit XML count; no aggregate count is claimed.
+- This closes part 2's mailbox failure semantics only. The Actor scheduler is not yet wired to the mailbox; stop-on-terminal behavior in Actor.process() is part 3.

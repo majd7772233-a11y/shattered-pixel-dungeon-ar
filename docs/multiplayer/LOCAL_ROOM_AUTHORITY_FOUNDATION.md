@@ -984,3 +984,10 @@ NativeActorCommandMailboxTest adds terminalFailureSkipsAlreadyQueuedCompletionCa
 ### Part 2 concurrency hardening - linearize completion callbacks with terminal failure
 
 Command completion callbacks now enter a shared completionLock. The terminal-state check and callback body are serialized as one section. When another path records a terminal mailbox failure, any completion callback queued behind the currently active callback observes the terminal state before its callback body is invoked and is skipped. A callback that already entered its serialized section is ordered before the terminal transition and is allowed to finish; no later callback may pass the check.
+
+
+### Part 2 exact-head verification closeout
+
+The terminal-failure propagation and queued-callback admission serialization code at SHA 3ddc7dccdbbb1c19948ce14e46bf4b1e64afe223 passed GitHub Actions run 47526341006. Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android debug APK compile all succeeded. The Android Gradle job ran :core:test, :core:headlessTest and :android:assembleDebug and reported BUILD SUCCESSFUL with 61 actionable tasks. NativeActorCommandMailboxTest contains nine @Test declarations; the workflow did not expose a total JUnit XML count.
+
+Part 2 is complete at the mailbox boundary: dispatcher rejection and completion callback exceptions produce a retained terminal failure, close the mailbox, cancel queued-but-not-started commands, wake waiters with the original cause, and suppress queued completion callbacks that have not begun. Production Actor.process()/GameScene integration remains part 3.

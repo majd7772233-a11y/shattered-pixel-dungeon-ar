@@ -3,7 +3,7 @@
 - Parent: 12320a33e8dfceefcaf7ac11a7d951f58dc87660 on multiplayer-framework-core-14118577486727081892. The terminal-failure path already closes the mailbox, clears pending work, releases the failed actor reservation, retains the first cause and wakes waiters.
 - This follow-up adds completionLock around each command callback's terminal check and callback body. The shared lock serializes callbacks and linearizes their admission against terminal failure recorded from another thread. Any queued callback entering after the failure observes terminal state, is skipped and releases its reservation.
 - Existing nine NativeActorCommandMailboxTest cases cover dispatch rejection, completion callback failure, queued-callback suppression, wait wakeups, owner identity and pending cancellation. This lock-only hardening adds no new test declaration.
-- Exact-head GitHub Actions is required for this commit; the preceding commit 12320a33e8dfceefcaf7ac11a7d951f58dc87660 passed run 47526124001.
+- Exact-head GitHub Actions run [47526341006](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47526341006) passed on code SHA `3ddc7dccdbbb1c19948ce14e46bf4b1e64afe223`: Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android debug APK compile all succeeded. Android Gradle log confirms `:core:test`, `:core:headlessTest`, `:android:assembleDebug`, `BUILD SUCCESSFUL`, and 61/61 tasks.
 - No Actor.process/GameScene integration, movement, rollback journal, event/sequence delivery or ACTION/MOVE enablement. Next integration must stop Actor scheduling on terminal wait failure while preserving RemoteHero.act TICK semantics.
 - Protected temporary batch plan and server/.wrangler remain untracked and untouched.
 
@@ -24,7 +24,7 @@
 
 - Branch: multiplayer-framework-core-14118577486727081892; parent checkpoint: 584d1859662a25fc5b23439ad9748ac93e2118cb. Part 1's conditional awaitRenderCompletion primitive is complete and passed exact-head CI run 47525041065 at f06d015f982da399fe994849c9498315611b29fa.
 - Part 2 adds a retained first terminal failure. Render-dispatch rejection and completion/cancellation callback exceptions close the mailbox, clear unstarted commands, remove the affected in-flight reservation as part of the failure transition, notify Actor Thread waiters and make awaitRenderCompletion throw NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE with the original cause. New submissions are rejected.
-- Added regression coverage for dispatcher rejection and render completion callback failure, including queued-command cancellation. Operation exceptions delivered to a successful completion callback remain non-terminal by design.
+- Added regression coverage for dispatcher rejection and render completion callback failure, including queued-command cancellation and suppression of already-queued completion callbacks. Operation exceptions delivered to a successful completion callback remain non-terminal by design. NativeActorCommandMailboxTest declares nine tests.
 - Exact-head GitHub Actions verification for this part is PENDING. This remains mailbox-level behavior only: no Actor.process/GameScene binding, no movement, no rollback, no event/sequence creation/delivery, and ACTION/MOVE remain fail-closed.
 - Next: exact-head CI, then inspect and implement production Actor.process integration with scheduler stop-on-terminal-failure and preserve RemoteHero.act TICK semantics.
 - Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain excluded and untouched.
