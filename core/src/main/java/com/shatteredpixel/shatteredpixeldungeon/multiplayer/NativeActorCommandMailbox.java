@@ -102,6 +102,44 @@ public final class NativeActorCommandMailbox {
         return true;
     }
 
+    /**
+     * Waits until the render-thread completion callback releases this actor's in-flight
+     * command reservation. Call this only from the owner Actor thread immediately after
+     * runForActor(actor) consumes a command.
+     *
+     * <p>The Actor thread waits on the same monitor that GameScene periodically notifies.
+     * Every wake-up rechecks the actor-specific in-flight condition, so periodic or spurious
+     * notifications cannot resume the scheduler while the callback is still running.</p>
+     *
+     * @throws IllegalStateException when called outside the owner Actor thread or before a
+     *         pending command has been consumed
+     * @throws InterruptedException when the owner Actor thread is interrupted while waiting
+     */
+    public void awaitRenderCompletion(RemoteHero actor) throws InterruptedException {
+        if (Thread.currentThread() != actorThread) {
+            throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
+        }
+        if (actor == null) {
+            throw new IllegalArgumentException("NATIVE_ACTOR_COMMAND_MISSING_ACTOR");
+        }
+
+        synchronized (actorThread) {
+            while (true) {
+                synchronized (this) {
+                    if (pending.containsKey(actor)) {
+                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_NOT_STARTED");
+                    }
+                    if (!inFlight.containsKey(actor)) {
+                        return;
+                    }
+                }
+                // GameScene may notify this monitor every frame. Treat each wake as
+                // advisory only; the in-flight predicate above is the completion signal.
+                actorThread.wait();
+            }
+        }
+    }
+
     /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
     public boolean hasPendingForActor(RemoteHero actor) {
         synchronized (actorThread) {

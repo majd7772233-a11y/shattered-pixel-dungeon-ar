@@ -64,6 +64,106 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
+    public void awaitRenderCompletionIgnoresPeriodicActorThreadNotifications() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero actor = new RemoteHero();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch callbackEntered = new CountDownLatch(1);
+            CountDownLatch allowCallbackReturn = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicBoolean callbackHeldReservation = new AtomicBoolean(false);
+            AtomicBoolean callbackReturned = new AtomicBoolean(false);
+            AtomicBoolean actorResumedAfterCallback = new AtomicBoolean(false);
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+            AtomicReference<Throwable> renderFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "native-result", (value, failure) -> {
+                callbackHeldReservation.set(mailbox.inFlightCount() == 1);
+                callbackEntered.countDown();
+                try {
+                    if (allowCallbackReturn.await(5, TimeUnit.SECONDS)) {
+                        callbackReturned.set(true);
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    renderFailure.compareAndSet(null, interrupted);
+                }
+            }));
+
+            actorThread.run(() -> {
+                try {
+                    mailbox.awaitRenderCompletion(actor);
+                    Assert.fail("A queued but unconsumed command must not be treated as complete");
+                } catch (IllegalStateException expected) {
+                    Assert.assertEquals("NATIVE_ACTOR_COMMAND_NOT_STARTED", expected.getMessage());
+                }
+            });
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                    actorResumedAfterCallback.set(callbackReturned.get());
+                } catch (Throwable failure) {
+                    actorFailure.compareAndSet(null, failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue("The owner Actor thread must consume the command",
+                    commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+
+            Thread renderThread = new Thread(() -> {
+                try {
+                    renderDispatcher.runNext();
+                } catch (Throwable failure) {
+                    renderFailure.compareAndSet(null, failure);
+                }
+            }, "NativeActorCommandMailboxTest-Render");
+            renderThread.start();
+
+            try {
+                Assert.assertTrue("The render callback must start",
+                        callbackEntered.await(2, TimeUnit.SECONDS));
+
+                for (int i = 0; i < 6; i++) {
+                    // Mirrors GameScene's periodic actorThread.notify() pulses.
+                    synchronized (actorThread.thread) {
+                        actorThread.thread.notifyAll();
+                    }
+                    Assert.assertFalse(
+                            "A periodic/spurious notification must not release the Actor thread",
+                            actorResumed.await(40, TimeUnit.MILLISECONDS));
+                }
+                Assert.assertFalse(actorResumedAfterCallback.get());
+                Assert.assertTrue(callbackHeldReservation.get());
+                Assert.assertEquals(1, mailbox.inFlightCount());
+            } finally {
+                allowCallbackReturn.countDown();
+            }
+
+            Assert.assertTrue("The Actor thread resumes after the callback releases its slot",
+                    actorResumed.await(2, TimeUnit.SECONDS));
+            renderThread.join(2000);
+
+            Assert.assertFalse("The render callback thread must finish", renderThread.isAlive());
+            Assert.assertNull("Actor-thread wait must finish without failure", actorFailure.get());
+            Assert.assertNull("Render callback must finish without failure", renderFailure.get());
+            Assert.assertTrue("The callback body must return before the actor resumes",
+                    callbackReturned.get());
+            Assert.assertTrue("The Actor thread must observe callback completion",
+                    actorResumedAfterCallback.get());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        }
+    }
+
+    @Test
     public void mailboxRejectsDuplicateActorsAndCapacityOverflow() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
@@ -165,6 +265,13 @@ public class NativeActorCommandMailboxTest {
                 Assert.fail("Only the Actor scheduler thread may consume a command");
             } catch (IllegalStateException expected) {
                 Assert.assertEquals("NATIVE_ACTOR_COMMAND_WRONG_THREAD", expected.getMessage());
+            }
+
+            try {
+                mailbox.awaitRenderCompletion(new RemoteHero());
+                Assert.fail("Only the owner Actor thread may await command completion");
+            } catch (IllegalStateException expected) {
+                Assert.assertEquals("NATIVE_ACTOR_COMMAND_WRONG_THREAD", expected.getMessage());
             } finally {
                 mailbox.close();
             }
@@ -211,6 +318,10 @@ public class NativeActorCommandMailboxTest {
             thread.start();
             Assert.assertTrue("Actor test thread must start",
                     started.await(2, TimeUnit.SECONDS));
+        }
+
+        void post(Runnable task) {
+            tasks.add(task);
         }
 
         void run(Runnable task) throws InterruptedException {

@@ -946,3 +946,13 @@ Focused verification:
 - Command: gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailboxTest --no-daemon --console=plain --max-workers=1.
 
 This is a tested standalone synchronization primitive only. It is **not yet bound to the production Actor.process() scheduler or GameScene lifecycle**; the current Actor.bindNativeActorCommandMailbox method is not called. The mailbox has no production submit path, no movement operation, no rollback journal, and no Native event/sequence/delivery commit. It does not authorize ACTION or MOVE; the existing fail-closed gameplay gates remain unchanged.
+
+## 16. Addendum - 2026-12-05 - conditional Native actor render-completion wait (part 1)
+
+NativeActorCommandMailbox now exposes awaitRenderCompletion(RemoteHero). It is restricted to the exact owner Actor thread and waits on the Actor thread monitor while the matching RemoteHero remains in the in-flight map. A pending-but-not-consumed command is rejected rather than treated as completed.
+
+The wait uses a condition loop: each wake rechecks the actor-specific in-flight reservation while holding the Actor thread monitor. This is necessary because GameScene.update periodically notifies that same monitor; periodic or spurious notifications do not release the Actor thread while the render callback still owns the reservation. On the normal dispatch path, the callback's existing finally block removes the in-flight entry and notifies the Actor thread only after the callback body has returned.
+
+NativeActorCommandMailboxTest adds a concurrency regression that blocks the render callback, sends six monitor notifications, proves the Actor thread remains parked through all six, then allows the callback to return and verifies the Actor thread resumes only after the in-flight reservation reaches zero. The test also rejects waiting from a non-owner thread and verifies that a still-pending command is not mistaken for a completed command.
+
+Scope boundary: this is only the conditional wait primitive. It is not yet wired into Actor.process() or GameScene; no ACTION/MOVE admission, scheduler integration, failure-terminal semantics, session guard, movement, rollback journal, event/sequence commit or recipient delivery is implemented here. Current dispatcher-rejection cleanup still releases the slot and is intentionally left for part 2 (fail-closed completion failure handling).

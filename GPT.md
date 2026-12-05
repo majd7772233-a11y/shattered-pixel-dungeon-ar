@@ -1,3 +1,15 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 1 CONDITIONAL NATIVE MAILBOX WAIT)
+
+- GitHub branch: multiplayer-framework-core-14118577486727081892; implementation parent: b4c090187f7aa04285e6b263a6ad8cb4bf4bb46e. This change is limited to the first sub-step of the actor/render barrier; keep the WebGPT task RUNNING/open.
+- NativeActorCommandMailbox.awaitRenderCompletion(RemoteHero) is restricted to the exact owner Actor thread. It loops on the actorThread monitor while that actor remains inFlight, rejects a pending command that was not consumed, and rechecks after every wake.
+- The new regression holds the render completion callback, sends six repeated actorThread notifications, verifies the Actor thread remains blocked, then releases the callback and verifies the Actor thread resumes only after inFlight is cleared. The owner-thread-only and pending-command contracts are also tested.
+- NativeActorCommandMailboxTest now declares seven tests (six existing plus the new wait regression). Exact-head GitHub Actions verification is pending; no pass is claimed yet.
+- This is not yet wired into Actor.process() or GameScene. Dispatcher rejection still releases the reservation in the current implementation; part 2 must convert failed dispatch/callback completion into a terminal fail-closed state. No movement, rollback, sequence/event, delivery or ACTION/MOVE enablement.
+- Next: wait for exact-head CI, then complete part 2 (terminal failure propagation) before integrating the wait into Actor.process().
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain untouched and excluded from all commits.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (BATCH 10 MOVEMENT-MODIFIER PREFLIGHT FENCE; NO EXECUTOR)
 
 - WebGPT task token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923 / task 736e12e9-b54c-4b2a-a654-9d28b6d23a50: keep RUNNING/open; do not submit or terminate.

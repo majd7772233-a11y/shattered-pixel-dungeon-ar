@@ -1021,13 +1021,13 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 
 - Command: gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailboxTest --no-daemon --console=plain --max-workers=1.
 - Result: BUILD SUCCESSFUL; NativeActorCommandMailboxTest JUnit XML: 6 tests / 0 failures / 0 errors / 0 skipped.
-- The five tests cover exact RemoteHero identity selection, operation execution on the owner Actor thread, completion via the supplied render dispatcher, in-flight reservation through callback completion, non-owner thread rejection, capacity/duplicate rejection, close cancellation, operation-failure delivery, and render-dispatch rejection cleanup.
+- The six tests cover exact RemoteHero identity selection, operation execution on the owner Actor thread, completion via the supplied render dispatcher, in-flight reservation through callback completion, non-owner thread rejection, capacity/duplicate rejection, close cancellation, operation-failure delivery, and render-dispatch rejection cleanup.
 - This is not an Actor.process() or GameScene integration test, and it does not exercise movement or enable network gameplay.
 ## 2026-12-05 - Full Core test suite after Native MOVE/mailbox preparation
 
 - Command: gradlew.bat :core:test --no-daemon --console=plain --max-workers=1.
 - Result: BUILD SUCCESSFUL; 47 Core JUnit XML reports / 425 tests / 0 failures / 0 errors / 0 skipped.
-- This run includes NativeActorCommandMailboxTest (5/5) and NativeCombatRuntimeIntegrationTest (105/105).
+- This run includes NativeActorCommandMailboxTest (6/6) and NativeCombatRuntimeIntegrationTest (105/105).
 - Local JVM/Core verification only. It is not an Android APK build, emulator/device run, LAN pair test, or live Native gameplay acceptance.
 ### Android Debug packaging - 2026-12-05
 
@@ -1035,3 +1035,11 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Result: BUILD SUCCESSFUL; 46 actionable tasks (7 executed, 39 up-to-date).
 - APK: android/build/outputs/apk/debug/android-debug.apk; 37,183,235 bytes; SHA-256 3B8A905F70FE887FCEC4A043DFCBEBB0EAB74F693237AEEED52F0791F361FE6D.
 - Packaging and Java compilation passed. No install, emulator, ADB rendering, device, or multiplayer gameplay run is claimed.
+
+## 2026-12-05 - Part 1: conditional Native actor render-completion wait
+
+- Added NativeActorCommandMailbox.awaitRenderCompletion(RemoteHero), restricted to the owner Actor thread. It waits in a condition loop on the same monitor used by GameScene's periodic notifications and rejects a pending command that was not consumed.
+- Added awaitRenderCompletionIgnoresPeriodicActorThreadNotifications. The regression holds the render completion callback, sends six monitor notifications, verifies the Actor thread does not resume, then releases the callback and verifies resumption occurs only after the in-flight reservation is released.
+- Extended the non-owner-thread regression to cover awaitRenderCompletion. NativeActorCommandMailboxTest now declares seven tests in total (the earlier 6/6 record above predates this addition).
+- Verification status for this exact commit: PENDING GitHub Actions; do not claim a test pass until the exact-head Android job reports success.
+- Scope: conditional wait primitive only. No Actor.process/GameScene binding, no move execution, no scheduler time spend, no transaction journal/rollback, no event/sequence creation or delivery, and no ACTION/MOVE enablement.
