@@ -1207,3 +1207,12 @@ unsupported terrain, occupancy, traps, plants, heaps and blob effects retain the
 rejection values; a sprite-less/moving actor is rejected only when the requested step is otherwise
 valid. The two integration cases that expect an otherwise-valid step now attach a live linked
 CharSprite to a Group, matching the production requirement. The safety rule itself is unchanged.
+
+
+### Batch 11-B headless fixture follow-up
+
+The accepted-move fixture for movement-modifier coverage now attaches its CharSprite only after
+Vertigo and GreaterHaste have been added/removed. With a sprite present, the native Char.add()
+path may emit localized status text; the Core headless integration fixture intentionally does not
+load message bundles. Delaying the visual setup keeps the modifier checks focused on preflight,
+then validates the live Sprite gate on the final otherwise-accepted path.

@@ -1243,3 +1243,12 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   and continue to assert their more specific rejection reasons.
 - The production requirement is unchanged: no otherwise-valid Native MOVE may proceed without a
   live, stationary, correctly linked sprite attached to a Group.
+
+
+### Batch 11-B headless fixture follow-up
+
+- Delayed CharSprite attachment in nativeMovePreflightRejectsUnjournaledMovementModifiers until
+  after Vertigo/GreaterHaste setup and cleanup. The live visual remains present for the final
+  accepted-preflight assertion.
+- This avoids invoking UI localized status text while the headless fixture is manipulating buffs;
+  it does not change any runtime preflight behavior.

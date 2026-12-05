@@ -1,3 +1,18 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (HEADLESS SPRITE FIXTURE ORDER)
+
+- Parent: `dfac8cb23e7f87d53e7d7b3cac7134bac0a9f114`.
+- The first rejection-priority fix moved the Sprite check to the final preflight condition and
+  restored the existing movement rejection assertions. The next exact-head CI then exposed one
+  test-fixture-only issue: adding Vertigo/GreaterHaste after attaching a CharSprite invoked the
+  normal localized status path, but the headless Core fixture does not load message bundles.
+- The integration test now attaches the CharSprite after buff setup/cleanup and before the final
+  otherwise-valid evaluation. Runtime behavior and the Sprite safety gate are unchanged.
+- Exact-head CI is still required. No movement executor, real rollback capture, event/sequence
+  commit or peer delivery is enabled.
+- WebGPT task remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE PREFLIGHT REJECTION PRIORITY FIX)
 
 - Parent: `de82c00ddfb747bb4921ad7243fcf37502a93c42`.

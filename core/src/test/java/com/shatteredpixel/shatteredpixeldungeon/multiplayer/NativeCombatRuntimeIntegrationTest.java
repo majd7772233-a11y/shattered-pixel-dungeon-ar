@@ -167,7 +167,6 @@ public class NativeCombatRuntimeIntegrationTest {
         remote.HP = remote.HT = 20;
         remote.pos = 12 * level.width() + 12;
         Actor.add(remote);
-        attachPreflightSprite(remote);
 
         int target = remote.pos + 1;
         level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
@@ -188,6 +187,9 @@ public class NativeCombatRuntimeIntegrationTest {
                 NativeMoveStepPreflight.evaluate(remote, level, target));
 
         remote.subClass = HeroSubClass.NONE;
+        // Attach the visual only after buff setup: Char.add() may emit localized status text
+        // when a sprite exists, while this Core test intentionally has no message assets.
+        attachPreflightSprite(remote);
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
     }
