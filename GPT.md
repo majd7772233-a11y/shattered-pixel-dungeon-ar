@@ -1,3 +1,19 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (REMOTE SPRITE HEADLESS CAMERA FIX; CI PENDING)
+
+- Parent: `3659e2239156442a566661b09f6e07f18f749e8c`.
+- Exact-head run [47540705042](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47540705042)
+  compiled production sources but failed the new sprite ownership test because Camera.main was null
+  in Core headless mode. Gradle reported 454 tests completed, 1 failed; Backend and Durable Object
+  jobs passed.
+- The test fixture now supplies a minimal 1x1, zoom-1 Noosa Camera while constructing the remote
+  HeroSprite and restores the previous Camera.main in finally. This is test-only setup; production
+  sprite and camera behavior are unchanged by the correction.
+- Remote sprite ownership implementation remains at `3659e2239156442a566661b09f6e07f18f749e8c`.
+  The follow-up test/docs correction and its exact-head CI are pending.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (REMOTE HERO SPRITE OWNERSHIP / CAMERA ISOLATION; CI PENDING)
 
 - Parent HEAD: `2d979da4fdb207eeab27594df4311cc5bb02a6db`.

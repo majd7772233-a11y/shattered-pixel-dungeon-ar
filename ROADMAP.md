@@ -1771,3 +1771,12 @@ LAN as a playable match until those remaining pieces have tests.
 - This is a visual ownership prerequisite only; no movement executor or transaction commit is wired.
 - Exact-head CI pending.
 
+## 2026-12-05 - Batch 11-C follow-up: headless camera fixture correction (CI pending)
+
+- Exact-head run [47540705042](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47540705042)
+  compiled production code but the new sprite-owner regression failed because PixelScene.align()
+  requires Camera.main even in a headless Core test. Gradle reported 454 tests completed, 1 failed.
+- The test now installs a minimal 1x1, zoom-1 Noosa Camera for the duration of remote sprite
+  construction and restores the previous static camera in finally. This is test fixture setup only.
+- Production sprite ownership and camera-follow behavior are unchanged. Exact-head CI is pending.
+

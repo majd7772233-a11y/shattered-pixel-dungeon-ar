@@ -146,28 +146,36 @@ public class NativeCombatRuntimeIntegrationTest {
         seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
         seedHeadlessTexture(hero.heroClass.spritesheet(), 12, 15 * 8);
 
-        CharSprite localSprite = new CharSprite();
-        hero.sprite = localSprite;
+        com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        // CharSprite.place() uses PixelScene.align(Camera.main, ...). A headless Core test
+        // has no renderer camera, so supply a minimal zoom-only camera for positioning.
+        com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+        try {
+            CharSprite localSprite = new CharSprite();
+            hero.sprite = localSprite;
 
-        RemoteHero remote = new RemoteHero();
-        remote.heroClass = HeroClass.WARRIOR;
-        remote.HP = remote.HT = 20;
-        remote.pos = 12 * level.width() + 12;
-        Actor.add(remote);
+            RemoteHero remote = new RemoteHero();
+            remote.heroClass = HeroClass.WARRIOR;
+            remote.HP = remote.HT = 20;
+            remote.pos = 12 * level.width() + 12;
+            Actor.add(remote);
 
-        HeroSprite remoteSprite = new HeroSprite(remote);
-        Group remoteSpriteParent = new Group();
-        remoteSpriteParent.add(remoteSprite);
+            HeroSprite remoteSprite = new HeroSprite(remote);
+            Group remoteSpriteParent = new Group();
+            remoteSpriteParent.add(remoteSprite);
 
-        Assert.assertSame("The visual must be linked to the exact RemoteHero",
-                remote, remoteSprite.ch);
-        Assert.assertSame("The remote actor owns its new sprite pointer", remoteSprite, remote.sprite);
-        Assert.assertSame("Remote construction must not replace Dungeon.hero.sprite",
-                localSprite, hero.sprite);
-        Assert.assertNotSame("Local and remote Heroes cannot share one sprite",
-                hero.sprite, remote.sprite);
-        Assert.assertSame("The remote sprite must be attached to a Group for movement tweening",
-                remoteSpriteParent, remoteSprite.parent);
+            Assert.assertSame("The visual must be linked to the exact RemoteHero",
+                    remote, remoteSprite.ch);
+            Assert.assertSame("The remote actor owns its new sprite pointer", remoteSprite, remote.sprite);
+            Assert.assertSame("Remote construction must not replace Dungeon.hero.sprite",
+                    localSprite, hero.sprite);
+            Assert.assertNotSame("Local and remote Heroes cannot share one sprite",
+                    hero.sprite, remote.sprite);
+            Assert.assertSame("The remote sprite must be attached to a Group for movement tweening",
+                    remoteSpriteParent, remoteSprite.parent);
+        } finally {
+            com.watabou.noosa.Camera.main = previousCamera;
+        }
     }
 
     @Test

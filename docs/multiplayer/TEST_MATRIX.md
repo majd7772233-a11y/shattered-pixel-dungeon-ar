@@ -1345,3 +1345,10 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Added `remoteHeroSpriteConstructionKeepsTheLocalHeroSpriteOwnedByTheLocalHero`.
 - Exact-head CI pending; no Native MOVE executor enabled.
 
+### Batch 11-C follow-up - headless camera initialization
+
+- First run 47540705042 failed only the new sprite regression because Camera.main was null in Core
+  headless tests; Gradle reported 454 tests completed, 1 failed.
+- The test now uses a minimal zoom-only Camera and restores the original Camera.main in finally.
+- Production camera/sprite code is unchanged by this follow-up. Exact-head CI pending.
+

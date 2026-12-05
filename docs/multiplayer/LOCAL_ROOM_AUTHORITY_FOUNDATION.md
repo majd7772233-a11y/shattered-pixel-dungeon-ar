@@ -1333,3 +1333,11 @@ pointer intact, links the exact RemoteHero, assigns its sprite pointer, and atta
 This removes a cross-character visual ownership hazard, but it does not implement Native movement
 or prove a complete rollback baseline.
 
+### Batch 11-C follow-up - headless camera fixture
+
+The first exact-head test run found that PixelScene.align(Camera.main, ...) reads Camera.zoom during
+CharSprite.place(). The headless Core test had no Camera.main, so it failed before reaching the
+sprite ownership assertions. The regression now installs a minimal 1x1, zoom-1 Camera for the
+duration of sprite construction and restores the original static Camera.main in a finally block.
+This changes test setup only; it does not alter runtime camera behavior.
+
