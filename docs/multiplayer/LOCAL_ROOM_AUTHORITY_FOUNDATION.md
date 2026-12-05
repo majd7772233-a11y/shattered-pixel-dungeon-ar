@@ -1052,3 +1052,31 @@ is suppressed.
 - This closes only the mailbox-level stale-context fence. Production GameScene identity and
   sessionGeneration capture, teardown invalidation wiring and Actor.process integration remain
   pending part 3/4 integration. No gameplay ACTION/MOVE was enabled.
+
+
+## 19. Addendum - 2026-12-05 - Production Actor scheduler and GameScene mailbox binding (part 3)
+
+Actor.process captures the mailbox bound to its owner thread and checks its health before selecting
+another actor. After the existing RemoteHero.act() returns true, the scheduler consumes only a
+command keyed to that exact RemoteHero identity. RemoteHero.act() itself remains unchanged and
+continues to spend exactly TICK. When a command is consumed, Actor.process retains current as the
+waiting actor while awaiting the render-thread completion callback; it then yields before selecting
+another actor. Interrupted mailbox waits preserve the actor-specific condition and re-enter the wait.
+
+GameScene creates one mailbox for each new Actor thread. Its context guard captures the exact
+GameScene instance, current Level identity and MultiplayerManager sessionGeneration. Scene teardown
+invalidates the mailbox before waiting for Actor-thread termination. Terminal mailbox failures stop
+the scheduler and prevent GameScene.update() from restarting it in the same scene; ordinary context
+invalidation stops the old thread without latching a permanent failure. Teardown waits for actual
+Actor-thread exit, while pause continues to wait only for the active actor turn to become idle.
+
+Regression coverage:
+- actorProcessWaitsForRenderCompletionAfterRemoteHeroTick drives the real Actor.process() loop,
+  proves exactly one TICK is spent before operation execution, and verifies Actor.processing stays
+  true until the render callback returns.
+- actorProcessStopsAfterNativeMailboxTerminalFailure rejects render dispatch and verifies the
+  real scheduler stops while preserving the spent TICK.
+
+No production submitter is connected to user/network actions. No Native MOVE/ACTION executor,
+rollback journal, EVENT_BATCH/sequence commit, recipient-bound delivery or LAN Start enablement is
+added. The scheduler barrier is infrastructure only.

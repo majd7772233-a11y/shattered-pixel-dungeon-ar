@@ -109,16 +109,20 @@ public final class NativeActorCommandMailbox {
             throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
         }
         if (actor == null) return false;
-        if (!isContextValid()) {
-            invalidateContext();
-            throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
-        }
+        checkHealthy();
 
         final Command<?> command;
         synchronized (actorThread) {
             synchronized (this) {
+                if (terminalFailure != null) {
+                    throw new IllegalStateException(
+                            "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                }
                 if (contextInvalidated) {
                     throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                }
+                if (closed) {
+                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_MAILBOX_CLOSED");
                 }
                 command = pending.remove(actor);
                 if (command != null) inFlight.put(actor, command);
@@ -154,10 +158,11 @@ public final class NativeActorCommandMailbox {
         synchronized (actorThread) {
             while (true) {
                 synchronized (this) {
-                    if (contextInvalidated) {
-                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
-                    }
                     if (terminalFailure != null) {
+                        throw new IllegalStateException(
+                                "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                    }
+                    if (contextInvalidated) {
                         throw new IllegalStateException(
                                 "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
                     }
@@ -204,6 +209,31 @@ public final class NativeActorCommandMailbox {
         synchronized (actorThread) {
             synchronized (this) {
                 return closed;
+            }
+        }
+    }
+
+    /**
+     * Must be called by the owner Actor thread before selecting another actor.
+     * Terminal infrastructure failures take precedence over ordinary lifecycle invalidation.
+     */
+    public void checkHealthy() {
+        if (Thread.currentThread() != actorThread) {
+            throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
+        }
+        if (!isContextValid()) invalidateContext();
+        synchronized (actorThread) {
+            synchronized (this) {
+                if (terminalFailure != null) {
+                    throw new IllegalStateException(
+                            "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                }
+                if (contextInvalidated) {
+                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                }
+                if (closed) {
+                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_MAILBOX_CLOSED");
+                }
             }
         }
     }

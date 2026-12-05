@@ -1121,3 +1121,20 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   counts; no aggregate test total is claimed.
 - Mailbox-level stale-context protection is verified. GameScene/session-generation injection and
   teardown wiring remain pending; no Native MOVE or ACTION acceptance is inferred.
+
+
+## 2026-12-05 - Part 3: production Actor scheduler and GameScene mailbox binding
+
+- Actor.process captures the mailbox bound to its owner thread, checks health before selecting
+  actors, and consumes commands only for the exact selected RemoteHero after its normal act().
+- RemoteHero.act() remains unchanged and spends exactly TICK. The scheduler preserves current and
+  Actor.processing throughout the render completion wait, then yields to the render loop.
+- GameScene creates the mailbox before starting the Actor thread. The guard captures exact
+  GameScene identity, Level identity, sessionGeneration and teardown state. destroy() invalidates
+  before waiting for Actor-thread termination.
+- Terminal mailbox failures stop the real scheduler and block automatic restart in that scene;
+  context invalidation stops the old scheduler without treating teardown as success.
+- Added two real Actor.process regressions for render-completion gating and terminal-stop behavior.
+- No production user/network command submitter, movement, rollback, event/sequence commit,
+  recipient delivery or ACTION/MOVE enablement is introduced.
+- Exact-head Core/Headless/Android CI is required before acceptance.

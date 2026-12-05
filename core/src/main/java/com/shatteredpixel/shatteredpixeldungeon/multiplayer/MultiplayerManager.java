@@ -473,7 +473,7 @@ public class MultiplayerManager implements TransportCallback {
       reconnectBaseDelayMs = Math.max(1L, reconnectDelayMs);
       maxReconnectAttempts = Math.max(0, retries);
    }
-   long getSessionGeneration() { return sessionGeneration; }
+   public long getSessionGeneration() { return sessionGeneration; }
    long getSessionGenerationForTests() { return getSessionGeneration(); }
 
    private void notifyRoomLobbyStateChanged() {

@@ -75,6 +75,7 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.rooms.secret.SecretRoom;
 import com.shatteredpixel.shatteredpixeldungeon.levels.traps.Trap;
 import com.shatteredpixel.shatteredpixeldungeon.messages.Messages;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
+import com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailbox;
 import com.shatteredpixel.shatteredpixeldungeon.plants.Plant;
 import com.shatteredpixel.shatteredpixeldungeon.sprites.CharSprite;
 import com.shatteredpixel.shatteredpixeldungeon.sprites.DiscardedItemSprite;
@@ -158,6 +159,10 @@ import java.util.Locale;
 public class GameScene extends PixelScene {
 
 	static GameScene scene;
+
+    private static volatile NativeActorCommandMailbox actorCommandMailbox;
+    private static volatile GameScene actorCommandMailboxOwner;
+    private volatile boolean actorContextInvalidated;
 
 	private SkinnedBlock water;
 	private DungeonTerrainTilemap tiles;
@@ -247,6 +252,8 @@ public class GameScene extends PixelScene {
 		float largeInsetTop = Game.platform.getSafeInsets(PlatformSupport.INSET_LRG).scale(1f/defaultZoom).top;
 
 		scene = this;
+        actorContextInvalidated = false;
+        Actor.resetNativeActorSchedulerFailure();
 
 		terrain = new Group();
 		add( terrain );
@@ -774,7 +781,9 @@ public class GameScene extends PixelScene {
 	}
 	
 	public void destroy() {
-		
+        actorContextInvalidated = true;
+        endActorThread();
+
 		//tell the actor thread to finish, then wait for it to complete any actions it may be doing.
 		if (!waitForActorThread( 4500, true )){
 			Throwable t = new Throwable();
@@ -792,28 +801,42 @@ public class GameScene extends PixelScene {
 	}
 	
 	public static void endActorThread(){
-		if (actorThread != null && actorThread.isAlive()){
-			Actor.keepActorThreadAlive = false;
-			actorThread.interrupt();
-		}
-	}
+        GameScene owner = actorCommandMailboxOwner;
+        if (owner != null) owner.actorContextInvalidated = true;
 
-	public boolean waitForActorThread(int msToWait, boolean interrupt){
-		if (actorThread == null || !actorThread.isAlive()) {
-			return true;
-		}
-		synchronized (actorThread) {
-			if (interrupt) actorThread.interrupt();
-			try {
-				actorThread.wait(msToWait);
-			} catch (InterruptedException e) {
-				ShatteredPixelDungeon.reportException(e);
-			}
-			return !Actor.processing();
-		}
-	}
-	
-	@Override
+        NativeActorCommandMailbox mailbox = actorCommandMailbox;
+        actorCommandMailbox = null;
+        actorCommandMailboxOwner = null;
+        Actor.bindNativeActorCommandMailbox(null);
+        if (mailbox != null) mailbox.invalidateContext();
+
+        Actor.keepActorThreadAlive = false;
+        Thread thread = actorThread;
+        if (thread != null && thread.isAlive()) thread.interrupt();
+    }
+
+    public boolean waitForActorThread(int msToWait, boolean interrupt){
+        Thread thread = actorThread;
+        if (thread == null || !thread.isAlive()) return true;
+
+        long deadline = System.currentTimeMillis() + Math.max(0, msToWait);
+        synchronized (thread) {
+            if (interrupt) thread.interrupt();
+            while (thread.isAlive() && (interrupt || Actor.processing())) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) break;
+                try {
+                    thread.wait(remaining);
+                } catch (InterruptedException e) {
+                    ShatteredPixelDungeon.reportException(e);
+                    break;
+                }
+            }
+        }
+        return interrupt ? !thread.isAlive() : !Actor.processing();
+    }
+
+    @Override
 	public synchronized void onPause() {
 		try {
 			if (!Dungeon.hero.ready) waitForActorThread(500, false);
@@ -872,7 +895,8 @@ public class GameScene extends PixelScene {
 			waterOfs = water.offsetY(); //re-assign to account for auto adjust
 		}
 
-		if (!Actor.processing() && Dungeon.hero.isAlive() && MultiplayerManager.getInstance().isRoomGameplayAllowed()) {
+		if (!Actor.hasNativeActorSchedulerFailure() && !Actor.processing()
+                && Dungeon.hero.isAlive() && MultiplayerManager.getInstance().isRoomGameplayAllowed()) {
 			if (actorThread == null || !actorThread.isAlive()) {
 				
 				actorThread = new Thread() {
@@ -881,6 +905,22 @@ public class GameScene extends PixelScene {
 						Actor.process();
 					}
 				};
+
+                final GameScene mailboxOwner = this;
+                final MultiplayerManager mailboxManager = MultiplayerManager.getInstance();
+                final long mailboxSessionGeneration = mailboxManager.getSessionGeneration();
+                final Level mailboxLevel = Dungeon.level;
+                NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                        actorThread,
+                        command -> Game.runOnRenderThread(command::run),
+                        () -> !mailboxOwner.actorContextInvalidated
+                                && scene == mailboxOwner
+                                && !Game.switchingScene()
+                                && Dungeon.level == mailboxLevel
+                                && mailboxManager.getSessionGeneration() == mailboxSessionGeneration);
+                actorCommandMailbox = mailbox;
+                actorCommandMailboxOwner = mailboxOwner;
+                Actor.bindNativeActorCommandMailbox(mailbox);
 
 				//if cpu cores are limited, game should prefer drawing the current frame
 				if (Runtime.getRuntime().availableProcessors() == 1) {
@@ -932,7 +972,8 @@ public class GameScene extends PixelScene {
 
 		}
 
-		cellSelector.enable(Dungeon.hero.ready && MultiplayerManager.getInstance().isRoomGameplayAllowed());
+		cellSelector.enable(Dungeon.hero.ready && !Actor.hasNativeActorSchedulerFailure()
+                && MultiplayerManager.getInstance().isRoomGameplayAllowed());
 
 		if (!toDestroy.isEmpty()) {
 			for (Gizmo g : toDestroy) {

@@ -25,6 +25,7 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.Statistics;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Buff;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Mob;
 import com.shatteredpixel.shatteredpixeldungeon.levels.VaultLevel;
 import com.shatteredpixel.shatteredpixeldungeon.multiplayer.MultiplayerManager;
@@ -192,6 +193,7 @@ public abstract class Actor implements Bundlable {
 	private static volatile Actor pendingMultiplayerSharedActorResult;
 
     private static volatile NativeActorCommandMailbox nativeActorCommandMailbox;
+    private static volatile IllegalStateException nativeActorSchedulerFailure;
 
 	private static SparseArray<Actor> ids = new SparseArray<>();
 	private static int nextID = 1;
@@ -282,6 +284,22 @@ public abstract class Actor implements Bundlable {
         nativeActorCommandMailbox = mailbox;
     }
 
+    public static boolean hasNativeActorSchedulerFailure() {
+        return nativeActorSchedulerFailure != null;
+    }
+
+    public static void resetNativeActorSchedulerFailure() {
+        nativeActorSchedulerFailure = null;
+    }
+
+    private static void stopNativeActorScheduler(IllegalStateException failure) {
+        keepActorThreadAlive = false;
+        current = null;
+        if (!"NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED".equals(failure.getMessage())) {
+            nativeActorSchedulerFailure = failure;
+        }
+    }
+
     public static boolean processing(){
 		return current != null;
 	}
@@ -348,105 +366,161 @@ public abstract class Actor implements Bundlable {
     }
 
     public static void process() {
-		
-		boolean doNext;
-		boolean interrupted = false;
 
-		do {
-			
-			current = null;
-			if (!interrupted && !Game.switchingScene()) {
-				float earliest = Float.MAX_VALUE;
+        final NativeActorCommandMailbox actorCommandMailbox = nativeActorCommandMailbox;
+        RemoteHero awaitingNativeCommandCompletion = null;
+        boolean interrupted = false;
 
-				synchronized (Actor.class) {
-					for (Actor actor : all) {
-						if (shouldSkipMultiplayerSharedActor(actor)) continue;
+        try {
+            do {
+                boolean doNext = false;
+                boolean completedMailboxTurn = false;
 
-						//some actors will always go before others if time is equal.
-						if (actor.time < earliest ||
-								actor.time == earliest && (current == null || actor.actPriority > current.actPriority)) {
-							earliest = actor.time;
-							current = actor;
-						}
-
-					}
-				}
-			}
-
-			if  (current != null) {
-
-				now = current.time;
-				Actor acting = current;
-
-				if (acting instanceof Char && ((Char) acting).sprite != null) {
-					// If it's character's turn to act, but its sprite
-					// is moving, wait till the movement is over
-					try {
-						synchronized (((Char)acting).sprite) {
-							if (((Char)acting).sprite.isMoving) {
-								((Char) acting).sprite.wait();
-							}
-						}
-					} catch (InterruptedException e) {
-						interrupted = true;
-					}
-				}
-				
-				interrupted = interrupted || Thread.interrupted();
-				
-				if (interrupted){
-					doNext = false;
-					current = null;
-				} else {
-					NativeHeroBuffTickPublisher.TickCapture heroBuffTick =
-                            NativeHeroBuffTickPublisher.capture(acting);
+                if (keepActorThreadAlive && actorCommandMailbox != null) {
                     try {
-                        doNext = acting.act();
-                    } catch (RuntimeException | Error actorFailure) {
-                        NativeHeroBuffTickPublisher.abort(heroBuffTick);
-                        throw actorFailure;
-                    }
-                    if (heroBuffTick != null) NativeHeroBuffTickPublisher.publish(heroBuffTick);
-                    if (doNext) {
-                        if (shouldPublishMultiplayerSharedActorResult(acting)) {
-                            MultiplayerManager.getInstance().publishNativeWorldActorResult(acting);
+                        actorCommandMailbox.checkHealthy();
+                        if (awaitingNativeCommandCompletion != null) {
+                            current = awaitingNativeCommandCompletion;
+                            actorCommandMailbox.awaitRenderCompletion(awaitingNativeCommandCompletion);
+                            awaitingNativeCommandCompletion = null;
+                            current = null;
+                            completedMailboxTurn = true;
                         }
-                    } else {
-                        deferMultiplayerSharedActorResult(acting);
+                    } catch (InterruptedException waitInterrupted) {
+                        Thread.interrupted();
+                    } catch (IllegalStateException mailboxFailure) {
+                        stopNativeActorScheduler(mailboxFailure);
+                        awaitingNativeCommandCompletion = null;
+                        current = null;
                     }
-					if (doNext && (Dungeon.hero == null || !Dungeon.hero.isAlive())) {
-						doNext = false;
-						current = null;
-					}
-				}
-			} else {
-				doNext = false;
-			}
+                }
 
-			if (!doNext){
-				synchronized (Thread.currentThread()) {
-					
-					interrupted = interrupted || Thread.interrupted();
-					
-					if (interrupted){
-						current = null;
-						interrupted = false;
-					}
+                if (keepActorThreadAlive && awaitingNativeCommandCompletion == null
+                        && !completedMailboxTurn && !interrupted && !Game.switchingScene()) {
+                    current = null;
+                    float earliest = Float.MAX_VALUE;
+                    synchronized (Actor.class) {
+                        for (Actor actor : all) {
+                            if (shouldSkipMultiplayerSharedActor(actor)) continue;
+                            if (actor.time < earliest
+                                    || actor.time == earliest
+                                    && (current == null || actor.actPriority > current.actPriority)) {
+                                earliest = actor.time;
+                                current = actor;
+                            }
+                        }
+                    }
+                } else if (awaitingNativeCommandCompletion != null) {
+                    current = awaitingNativeCommandCompletion;
+                }
 
-					//signals to the gamescene that actor processing is finished for now
-					Thread.currentThread().notify();
-					
-					try {
-						Thread.currentThread().wait();
-					} catch (InterruptedException e) {
-						interrupted = true;
-					}
-				}
-			}
+                if (keepActorThreadAlive && awaitingNativeCommandCompletion == null
+                        && !completedMailboxTurn && current != null) {
+                    now = current.time;
+                    Actor acting = current;
 
-		} while (keepActorThreadAlive);
-	}
-	
+                    if (acting instanceof Char && ((Char) acting).sprite != null) {
+                        try {
+                            synchronized (((Char) acting).sprite) {
+                                if (((Char) acting).sprite.isMoving) {
+                                    ((Char) acting).sprite.wait();
+                                }
+                            }
+                        } catch (InterruptedException e) {
+                            interrupted = true;
+                        }
+                    }
+
+                    interrupted = interrupted || Thread.interrupted();
+                    if (interrupted) {
+                        doNext = false;
+                        current = null;
+                    } else {
+                        NativeHeroBuffTickPublisher.TickCapture heroBuffTick =
+                                NativeHeroBuffTickPublisher.capture(acting);
+                        try {
+                            doNext = acting.act();
+                        } catch (RuntimeException | Error actorFailure) {
+                            NativeHeroBuffTickPublisher.abort(heroBuffTick);
+                            throw actorFailure;
+                        }
+                        if (heroBuffTick != null) NativeHeroBuffTickPublisher.publish(heroBuffTick);
+
+                        if (doNext) {
+                            if (shouldPublishMultiplayerSharedActorResult(acting)) {
+                                MultiplayerManager.getInstance().publishNativeWorldActorResult(acting);
+                            }
+                        } else {
+                            deferMultiplayerSharedActorResult(acting);
+                        }
+
+                        if (doNext && (Dungeon.hero == null || !Dungeon.hero.isAlive())) {
+                            doNext = false;
+                            current = null;
+                        }
+
+                        if (doNext && keepActorThreadAlive && actorCommandMailbox != null
+                                && acting instanceof RemoteHero) {
+                            RemoteHero remoteHero = (RemoteHero) acting;
+                            try {
+                                if (actorCommandMailbox.runForActor(remoteHero)) {
+                                    awaitingNativeCommandCompletion = remoteHero;
+                                    current = remoteHero;
+                                    actorCommandMailbox.awaitRenderCompletion(remoteHero);
+                                    awaitingNativeCommandCompletion = null;
+                                    current = null;
+                                    doNext = false;
+                                }
+                            } catch (InterruptedException waitInterrupted) {
+                                Thread.interrupted();
+                                doNext = false;
+                            } catch (IllegalStateException mailboxFailure) {
+                                stopNativeActorScheduler(mailboxFailure);
+                                awaitingNativeCommandCompletion = null;
+                                current = null;
+                                doNext = false;
+                            }
+                        }
+                    }
+                }
+
+                if (!keepActorThreadAlive) {
+                    awaitingNativeCommandCompletion = null;
+                    current = null;
+                    doNext = false;
+                }
+
+                if (!doNext) {
+                    if (awaitingNativeCommandCompletion != null && keepActorThreadAlive) {
+                        continue;
+                    }
+                    synchronized (Thread.currentThread()) {
+                        interrupted = interrupted || Thread.interrupted();
+                        if (interrupted) {
+                            current = null;
+                            interrupted = false;
+                        }
+                        Thread.currentThread().notifyAll();
+                        if (keepActorThreadAlive) {
+                            try {
+                                Thread.currentThread().wait();
+                            } catch (InterruptedException e) {
+                                interrupted = true;
+                            }
+                        }
+                    }
+                }
+            } while (keepActorThreadAlive);
+        } finally {
+            awaitingNativeCommandCompletion = null;
+            current = null;
+            synchronized (Thread.currentThread()) {
+                Thread.currentThread().notifyAll();
+            }
+        }
+    }
+
+
 	public static void add( Actor actor ) {
 		add( actor, now );
 	}

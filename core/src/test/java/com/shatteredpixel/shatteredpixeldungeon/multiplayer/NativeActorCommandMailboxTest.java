@@ -1,5 +1,8 @@
 package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
+import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
+import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
 import org.junit.Assert;
 import org.junit.Test;
@@ -245,6 +248,137 @@ public class NativeActorCommandMailboxTest {
             Assert.assertFalse(mailbox.submit(new RemoteHero(), () -> "retry",
                     (value, failure) -> Assert.fail("Invalid context must reject submissions")));
             Assert.assertEquals(0, renderDispatcher.size());
+        }
+    }
+
+    @Test
+    public void actorProcessWaitsForRenderCompletionAfterRemoteHeroTick() throws Exception {
+        Hero previousHero = Dungeon.hero;
+        Actor.clear();
+        Actor.resetNativeActorSchedulerFailure();
+        Actor.keepActorThreadAlive = true;
+        RemoteHero actor = new RemoteHero();
+        Dungeon.hero = actor;
+        Actor.add(actor);
+
+        CountDownLatch startScheduler = new CountDownLatch(1);
+        CountDownLatch operationRan = new CountDownLatch(1);
+        AtomicReference<Thread> operationThread = new AtomicReference<>();
+        AtomicReference<Float> cooldownAtOperation = new AtomicReference<>();
+        AtomicBoolean completionReturned = new AtomicBoolean(false);
+        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        Thread scheduler = new Thread(() -> {
+            try {
+                startScheduler.await();
+                Actor.process();
+            } catch (Throwable failure) {
+                threadFailure.set(failure);
+            }
+        }, "NativeActorCommandMailboxTest-ProductionActor");
+        NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(scheduler, renderDispatcher);
+        Actor.bindNativeActorCommandMailbox(mailbox);
+        float startingCooldown = actor.cooldown();
+
+        try {
+            scheduler.start();
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                operationThread.set(Thread.currentThread());
+                cooldownAtOperation.set(actor.cooldown());
+                operationRan.countDown();
+                return "native-result";
+            }, (value, failure) -> {
+                completionReturned.set(true);
+                Actor.keepActorThreadAlive = false;
+            }));
+            startScheduler.countDown();
+
+            Assert.assertTrue("Actor.process must reach the exact RemoteHero mailbox turn",
+                    operationRan.await(2, TimeUnit.SECONDS));
+            Assert.assertSame(scheduler, operationThread.get());
+            Assert.assertEquals(startingCooldown + Actor.TICK, cooldownAtOperation.get(), 0.0001f);
+            Assert.assertTrue("Actor.processing must remain true during render completion",
+                    Actor.processing());
+            Assert.assertEquals(1, mailbox.inFlightCount());
+            Assert.assertFalse(completionReturned.get());
+
+            renderDispatcher.runNext();
+            scheduler.join(2000);
+
+            Assert.assertFalse("Actor.process must exit after completion requests stop", scheduler.isAlive());
+            Assert.assertNull(threadFailure.get());
+            Assert.assertTrue(completionReturned.get());
+            Assert.assertFalse(Actor.processing());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertFalse(Actor.hasNativeActorSchedulerFailure());
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            mailbox.invalidateContext();
+            scheduler.interrupt();
+            scheduler.join(2000);
+            Actor.bindNativeActorCommandMailbox(null);
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.clear();
+            Dungeon.hero = previousHero;
+        }
+    }
+
+    @Test
+    public void actorProcessStopsAfterNativeMailboxTerminalFailure() throws Exception {
+        Hero previousHero = Dungeon.hero;
+        Actor.clear();
+        Actor.resetNativeActorSchedulerFailure();
+        Actor.keepActorThreadAlive = true;
+        RemoteHero actor = new RemoteHero();
+        Dungeon.hero = actor;
+        Actor.add(actor);
+
+        CountDownLatch startScheduler = new CountDownLatch(1);
+        CountDownLatch operationRan = new CountDownLatch(1);
+        AtomicReference<Throwable> threadFailure = new AtomicReference<>();
+        java.util.concurrent.Executor rejectingDispatcher = command -> {
+            throw new java.util.concurrent.RejectedExecutionException("render-dispatcher-closed");
+        };
+        Thread scheduler = new Thread(() -> {
+            try {
+                startScheduler.await();
+                Actor.process();
+            } catch (Throwable failure) {
+                threadFailure.set(failure);
+            }
+        }, "NativeActorCommandMailboxTest-TerminalActor");
+        NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(scheduler, rejectingDispatcher);
+        Actor.bindNativeActorCommandMailbox(mailbox);
+        float startingCooldown = actor.cooldown();
+
+        try {
+            scheduler.start();
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                operationRan.countDown();
+                return "native-result";
+            }, (value, failure) -> Assert.fail("Rejected render dispatcher cannot complete")));
+            startScheduler.countDown();
+
+            Assert.assertTrue(operationRan.await(2, TimeUnit.SECONDS));
+            scheduler.join(2000);
+
+            Assert.assertFalse("Terminal mailbox failure must stop Actor.process", scheduler.isAlive());
+            Assert.assertNull(threadFailure.get());
+            Assert.assertTrue(Actor.hasNativeActorSchedulerFailure());
+            Assert.assertEquals(startingCooldown + Actor.TICK, actor.cooldown(), 0.0001f);
+            Assert.assertFalse(Actor.processing());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            mailbox.invalidateContext();
+            scheduler.interrupt();
+            scheduler.join(2000);
+            Actor.bindNativeActorCommandMailbox(null);
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.clear();
+            Dungeon.hero = previousHero;
         }
     }
 
