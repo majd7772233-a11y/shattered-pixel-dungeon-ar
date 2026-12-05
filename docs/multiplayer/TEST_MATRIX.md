@@ -1061,3 +1061,10 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Added terminalFailureSkipsAlreadyQueuedCompletionCallbacks. It verifies a callback queued behind a failing completion is skipped after terminal failure, its in-flight slot is released, and its waiter observes the original terminal cause.
 - NativeActorCommandMailboxTest now declares nine tests.
 - This exact follow-up SHA's GitHub Actions result is pending; see the next checkpoint.
+
+
+### Part 2 concurrency hardening: serialize callback admission
+
+- Added a shared completionLock around the terminal-state check and each command completion callback. This closes the race where a terminal failure could be recorded from Actor Thread while another queued completion callback concurrently passed its preflight check.
+- This follow-up keeps callback execution serialized and ensures callbacks queued after a terminal transition are skipped. No new @Test declaration was needed; the existing terminalFailureSkipsAlreadyQueuedCompletionCallbacks regression covers queued callback suppression.
+- Commit 12320a33e8dfceefcaf7ac11a7d951f58dc87660 passed GitHub Actions run 47526124001 (all three jobs; see its exact-head verification entry). This additional lock hardening requires its own exact-head CI before acceptance.

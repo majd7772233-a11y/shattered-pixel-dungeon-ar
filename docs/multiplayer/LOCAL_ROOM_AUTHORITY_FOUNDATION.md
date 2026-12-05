@@ -979,3 +979,8 @@ Scope: part 2 makes mailbox completion fail closed. It is not yet wired into Act
 The render dispatcher is the serialized game/render thread. Each queued command completion now checks the retained terminal-failure state immediately before invoking its completion callback. If an earlier callback has already failed, later callbacks that were queued before that failure are skipped and their in-flight reservations are released; they cannot continue mutating room state after the mailbox has failed closed.
 
 NativeActorCommandMailboxTest adds terminalFailureSkipsAlreadyQueuedCompletionCallbacks. It queues two actor completions, forces the first to throw, then proves the second callback body is never invoked, its reservation is released, its waiter observes the original terminal cause, and new commands remain rejected.
+
+
+### Part 2 concurrency hardening - linearize completion callbacks with terminal failure
+
+Command completion callbacks now enter a shared completionLock. The terminal-state check and callback body are serialized as one section. When another path records a terminal mailbox failure, any completion callback queued behind the currently active callback observes the terminal state before its callback body is invoked and is skipped. A callback that already entered its serialized section is ordered before the terminal transition and is allowed to finish; no later callback may pass the check.

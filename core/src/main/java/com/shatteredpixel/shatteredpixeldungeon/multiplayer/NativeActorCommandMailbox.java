@@ -36,6 +36,7 @@ public final class NativeActorCommandMailbox {
     private final Map<RemoteHero, Command<?>> inFlight = new IdentityHashMap<>();
     private boolean closed;
     private Throwable terminalFailure;
+    private final Object completionLock = new Object();
 
     public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher) {
         this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING);
@@ -215,20 +216,22 @@ public final class NativeActorCommandMailbox {
         final Throwable completedFailure = failure;
         try {
             renderThreadDispatcher.execute(() -> {
-                // Render dispatch is serialized on the game thread. A different command
-                // may have failed before this queued callback begins; never commit after
-                // the mailbox entered its terminal failure state.
-                if (hasTerminalFailure()) {
+                // Serialize completion callbacks with one another. The terminal check and
+                // callback body form one ordered section, so a failure cannot race another
+                // callback past the terminal-state check.
+                synchronized (completionLock) {
+                    if (hasTerminalFailure()) {
+                        releaseInFlight(command);
+                        return;
+                    }
+                    try {
+                        command.completion.accept(completedResult, completedFailure);
+                    } catch (Throwable callbackFailure) {
+                        failTerminal(command, callbackFailure);
+                        return;
+                    }
                     releaseInFlight(command);
-                    return;
                 }
-                try {
-                    command.completion.accept(completedResult, completedFailure);
-                } catch (Throwable callbackFailure) {
-                    failTerminal(command, callbackFailure);
-                    return;
-                }
-                releaseInFlight(command);
             });
         } catch (Throwable dispatchFailure) {
             failTerminal(command, dispatchFailure);

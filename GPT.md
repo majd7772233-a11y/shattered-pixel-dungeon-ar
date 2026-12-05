@@ -1,3 +1,14 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 CALLBACK ADMISSION SERIALIZATION)
+
+- Parent: 12320a33e8dfceefcaf7ac11a7d951f58dc87660 on multiplayer-framework-core-14118577486727081892. The terminal-failure path already closes the mailbox, clears pending work, releases the failed actor reservation, retains the first cause and wakes waiters.
+- This follow-up adds completionLock around each command callback's terminal check and callback body. The shared lock serializes callbacks and linearizes their admission against terminal failure recorded from another thread. Any queued callback entering after the failure observes terminal state, is skipped and releases its reservation.
+- Existing nine NativeActorCommandMailboxTest cases cover dispatch rejection, completion callback failure, queued-callback suppression, wait wakeups, owner identity and pending cancellation. This lock-only hardening adds no new test declaration.
+- Exact-head GitHub Actions is required for this commit; the preceding commit 12320a33e8dfceefcaf7ac11a7d951f58dc87660 passed run 47526124001.
+- No Actor.process/GameScene integration, movement, rollback journal, event/sequence delivery or ACTION/MOVE enablement. Next integration must stop Actor scheduling on terminal wait failure while preserving RemoteHero.act TICK semantics.
+- Protected temporary batch plan and server/.wrangler remain untracked and untouched.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 FOLLOW-UP: SUPPRESS QUEUED COMPLETIONS AFTER TERMINAL FAILURE)
 
 - Parent: df111685b2be3fbe70b6790e3f5a7771889cbc13 on multiplayer-framework-core-14118577486727081892. Part 2 terminal failure state and failure propagation are in place.
