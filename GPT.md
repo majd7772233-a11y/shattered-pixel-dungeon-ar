@@ -1,22 +1,24 @@
-## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE ROLLBACK JOURNAL PRIMITIVE; NO EXECUTOR)
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE ROLLBACK JOURNAL FOUNDATION VERIFIED)
 
 - Branch: `multiplayer-framework-core-14118577486727081892`.
-- Starting HEAD: `9be16637976f26f7289cd13b6075dd9226a73f24`; its exact-head CI run
-  [47534318793](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47534318793)
-  initially exposed the existing same-seed Headless terrain assertion, then attempt 2 passed all
-  three jobs. Do not weaken or delete that generation test.
-- The next bounded Native MOVE prerequisite is a thread-confined reversible journal primitive.
-  It records a complete restoration before each forward mutation, replays restorations in reverse
-  order, attempts all restorations, and latches ROLLBACK_FAILED if any compensation fails.
-- This is infrastructure only; no Native SPD object before-images are automatically captured and
-  no production caller is wired. The implementation/test commit SHA and exact-head CI are captured
-  in the next documentation-only checkpoint.
-- Actor.process/NativeActorCommandMailbox integration remains verified at
-  `f1653321759a9034a83906753bb9d4c07568bbb4` / run 47534074057. RemoteHero.act remains passive
-  and spends TICK. ACTION/MOVE and LAN gameplay remain fail-closed.
-- Protected files Hero.java, Mob.java, WorldSnapshot.java and protected untracked paths
-  docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md / server/.wrangler/ remain untouched.
-- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open. Never close it.
+- Starting parent: `9be16637976f26f7289cd13b6075dd9226a73f24`.
+- Implementation/test/docs commit: `e603f834a387a8a438270a78931b4dd76be2db75`.
+- Exact-head GitHub Actions run [47535116134](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535116134)
+  completed **SUCCESS** on that SHA. Backend typecheck/tests, Durable Object SQLite rollback/eviction
+  and Android debug APK compile all passed. Android ran `:core:test`, `:core:headlessTest` and
+  `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL` with 61 actionable tasks. The log
+  did not print an aggregate JUnit count.
+- Added `NativeMoveMutationJournal` with eight focused tests. It is owner-thread confined, registers
+  before-image restoration before forward mutation, rolls back in reverse order, attempts all
+  compensations, and latches ROLLBACK_FAILED if any restore fails.
+- This is only a journal primitive. It has no production caller and captures no Native SPD state
+  automatically. NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove
+  remains default-null, SPDNativeRoomAuthorityPort has no move override, and no ACTION/MOVE,
+  sequence/event or recipient delivery is enabled.
+- The next docs-only checkpoint pins this code SHA and exact-head CI. Protected source/untracked paths
+  remain untouched. WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+
+---
 
 ---
 

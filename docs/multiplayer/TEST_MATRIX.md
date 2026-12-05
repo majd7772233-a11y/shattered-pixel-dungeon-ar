@@ -1205,3 +1205,17 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   mutation caller is wired, NativeMoveStepPreflight remains read-only, commitMove remains default-null,
   and no event/sequence/recipient delivery or ACTION/MOVE enablement is added.
 - Exact-head CI pending.
+
+
+### Batch 11-A exact-head CI verification
+
+- Code/test/docs SHA: `e603f834a387a8a438270a78931b4dd76be2db75`.
+- GitHub Actions run
+  [47535116134](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535116134)
+  completed **SUCCESS** for Backend typecheck/tests, Durable Object SQLite rollback/eviction and
+  Android debug APK compile.
+- Android ran `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL`, 61 actionable tasks. No aggregate JUnit test count is claimed.
+- NativeMoveMutationJournalTest declares eight @Test methods. This verifies only the generic
+  thread-confined journal primitive; it does not prove complete rollback of SPD Native objects or
+  enable a MOVE executor.

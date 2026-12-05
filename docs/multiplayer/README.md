@@ -8,7 +8,10 @@
 - This is not yet a real SPD rollback baseline: no Native source object is captured and there is no
   production caller. Native MOVE preflight stays read-only, commitMove stays default-null, and raw
   ACTION / MOVE / LAN gameplay remain disabled.
-- Exact-head CI is the next acceptance gate.
+- Exact-head CI run [47535116134](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535116134)
+  passed 3/3 jobs on `e603f834a387a8a438270a78931b4dd76be2db75`. Android completed
+  `:core:test`, `:core:headlessTest`, and `:android:assembleDebug` with Gradle
+  `BUILD SUCCESSFUL` (61 actionable tasks).
 
 ## Current continuation checkpoint - 2026-12-05 - Native MOVE movement-modifier fence; no executor
 

@@ -1722,6 +1722,8 @@ LAN as a playable match until those remaining pieces have tests.
   No Hero/Char/Level/Mob/WorldSnapshot mutation is performed by this slice. NativeMoveStepPreflight
   remains read-only; NativeRoomAuthorityPort.commitMove remains default-null and the SPD adapter has
   no override. No event, sequence, recipient delivery, ACTION or MOVE was enabled.
-- Exact-head CI is required before accepting this foundation. Do not describe it as complete rollback
-  or playable Native movement.
+- Exact-head GitHub Actions run [47535116134](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535116134)
+  passed all three jobs on code SHA `e603f834a387a8a438270a78931b4dd76be2db75`. Android ran
+  `:core:test`, `:core:headlessTest` and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` with 61 actionable tasks. This is not complete rollback or playable Native movement.
 

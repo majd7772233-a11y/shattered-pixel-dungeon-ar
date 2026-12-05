@@ -1154,3 +1154,16 @@ This is infrastructure only. No production caller is wired, no SPD movement is p
 NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove remains default-null,
 and SPDNativeRoomAuthorityPort still has no executor. No room sequence/event, ACTION_ACCEPTED,
 EVENT_BATCH or recipient delivery is produced; raw ACTION/MOVE and LAN gameplay remain disabled.
+
+
+### Batch 11-A exact-head verification closeout
+
+- Implementation/test/docs SHA: `e603f834a387a8a438270a78931b4dd76be2db75`.
+- Exact-head GitHub Actions run
+  [47535116134](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535116134)
+  passed Backend typecheck/tests, Durable Object SQLite rollback/eviction and Android debug APK compile.
+- Android ran `:core:test`, `:core:headlessTest` and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` with 61 actionable tasks. The log did not print an aggregate JUnit count.
+- This closes the journal primitive and its unit-test slice only. No Native SPD state capture,
+  production caller, rollback coverage of real actor/world objects, event/sequence or peer delivery
+  is implemented. Keep ACTION/MOVE fail-closed.
