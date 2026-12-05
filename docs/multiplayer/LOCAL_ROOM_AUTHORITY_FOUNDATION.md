@@ -906,7 +906,7 @@ RemoteHero now has refreshNativeFieldOfView(), which invokes the real Level.upda
 
 Level.updateFieldOfView now asks EyeOfNewt.visionRangeMultiplier(Hero) for Hero vision. The overload resolves the trinket from the passed Hero's own belongings, avoiding host inventory leakage into remote FOV. MindVision/heroMindFov remain local-Hero-only, and Item.buffedLvl still contains the original Dungeon.hero-based Degrade behavior.
 
-NativeMoveStepPreflight is a pure read-only precondition check for a single adjacent visible EMPTY/EMPTY_SP floor cell from plain floor to plain floor. It denies unsupported actor state, non-adjacency, unsupported terrain, unseen/occupied cells, traps, plants, heaps and active Blob effects. It does not invoke the Native move or occupancy pipeline, spend scheduler time, mutate position/world, capture rollback, advance sequence or construct event output. It is not yet called by LocalRoomAuthority or SPDNativeRoomAuthorityPort.
+NativeMoveStepPreflight is a pure read-only precondition check for a single adjacent visible EMPTY/EMPTY_SP floor cell from plain floor to plain floor. It denies unsupported actor state, non-adjacency, unsupported terrain, unseen/occupied cells, traps, plants, heaps and active Blob effects. It calculates target visibility into a request-local scratch array and does not replace or write RemoteHero.fieldOfView. It does not invoke the Native move or occupancy pipeline, spend scheduler time, mutate persistent actor/world state, capture rollback, advance sequence or construct event output. It is not yet called by LocalRoomAuthority or SPDNativeRoomAuthorityPort.
 
 Verification: focused preflight/FOV tests 5/5; full NativeCombatRuntimeIntegrationTest class 104/104, zero failures/errors/skips. This is not movement acceptance. Raw ACTION and LAN Start/gameplay remain disabled pending actor-scoped Native execution, complete mutation journal/rollback, event/sequence commit and recipient-bound delivery.
 
@@ -1249,8 +1249,8 @@ the journal can be finalized without violating thread confinement. Regression te
 Render/Actor thread identity and reservation lifetime, and a forced continuation failure.
 
 The parent Sprite/preflight ordering and headless fixture correction passed exact-head CI run
-47536526131 at code SHA 0beae62e177329b028d18daa119b44e683d9d20c. The new handoff itself is still
-pending exact-head CI. No production Native MOVE caller or full SPD before-image/rollback is added.
+47536526131 at code SHA 0beae62e177329b028d18daa119b44e683d9d20c. The two-stage handoff passed exact-head CI run
+47537048420 at implementation SHA cb7dd50476a31c0cf552e1951c5ead674d8882f3. No production Native MOVE caller or full SPD before-image/rollback is added.
 
 
 ### Batch 11-B exact-head verification closeout
@@ -1341,3 +1341,10 @@ sprite ownership assertions. The regression now installs a minimal 1x1, zoom-1 C
 duration of sprite construction and restores the original static Camera.main in a finally block.
 This changes test setup only; it does not alter runtime camera behavior.
 
+## 23. Addendum - 2026-12-05 - Batch 11-C and 11-D verification
+
+Batch 11-C exact-head CI was completed on 7243facd00ed4a910e39b96de645cb028d90ec54. GitHub Actions run https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47541104933 passed all three jobs: Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android debug APK compile. The Android job ran :core:test, :core:headlessTest and :android:assembleDebug; Gradle reported BUILD SUCCESSFUL with 61 actionable tasks.
+
+Batch 11-D corrects a mismatch between the preflight implementation and its read-only contract. The previous implementation refreshed RemoteHero.fieldOfView during an admission check. The current implementation computes visibility into a request-local array, preserving the exact actor FOV reference and contents. nativeMovePreflightDoesNotMutateActorOwnedFieldOfView verifies a valid target remains accepted without persistent actor-state mutation. Local focused verification: 107/107 tests, zero failures/errors/skips in NativeCombatRuntimeIntegrationTest. Full local verification also passed: :core:test (455 tests), :core:headlessTest (2 tests), and :android:assembleDebug; 51 actionable tasks, 11 executed, 40 up-to-date. Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
+
+This remains preflight-only. No actor move, occupancy effects, scheduler charge, full before-image, rollback execution, room event/sequence commit or recipient delivery is implemented by this addendum. ACTION/MOVE and LAN Start remain fail-closed.

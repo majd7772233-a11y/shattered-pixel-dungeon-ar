@@ -1,15 +1,12 @@
-## Current continuation checkpoint - 2026-12-05 - Owner Actor-thread completion return (CI pending)
+## Current continuation checkpoint - 2026-12-05 - Native MOVE preflight FOV isolation (full CI pending)
 
-- NativeActorCommandMailbox can run a Render completion callback followed by an optional
-  continuation on the exact owner Actor thread.
-- The actor reservation is retained through both stages. This allows an Actor-thread-owned journal
-  to be committed/rolled back on its creating thread, not from the Render callback.
-- Tests cover the round-trip ordering/thread identity, reservation hold and fail-closed continuation
-  exception.
-- Sprite preflight checks world legality first and sprite readiness last. The headless modifier
-  fixture creates its live sprite only after Buff setup/cleanup.
-- The parent Sprite/preflight CI succeeded; exact-head CI for the new mailbox handoff is pending.
-- No Native MOVE executor or ACTION/MOVE/LAN gameplay is enabled.
+- Base branch SHA: 7243facd00ed4a910e39b96de645cb028d90ec54 on multiplayer-framework-core-14118577486727081892.
+- NativeMoveStepPreflight now calculates visibility into a request-local FOV buffer. It does not replace or write RemoteHero.fieldOfView.
+- Added nativeMovePreflightDoesNotMutateActorOwnedFieldOfView. Focused NativeCombatRuntimeIntegrationTest passes 107/107 tests, zero failures/errors/skips.
+- Full local verification passes :core:test (455 tests), :core:headlessTest (2 tests) and :android:assembleDebug; 51 actionable tasks, 11 executed, 40 up-to-date. Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
+- Previous exact-head baseline 7243facd is green in GitHub Actions run 47541104933 (3/3 jobs); this Batch 11-D change still needs full Core/headless/Android and new exact-head CI verification.
+- No MOVE executor, full actor/world/sprite before-image, rollback of occupancy/search effects, event/sequence commit or all-recipient delivery is implemented. ACTION/MOVE and LAN Start remain disabled.
+- Next design gate: reconcile the existing RemoteHero.act() TICK with Hero.getCloser()'s additional spend(delay / speed()), and capture every Char.move()/Level.occupyCell()/Hero.move()/search(false) effect. Do not introduce a simplified movement path.
 
 ## Current continuation checkpoint - 2026-12-05 - Native MOVE rollback-journal primitive (foundation only; no executor)
 
@@ -40,7 +37,7 @@
 - Batch 9 started at 03bdd47bb6dc668618767e441f8c171227448f3e on branch multiplayer-framework-core-14118577486727081892. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only).
 - RemoteHero.refreshNativeFieldOfView() calculates a private actor FOV array through Level.updateFieldOfView. It does not alias or mutate Level.heroFOV, run Hero.act(), call Dungeon.observe() or update UI. Invoke it only on the game/render thread for an authenticated RemoteHero bound to the active level.
 - EyeOfNewt.visionRangeMultiplier(Hero) resolves from the supplied Hero's inventory; Level.updateFieldOfView passes the Hero being observed. MindVision/heroMindFov remain local-Hero-only; existing Item.buffedLvl Degrade handling still reads Dungeon.hero.
-- NativeMoveStepPreflight is read-only and allows only one adjacent visible EMPTY/EMPTY_SP step from a registered/live/unrooted/unparalyzed RemoteHero. It rejects all other terrain and targets with other actors, traps, plants, heaps or active Blob effects.
+- NativeMoveStepPreflight is read-only and allows only one adjacent visible EMPTY/EMPTY_SP step from a registered/live/unrooted/unparalyzed RemoteHero. It rejects all other terrain and targets with other actors, traps, plants, heaps or active Blob effects. Its FOV check uses a per-evaluation scratch array and does not mutate RemoteHero.fieldOfView.
 - Focused five-test selection passes 5/5; full NativeCombatRuntimeIntegrationTest passes 104/104, zero failures/errors/skips. See TEST_MATRIX.md for commands and test reports.
 - Preflight does not move, tick the scheduler, invoke occupyCell, mutate the world, commit sequence/events, roll back or deliver anything. No producer or action handler calls it. Keep raw ACTION and LAN Start/gameplay disabled.
 

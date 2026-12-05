@@ -13,9 +13,10 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
 /**
  * Conservative preflight for the first actor-scoped Native RemoteHero movement slice.
  *
- * This class never mutates the world. It permits only a direct step between plain floor
- * cells after recalculating the actor's own FOV. Cells whose Native occupancy/press path
- * can trigger traps, plants, terrain changes, heaps, blobs or transitions are rejected.
+ * This class never mutates actor or world state. It calculates visibility into a
+ * request-local scratch buffer and permits only a direct step between plain floor cells.
+ * Cells whose Native occupancy/press path can trigger traps, plants, terrain changes,
+ * heaps, blobs or transitions are rejected.
  *
  * Passing this preflight is not an action commit: callers still need an atomic rollback,
  * sequence/event production and recipient delivery before executing or accepting a move.
@@ -100,12 +101,12 @@ public final class NativeMoveStepPreflight {
             return Rejection.TARGET_TERRAIN_UNSUPPORTED;
         }
 
-        if (!actor.refreshNativeFieldOfView()) {
-            return Rejection.INVALID_CONTEXT;
-        }
-        if (actor.fieldOfView == null
-                || actor.fieldOfView.length != level.length()
-                || !actor.fieldOfView[target]) {
+        // Preflight must not mutate the RemoteHero's persistent actor state. In particular,
+        // do not refresh actor.fieldOfView here: keep the computed visibility local to this
+        // decision so a rejected/uncommitted request leaves the actor exactly as it was.
+        boolean[] movementFieldOfView = new boolean[level.length()];
+        level.updateFieldOfView(actor, movementFieldOfView);
+        if (!movementFieldOfView[target]) {
             return Rejection.TARGET_NOT_VISIBLE;
         }
 

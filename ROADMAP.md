@@ -1729,7 +1729,7 @@ LAN as a playable match until those remaining pieces have tests.
 
 
 
-## 2026-12-05 - Batch 11-B owner-thread completion handoff (implementation pending CI)
+## 2026-12-05 - Batch 11-B owner-thread completion handoff (verified)
 
 - NativeActorCommandMailbox.submit() has an optional Actor-thread continuation after Render
   completion. The Render callback validates/prepares the result; the reservation stays in-flight
@@ -1741,7 +1741,7 @@ LAN as a playable match until those remaining pieces have tests.
   handling when the owner-thread continuation throws.
 - Parent preflight/Sprite fixture code SHA 0beae62e passed exact-head CI run 47536526131, all three
   jobs. The docs-only pin is c574524f.
-- Exact-head CI for this combined follow-up is pending. No actual SPD move caller, complete rollback
+- Exact-head CI passed in run 47537048420 on cb7dd50476a31c0cf552e1951c5ead674d8882f3. No actual SPD move caller, complete rollback
   capture, event/sequence commit or peer delivery is enabled.
 
 
@@ -1757,7 +1757,7 @@ LAN as a playable match until those remaining pieces have tests.
 
 
 
-## 2026-12-05 - Batch 11-C RemoteHero sprite ownership and camera isolation (CI pending)
+## 2026-12-05 - Batch 11-C RemoteHero sprite ownership and camera isolation (verified)
 
 - Added `HeroSprite(Hero)` for an explicit local/remote owner; the no-argument constructor remains
   bound to `Dungeon.hero`. Remote construction uses explicit deterministic facing to avoid
@@ -1769,9 +1769,9 @@ LAN as a playable match until those remaining pieces have tests.
   that was initially attached to the local Hero.
 - Added a headless regression for local/remote sprite pointer isolation and remote Group attachment.
 - This is a visual ownership prerequisite only; no movement executor or transaction commit is wired.
-- Exact-head CI pending.
+- Exact-head CI passed in run 47541104933 on 7243facd00ed4a910e39b96de645cb028d90ec54.
 
-## 2026-12-05 - Batch 11-C follow-up: headless camera fixture correction (CI pending)
+## 2026-12-05 - Batch 11-C follow-up: headless camera fixture correction (verified)
 
 - Exact-head run [47540705042](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47540705042)
   compiled production code but the new sprite-owner regression failed because PixelScene.align()
@@ -1780,3 +1780,19 @@ LAN as a playable match until those remaining pieces have tests.
   construction and restores the previous static camera in finally. This is test fixture setup only.
 - Production sprite ownership and camera-follow behavior are unchanged. Exact-head CI is pending.
 
+## 2026-12-05 - Batch 11-C exact-head verification closeout
+
+- Final tested code/test/docs SHA: 7243facd00ed4a910e39b96de645cb028d90ec54.
+- GitHub Actions run https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47541104933 completed SUCCESS for all three jobs: Android debug APK compile, Backend typecheck/tests, and Durable Object SQLite rollback/eviction.
+- The Android job ran :core:test, :core:headlessTest and :android:assembleDebug; Gradle reported BUILD SUCCESSFUL with 61 actionable tasks. No aggregate JUnit count is claimed.
+- This closes only the Batch 11-C sprite ownership/headless fixture slice. It does not enable MOVE/ACTION or claim gameplay acceptance.
+
+## 2026-12-05 - Batch 11-D Native MOVE preflight FOV isolation
+
+- Source audit found that NativeMoveStepPreflight was documented as read-only but called RemoteHero.refreshNativeFieldOfView(), which rewrote the persistent RemoteHero.fieldOfView array during an admission check.
+- The preflight now computes visibility into a request-local boolean[] via Level.updateFieldOfView(actor, scratch) and never replaces or writes the actor's FOV reference.
+- Added nativeMovePreflightDoesNotMutateActorOwnedFieldOfView, which starts with an all-false actor-owned buffer, proves a visible adjacent plain-floor step is still accepted, then asserts both exact array identity and all contents remain unchanged.
+- Local focused verification: :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1 completed BUILD SUCCESSFUL; JUnit XML reports 107 tests, 0 failures, 0 errors, 0 skipped, including the new regression.
+- Full local verification: :core:test, :core:headlessTest and :android:assembleDebug completed BUILD SUCCESSFUL (51 actionable tasks: 11 executed, 40 up-to-date). Core JUnit: 49 XML reports / 455 tests / 0 failures / 0 errors / 0 skipped. Headless JUnit: 1 XML report / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
+- This is a purity correction to the preflight only. It does not create a MOVE caller, snapshot or rollback the actor/world, advance the room sequence, create PLAYER_MOVED/EVENT_BATCH, or deliver a result. ACTION/MOVE and LAN Start remain disabled.

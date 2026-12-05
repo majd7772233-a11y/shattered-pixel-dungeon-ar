@@ -1,4 +1,4 @@
-## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (REMOTE SPRITE HEADLESS CAMERA FIX; CI PENDING)
+## VERIFIED PROJECT CHECKPOINT - 2026-12-05 (REMOTE SPRITE HEADLESS CAMERA FIX)
 
 - Parent: `3659e2239156442a566661b09f6e07f18f749e8c`.
 - Exact-head run [47540705042](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47540705042)
@@ -9,12 +9,12 @@
   HeroSprite and restores the previous Camera.main in finally. This is test-only setup; production
   sprite and camera behavior are unchanged by the correction.
 - Remote sprite ownership implementation remains at `3659e2239156442a566661b09f6e07f18f749e8c`.
-  The follow-up test/docs correction and its exact-head CI are pending.
+  The follow-up test/docs correction is 7243facd00ed4a910e39b96de645cb028d90ec54; exact-head run 47541104933 passed all three jobs.
 - WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
 
 ---
 
-## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (REMOTE HERO SPRITE OWNERSHIP / CAMERA ISOLATION; CI PENDING)
+## VERIFIED PROJECT CHECKPOINT - 2026-12-05 (REMOTE HERO SPRITE OWNERSHIP / CAMERA ISOLATION)
 
 - Parent HEAD: `2d979da4fdb207eeab27594df4311cc5bb02a6db`.
 - Added an explicit `HeroSprite(Hero)` constructor. The no-argument constructor remains the
@@ -31,7 +31,7 @@
 - This repairs a visual ownership hazard required before MOVE animation. It does not implement
   Native MOVE execution, a complete SPD before-image, authority commit, room sequence/event
   advancement or peer delivery. ACTION/MOVE and LAN gameplay remain fail-closed.
-- Exact-head CI is pending. WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+- Exact-head CI run 47541104933 passed all three jobs on 7243facd00ed4a910e39b96de645cb028d90ec54. WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
 
 ---
 
@@ -128,7 +128,7 @@
 
 ---
 
-## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER RETURN; CI PENDING)
+## VERIFIED PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER RETURN)
 
 - Current parent: `c574524f4878c76017f1e85dc352eaa7e772c31c` on
   `multiplayer-framework-core-14118577486727081892`.
@@ -141,11 +141,11 @@
   exact owner Actor thread. Only that continuation may commit/rollback an Actor-thread-owned
   NativeMoveMutationJournal. A thrown continuation is terminal.
 - Added renderDecisionReturnsToOwnerActorThreadBeforeReservationRelease and
-  actorContinuationFailureClosesMailboxAndFailsWaiter. NativeActorCommandMailboxTest will declare
+  actorContinuationFailureClosesMailboxAndFailsWaiter. NativeActorCommandMailboxTest declares
   17 @Test methods on the new code head.
 - Sprite preflight remains a final check after logical legality. The headless modifier fixture
   attaches its Sprite only after Buff setup/cleanup; parent exact-head tests pass with this ordering.
-- Exact-head CI for this combined mailbox follow-up is pending.
+- Exact-head CI for this combined mailbox follow-up passed in run 47537048420 on cb7dd50476a31c0cf552e1951c5ead674d8882f3.
 - No production MOVE caller, complete SPD before-image/rollback, event/sequence commit or recipient
   delivery is enabled. ACTION/MOVE/LAN remain fail-closed.
 - WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
@@ -404,7 +404,7 @@
 - Repository D:\MyApps\shattered-pixel-dungeon-ar; branch multiplayer-framework-core-14118577486727081892. Batch 9 started from HEAD 03bdd47bb6dc668618767e441f8c171227448f3e. Implementation/test/docs commit: bfa0ebbbf7fae51a5f7e5e867fda2b8c05c02445 (local only); no push, PR, merge, deploy or main operation.
 - RemoteHero.refreshNativeFieldOfView() now recalculates the actor's FOV into its own Char.fieldOfView array. It does not call Hero.act(), Dungeon.observe(), UI updates or write Level.heroFOV. It must be called on the game/render thread and after verifying the RemoteHero belongs to the active level/session.
 - EyeOfNewt.visionRangeMultiplier(Hero) calculates the trinket modifier from the supplied Hero's own belongings. Level.updateFieldOfView uses this actor overload for Hero instances; local Hero behavior remains covered. MindVision and heroMindFov branches remain explicitly local-Hero-only; Item.buffedLvl still has existing Dungeon.hero-based Degrade semantics.
-- NativeMoveStepPreflight is a read-only, fail-closed preflight. It requires active Dungeon.level, registered/live/unrooted/unparalyzed RemoteHero, source and target on EMPTY/EMPTY_SP floor, adjacent visible target, no other Char, trap, plant, heap or active Blob at the target. It refreshes the actor-owned FOV before accepting. It does not call Char.move, change position, spend scheduler time, press a cell, create events, advance sequence or perform rollback.
+- NativeMoveStepPreflight is a read-only, fail-closed preflight. It requires active Dungeon.level, registered/live/unrooted/unparalyzed RemoteHero, source and target on EMPTY/EMPTY_SP floor, adjacent visible target, no other Char, trap, plant, heap or active Blob at the target. It computes visibility into a request-local scratch buffer and leaves the RemoteHero.fieldOfView reference and contents unchanged. It does not call Char.move, change position, spend scheduler time, press a cell, create events, advance sequence or perform rollback.
 - Focused command: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMovePreflight* --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroFieldOfViewIsActorOwnedAndUsesItsOwnEyeOfNewt --no-daemon --console=plain --max-workers=1. Result: BUILD SUCCESSFUL; 5 tests / 0 failures / 0 errors / 0 skipped.
 - Full class regression: .\gradlew.bat :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1. Result: BUILD SUCCESSFUL in 2m 1s; 104 tests / 0 failures / 0 errors / 0 skipped. This is the full NativeCombatRuntimeIntegrationTest class only, not the entire Core suite.
 - No actual Native MOVE execution, scheduler action, occupancy mutation, rollback journal, Native event producer or room delivery exists. SPDNativeRoomAuthorityPort does not override commitMove; LocalRoomAuthority still rejects ACTION; keep RemoteHero.act passive, raw ACTION rejected and LAN Start/gameplay disabled.
@@ -1415,3 +1415,17 @@ At the time of this checkpoint Phase 2 remained open. Later commits added native
 - Actor.processing() only reports current != null. GameScene.waitForActorThread() is a bounded wait followed by the same observation; it does not retain a scheduler reservation, and GameScene.update can notify the actor thread again. Neither API is a lease that prevents the next turn.
 - Hero.getCloser's speed path is not a pure calculation: Hero.speed() calls HeroSprite.sprint(), and Hero.spend() applies Slow/Chill/Speed time scaling. The action also interacts with actor-relative cooldown and global Actor.now.
 - Do not mutate RemoteHero position, Sprite, Buff membership or scheduler time from the render thread until an explicit actor-thread mailbox/lease (or equivalent scheduler boundary) is implemented and tested. A proper future flow must hand the completed Native result back to the render thread for room state/event commit and delivery.
+
+## CURRENT CONTINUATION CHECKPOINT - 2026-12-05 (Batch 11-D: Native MOVE preflight FOV isolation)
+
+- Repository: D:\MyApps\shattered-pixel-dungeon-ar; branch: multiplayer-framework-core-14118577486727081892.
+- Previous exact GitHub head: 7243facd00ed4a910e39b96de645cb028d90ec54. Local branch was fast-forwarded from fe8e3a5b to this exact remote SHA before work; no force update, main operation, PR, merge or deploy occurred.
+- Batch 11-C exact-head CI run 47541104933 passed all three jobs. The Android workflow ran :core:test, :core:headlessTest and :android:assembleDebug; Gradle reported BUILD SUCCESSFUL, 61 actionable tasks.
+- Batch 11-D source correction: NativeMoveStepPreflight no longer calls RemoteHero.refreshNativeFieldOfView(). It computes target visibility into a request-local boolean array, so preflight does not mutate the actor's existing FOV buffer.
+- Added nativeMovePreflightDoesNotMutateActorOwnedFieldOfView. Focused NativeCombatRuntimeIntegrationTest: 107 tests / 0 failures / 0 errors / 0 skipped, BUILD SUCCESSFUL; the new case is present and passed in JUnit XML.
+- The new work consists of NativeMoveStepPreflight.java, NativeCombatRuntimeIntegrationTest.java and corresponding permanent documentation. Full local verification passed: Core 455 tests, Headless 2 tests, Android debug APK build; 51 actionable tasks (11 executed, 40 up-to-date). APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA. Exact-head GitHub CI for this new commit is still required.
+- Movement remains deliberately unavailable. No production MOVE caller, full actor/level/sprite before-image, transaction rollback of native occupancy/search/sprite effects, authoritative commitMove, event/sequence production or recipient-bound delivery was added. ACTION/MOVE and LAN Start remain fail-closed.
+- Important next design constraints: Actor.process() runs the mailbox operation after RemoteHero.act() has already spent TICK, while the original private Hero.getCloser() additionally calls spend(delay / speed()); calling it unchanged from a mailbox command can double-charge the actor. It also invokes Char.move()/Level.occupyCell(), Hero.move() sound/RNG presentation and search(false). Do not bypass these effects with a simplified movement implementation. Audit and journal each effect, then prove the action is charged exactly once.
+- Preserve RemoteHero.act() passive tick behavior unless an exact scheduler redesign proves otherwise. Keep ACTION/MOVE disabled until before-image, forced rollback, event/sequence commit and all-recipient delivery pass.
+- Protected untracked paths remain untouched and unstaged: docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/. Protected source files Hero.java, Mob.java and WorldSnapshot.java were not modified.
+- WebGPT token 652b77e3-a7f9-4139-9b6f-35d6f4e8a923 (task 736e12e9-b54c-4b2a-a654-9d28b6d23a50) remains RUNNING/open. Do not close or submit it unless explicitly requested.

@@ -198,6 +198,31 @@ public class NativeCombatRuntimeIntegrationTest {
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_ROOTED,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
     }
+
+    @Test
+    public void nativeMovePreflightDoesNotMutateActorOwnedFieldOfView() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+        attachPreflightSprite(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+
+        boolean[] actorFieldOfView = new boolean[level.length()];
+        boolean[] actorFieldOfViewBefore = actorFieldOfView.clone();
+        remote.fieldOfView = actorFieldOfView;
+
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+        Assert.assertSame("Preflight must retain the actor's exact FOV buffer",
+                actorFieldOfView, remote.fieldOfView);
+        Assert.assertArrayEquals("Preflight must not write visibility into persistent actor state",
+                actorFieldOfViewBefore, remote.fieldOfView);
+    }
+
     @Test
     public void nativeMovePreflightRejectsUnjournaledMovementModifiers() {
         RemoteHero remote = new RemoteHero();
