@@ -1216,3 +1216,20 @@ Vertigo and GreaterHaste have been added/removed. With a sprite present, the nat
 path may emit localized status text; the Core headless integration fixture intentionally does not
 load message bundles. Delaying the visual setup keeps the modifier checks focused on preflight,
 then validates the live Sprite gate on the final otherwise-accepted path.
+
+
+### Batch 11-B exact-head verification closeout
+
+- The sprite preflight implementation commit `de82c00ddfb747bb4921ad7243fcf37502a93c42` was
+  followed by rejection-priority correction `dfac8cb23e7f87d53e7d7b3cac7134bac0a9f114` and
+  headless fixture correction `0beae62e177329b028d18daa119b44e683d9d20c`.
+- Exact-head GitHub Actions run
+  [47536526131](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47536526131)
+  passed Backend typecheck/tests, Durable Object SQLite rollback/eviction and Android debug APK compile.
+- Android ran `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` and 61 actionable tasks. No aggregate JUnit count is inferred from the log.
+- The sprite requirement remains the final preflight gate: specific movement/terrain/hazard rejections
+  retain priority, while an otherwise-valid step still requires a live stationary sprite linked to
+  the RemoteHero and attached to a Group.
+- This closes only the preflight slice. Native MOVE execution remains disabled and has no production
+  rollback caller, authoritative event/sequence creation or peer delivery.

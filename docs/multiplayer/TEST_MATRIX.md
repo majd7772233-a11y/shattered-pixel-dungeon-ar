@@ -1252,3 +1252,15 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   accepted-preflight assertion.
 - This avoids invoking UI localized status text while the headless fixture is manipulating buffs;
   it does not change any runtime preflight behavior.
+
+
+### Batch 11-B exact-head verification closeout
+
+- Final code/test/docs head: `0beae62e177329b028d18daa119b44e683d9d20c`.
+- GitHub Actions [47536526131](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47536526131)
+  completed **SUCCESS** across Backend typecheck/tests, Durable Object SQLite rollback/eviction and
+  Android debug APK compile.
+- Android log confirms `:core:test`, `:core:headlessTest`, `:android:assembleDebug`,
+  `BUILD SUCCESSFUL`, 61 actionable tasks. No aggregate JUnit test count is claimed.
+- Native MOVE is still preflight-only, with no before-image capture/production executor/event/sequence/
+  recipient delivery. ACTION/MOVE stay fail-closed.

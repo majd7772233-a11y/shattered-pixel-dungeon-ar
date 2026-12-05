@@ -1,3 +1,26 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE PREFLIGHT SPRITE GATE VERIFIED)
+
+- Code/test/docs commit: `de82c00ddfb747bb4921ad7243fcf37502a93c42` added the live linked CharSprite
+  and stationary-tween checks to NativeMoveStepPreflight with six focused tests.
+- Exact-head run [47535963414](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47535963414)
+  exposed five legacy fixture assertions masked by an early sprite check. The follow-up
+  `dfac8cb23e7f87d53e7d7b3cac7134bac0a9f114` moved the sprite check to the final gate and
+  preserved specific terrain/modifier/occupancy rejection results.
+- Follow-up `0beae62e177329b028d18daa119b44e683d9d20c` moved the test Sprite attachment until after
+  Vertigo/GreaterHaste setup so Char.add() does not invoke localized status UI in the Core headless
+  fixture. The final otherwise-valid test still has a live linked Sprite.
+- Exact-head GitHub Actions run
+  [47536526131](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47536526131)
+  completed **SUCCESS** for Backend typecheck/tests, Durable Object SQLite rollback/eviction and
+  Android debug APK compile. Android ran `:core:test`, `:core:headlessTest` and
+  `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL` with 61 actionable tasks.
+- This remains a preflight fence only: no before-image of live SPD objects, no production caller,
+  no MOVE executor, no Native world mutation, no rollback of a real move, no event/sequence commit,
+  and no recipient delivery. Keep ACTION/MOVE and LAN Start disabled.
+- WebGPT task remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (HEADLESS SPRITE FIXTURE ORDER)
 
 - Parent: `dfac8cb23e7f87d53e7d7b3cac7134bac0a9f114`.
