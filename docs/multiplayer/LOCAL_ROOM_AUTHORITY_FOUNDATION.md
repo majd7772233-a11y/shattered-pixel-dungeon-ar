@@ -1251,3 +1251,20 @@ Render/Actor thread identity and reservation lifetime, and a forced continuation
 The parent Sprite/preflight ordering and headless fixture correction passed exact-head CI run
 47536526131 at code SHA 0beae62e177329b028d18daa119b44e683d9d20c. The new handoff itself is still
 pending exact-head CI. No production Native MOVE caller or full SPD before-image/rollback is added.
+
+
+### Batch 11-B exact-head verification closeout
+
+- Tested implementation/test/docs SHA: `cb7dd50476a31c0cf552e1951c5ead674d8882f3`.
+- Exact-head GitHub Actions run
+  [47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+  passed all three jobs: Backend typecheck/tests, Durable Object SQLite rollback/eviction, and
+  Android debug APK compile.
+- The Android log confirms `:core:test`, `:core:headlessTest`, and
+  `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL` with 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 17 @Test methods. No aggregate JUnit count is claimed.
+- The mailbox can now return a Render-prepared decision to the exact owner Actor thread and hold
+  the in-flight reservation until that continuation returns. This provides a safe thread boundary
+  for future journal finalization.
+- No production Native MOVE caller or complete SPD before-image/rollback is implemented. ACTION/MOVE
+  remain disabled.

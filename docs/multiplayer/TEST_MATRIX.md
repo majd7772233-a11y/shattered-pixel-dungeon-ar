@@ -1278,3 +1278,18 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   docs-only pin c574524f records that checkpoint.
 - Exact-head CI for this mailbox handoff is pending. No actual SPD movement, rollback capture,
   event/sequence commit or recipient delivery is implemented.
+
+
+### Batch 11-B exact-head CI verification
+
+- Implementation/test/docs SHA: `cb7dd50476a31c0cf552e1951c5ead674d8882f3`.
+- GitHub Actions run
+  [47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+  completed **SUCCESS** across Backend typecheck/tests, Durable Object SQLite rollback/eviction and
+  Android debug APK compile.
+- Android completed `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle
+  reported `BUILD SUCCESSFUL`, 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 17 @Test methods; the workflow did not print an aggregate
+  JUnit count.
+- The Render-to-Actor continuation and reservation lifetime are verified. This does not prove
+  actual Native SPD rollback or authorize MOVE.

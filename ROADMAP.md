@@ -1743,3 +1743,14 @@ LAN as a playable match until those remaining pieces have tests.
   jobs. The docs-only pin is c574524f.
 - Exact-head CI for this combined follow-up is pending. No actual SPD move caller, complete rollback
   capture, event/sequence commit or peer delivery is enabled.
+
+
+## 2026-12-05 - Batch 11-B exact-head verification closeout
+
+- Code/test/docs SHA: `cb7dd50476a31c0cf552e1951c5ead674d8882f3`.
+- Exact-head Actions run [47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+  passed 3/3 jobs: Backend typecheck/tests, Durable Object SQLite rollback/eviction, Android debug APK.
+- Android Gradle executed `:core:test`, `:core:headlessTest`, `:android:assembleDebug`;
+  `BUILD SUCCESSFUL`, 61 actionable tasks. No aggregate JUnit count was emitted.
+- NativeActorCommandMailboxTest declares 17 tests. Two-stage Render/Actor completion is verified;
+  a production MOVE caller and complete SPD rollback remain unimplemented.

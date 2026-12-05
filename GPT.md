@@ -1,3 +1,34 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER HANDOFF VERIFIED)
+
+- Branch: `multiplayer-framework-core-14118577486727081892`.
+- Code/test/docs SHA: `cb7dd50476a31c0cf552e1951c5ead674d8882f3`.
+- Exact-head GitHub Actions run
+  [47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+  completed **SUCCESS** on that SHA. Backend typecheck/tests, Durable Object SQLite rollback/eviction,
+  and Android debug APK compile all passed.
+- Android ran `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` with 61 actionable tasks. The workflow did not print an aggregate JUnit count.
+- `NativeActorCommandMailboxTest` declares 17 @Test methods. The two new cases prove:
+  - Render completion callback runs first on the supplied render dispatcher, then an optional
+    continuation runs on the exact owner Actor thread.
+  - The in-flight reservation remains held through that continuation and is released only after it
+    returns.
+  - A throwing Actor continuation fails closed, closes the mailbox, releases the reservation and
+    wakes the Actor waiter with the terminal cause.
+- This returns the decision to the Actor thread so a future thread-confined
+  `NativeMoveMutationJournal` may commit/rollback on its creating thread, never from Render callback.
+- Scope remains infrastructure only: no production Native MOVE caller, no complete SPD Hero/Level
+  before-image, no rollback of live game state, no event/sequence commit and no all-recipient delivery.
+  `NativeMoveStepPreflight` remains read-only, `commitMove` remains unimplemented, ACTION/MOVE/LAN
+  gameplay remain fail-closed.
+- Parent Sprite/preflight correction at code SHA `0beae62e177329b028d18daa119b44e683d9d20c`
+  also passed run 47536526131.
+- Protected sources `Hero.java`, `Mob.java`, `WorldSnapshot.java` and protected untracked paths
+  `docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md` / `server/.wrangler/` remain untouched.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open. Do not close it.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER RETURN; CI PENDING)
 
 - Current parent: `c574524f4878c76017f1e85dc352eaa7e772c31c` on

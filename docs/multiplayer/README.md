@@ -468,3 +468,13 @@ executed). This is not a playable LAN match and has no live two-device acceptanc
 ## Batch 10 scheduler-thread boundary audit
 
 The Native MOVE integration must bridge two existing threads: GameScene.update()/LocalRoomAuthority.handle() run on the Render Thread, while Actor.process() runs on the dedicated SHPD Actor Thread. Actor.process() calls acting.act() outside its actor-set monitor; Actor.processing() is only a current-actor observation, not a lock. GameScene.waitForActorThread() is a bounded wait followed by that observation, not a retained scheduler reservation. Hero speed/spend also has Sprite and Buff/scheduler side effects. A proper actor-thread mailbox/lease and Render Thread result handoff must precede mutation journaling or a production MOVE executor. No source change or test result is claimed for this source audit.
+
+
+### Batch 11-B exact-head verification
+
+The two-stage NativeActorCommandMailbox handoff passed exact-head GitHub Actions run
+[47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+on SHA `cb7dd50476a31c0cf552e1951c5ead674d8882f3`. All three jobs passed. Android ran
+`:core:test`, `:core:headlessTest`, and `:android:assembleDebug`, with `BUILD SUCCESSFUL`
+and 61 actionable tasks. This verifies the owner-thread continuation contract only; no actual SPD
+movement or complete rollback is enabled.
