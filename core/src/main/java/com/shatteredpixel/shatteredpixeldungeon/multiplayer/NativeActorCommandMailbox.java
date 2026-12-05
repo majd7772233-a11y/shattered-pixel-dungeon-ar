@@ -37,6 +37,7 @@ public final class NativeActorCommandMailbox {
     private final Map<RemoteHero, Command<?>> pending = new IdentityHashMap<>();
     private final Map<RemoteHero, Command<?>> inFlight = new IdentityHashMap<>();
     private boolean closed;
+    private boolean contextInvalidated;
     private Throwable terminalFailure;
     private final Object completionLock = new Object();
 
@@ -110,12 +111,15 @@ public final class NativeActorCommandMailbox {
         if (actor == null) return false;
         if (!isContextValid()) {
             invalidateContext();
-            return false;
+            throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
         }
 
         final Command<?> command;
         synchronized (actorThread) {
             synchronized (this) {
+                if (contextInvalidated) {
+                    throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                }
                 command = pending.remove(actor);
                 if (command != null) inFlight.put(actor, command);
             }
@@ -150,6 +154,9 @@ public final class NativeActorCommandMailbox {
         synchronized (actorThread) {
             while (true) {
                 synchronized (this) {
+                    if (contextInvalidated) {
+                        throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                    }
                     if (terminalFailure != null) {
                         throw new IllegalStateException(
                                 "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
@@ -242,7 +249,7 @@ public final class NativeActorCommandMailbox {
                 // callback body form one ordered section, so a failure cannot race another
                 // callback past the terminal-state check.
                 synchronized (completionLock) {
-                    if (!isContextValid()) {
+                    if (isContextInvalidated() || !isContextValid()) {
                         invalidateContext();
                         return;
                     }
@@ -268,7 +275,7 @@ public final class NativeActorCommandMailbox {
         try {
             renderThreadDispatcher.execute(() -> {
                 synchronized (completionLock) {
-                    if (!isContextValid()) {
+                    if (isContextInvalidated() || !isContextValid()) {
                         invalidateContext();
                         return;
                     }
@@ -293,6 +300,14 @@ public final class NativeActorCommandMailbox {
         }
     }
 
+    private boolean isContextInvalidated() {
+        synchronized (actorThread) {
+            synchronized (this) {
+                return contextInvalidated;
+            }
+        }
+    }
+
     private boolean hasTerminalFailure() {
         synchronized (actorThread) {
             synchronized (this) {
@@ -314,6 +329,7 @@ public final class NativeActorCommandMailbox {
             synchronized (actorThread) {
                 synchronized (this) {
                     closed = true;
+                    contextInvalidated = true;
                     pending.clear();
                     inFlight.clear();
                 }

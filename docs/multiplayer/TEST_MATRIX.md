@@ -1094,3 +1094,14 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - This is mailbox-layer groundwork only. GameScene must still inject exact scene identity plus
   sessionGeneration and invalidate the mailbox at the beginning of destroy(); that production
   wiring is coupled to part 3. No Native movement or multiplayer gameplay is enabled.
+
+
+### Part 4 follow-up regression - context invalidation is not success
+
+- Added a distinct contextInvalidated state. awaitRenderCompletion now fails with
+  NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED after teardown instead of treating cleared in-flight
+  state as successful completion.
+- Added contextInvalidationWakesActorWaiterAsFailure; it proves invalidation wakes a blocked
+  Actor waiter and suppresses the render completion that was already queued.
+- NativeActorCommandMailboxTest now declares 13 tests. The new test is included in the existing
+  focused command above; exact-head CI remains the acceptance signal.

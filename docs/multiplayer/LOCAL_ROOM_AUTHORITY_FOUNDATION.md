@@ -1020,3 +1020,18 @@ sessionGeneration, and GameScene.destroy() must call invalidateContext() before 
 shutdown. That wiring depends on the pending part 3 Actor.process integration; this addendum does not
 claim stale-scene/session protection is active in gameplay yet. No movement, rollback journal,
 EVENT_BATCH/sequence commit, recipient delivery or ACTION/MOVE enablement is added.
+
+
+### Part 4 follow-up - make context invalidation observable to Actor waiters
+
+Explicit invalidateContext() now records a distinct contextInvalidated state. awaitRenderCompletion
+checks this state before the in-flight predicate and throws
+NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED; runForActor likewise rejects consumption after
+invalidation. The queued completion/cancellation callbacks check both the current guard and the
+explicit invalidation state. This prevents a waiter from treating reservation cleanup during
+scene/session teardown as successful completion.
+
+NativeActorCommandMailboxTest adds contextInvalidationWakesActorWaiterAsFailure. It holds the
+Actor thread in awaitRenderCompletion, invalidates the mailbox, verifies the waiter wakes with the
+dedicated context-invalidated error, and then verifies the completion already queued for rendering
+is suppressed.

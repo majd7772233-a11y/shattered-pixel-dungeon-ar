@@ -249,6 +249,60 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
+    public void contextInvalidationWakesActorWaiterAsFailure() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            AtomicBoolean contextValid = new AtomicBoolean(true);
+            AtomicBoolean completionCalled = new AtomicBoolean(false);
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderDispatcher, contextValid::get);
+            RemoteHero actor = new RemoteHero();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "result",
+                    (value, failure) -> completionCalled.set(true)));
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException invalidated) {
+                    waitFailure.set(invalidated);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue("Actor thread must consume the command",
+                    commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+            contextValid.set(false);
+            mailbox.invalidateContext();
+
+            Assert.assertTrue("Invalidation must wake the actor waiter",
+                    actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED",
+                    waitFailure.get().getMessage());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+
+            // A completion already queued before teardown must still be suppressed even if
+            // its callback runs after the invalidation call itself.
+            renderDispatcher.runNext();
+            Assert.assertFalse(completionCalled.get());
+            Assert.assertEquals(0, renderDispatcher.size());
+        }
+    }
+
+    @Test
     public void invalidContextPreventsPendingCommandFromStarting() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
