@@ -487,3 +487,12 @@ Phase 17-B uses TypeScript build/unit tests, Durable Object SQLite integration, 
 - `gradlew.bat :android:assembleDebug --rerun-tasks`: BUILD SUCCESSFUL, 46/46 actionable tasks executed. Android SDK path was supplied only as process-scoped ANDROID_HOME/ANDROID_SDK_ROOT; no repository local.properties was written.
 - Debug APK: 35,303,207 bytes; SHA-256 `81DB8F934CD809DABB14BBAA20A4EE08319C24A502C52D29E49C92D1ED429479`.
 - No Worker deployment or live room smoke, exact-head CI, emulator/ADB, or physical-device testing is included in this result.
+
+## 2026-12-05 - Batch 11-D Native MOVE preflight FOV isolation
+
+- Implementation commit: b02492850284acb825f16df1fbae88439f38de7e.
+- Local Gradle command: set ANDROID_HOME and ANDROID_SDK_ROOT for the process only, then run :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1.
+- Result: BUILD SUCCESSFUL; 51 actionable tasks (11 executed, 40 up-to-date). Core JUnit: 49 reports / 455 tests / 0 failures / 0 errors / 0 skipped. Headless JUnit: 1 report / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
+- Exact-head GitHub Actions run 47548189627 passed all three required jobs on the same SHA: Android debug APK compile, Durable Object SQLite rollback/eviction and Backend typecheck/tests.
+- No emulator launch, ADB/device test, live Worker test, or multiplayer gameplay acceptance is claimed.

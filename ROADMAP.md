@@ -1788,6 +1788,10 @@ LAN as a playable match until those remaining pieces have tests.
 - This closes only the Batch 11-C sprite ownership/headless fixture slice. It does not enable MOVE/ACTION or claim gameplay acceptance.
 
 ## 2026-12-05 - Batch 11-D Native MOVE preflight FOV isolation
+- Implementation commit: b02492850284acb825f16df1fbae88439f38de7e. Exact-head GitHub Actions run 47548189627 passed all three jobs on this exact SHA.
+- Local Gradle: :core:test (455 tests / 49 XML reports), :core:headlessTest (2 tests / 1 XML report), and :android:assembleDebug all passed. 51 actionable tasks: 11 executed, 40 up-to-date.
+- Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
+
 
 - Source audit found that NativeMoveStepPreflight was documented as read-only but called RemoteHero.refreshNativeFieldOfView(), which rewrote the persistent RemoteHero.fieldOfView array during an admission check.
 - The preflight now computes visibility into a request-local boolean[] via Level.updateFieldOfView(actor, scratch) and never replaces or writes the actor's FOV reference.

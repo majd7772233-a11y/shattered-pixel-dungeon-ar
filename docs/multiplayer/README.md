@@ -4,7 +4,7 @@
 - NativeMoveStepPreflight now calculates visibility into a request-local FOV buffer. It does not replace or write RemoteHero.fieldOfView.
 - Added nativeMovePreflightDoesNotMutateActorOwnedFieldOfView. Focused NativeCombatRuntimeIntegrationTest passes 107/107 tests, zero failures/errors/skips.
 - Full local verification passes :core:test (455 tests), :core:headlessTest (2 tests) and :android:assembleDebug; 51 actionable tasks, 11 executed, 40 up-to-date. Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
-- Previous exact-head baseline 7243facd is green in GitHub Actions run 47541104933 (3/3 jobs); this Batch 11-D change still needs full Core/headless/Android and new exact-head CI verification.
+- Implementation commit b02492850284acb825f16df1fbae88439f38de7e passed exact-head GitHub Actions run 47548189627 (3/3 jobs). Local Core/Headless/Android verification also passed.
 - No MOVE executor, full actor/world/sprite before-image, rollback of occupancy/search effects, event/sequence commit or all-recipient delivery is implemented. ACTION/MOVE and LAN Start remain disabled.
 - Next design gate: reconcile the existing RemoteHero.act() TICK with Hero.getCloser()'s additional spend(delay / speed()), and capture every Char.move()/Level.occupyCell()/Hero.move()/search(false) effect. Do not introduce a simplified movement path.
 
