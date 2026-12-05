@@ -213,6 +213,96 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
+    public void staleRenderCompletionIsDiscardedAndReleasesReservations() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            AtomicBoolean contextValid = new AtomicBoolean(true);
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderDispatcher, contextValid::get);
+            RemoteHero activeActor = new RemoteHero();
+            RemoteHero pendingActor = new RemoteHero();
+            AtomicBoolean completionCalled = new AtomicBoolean(false);
+
+            Assert.assertTrue(mailbox.submit(activeActor, () -> "result",
+                    (value, failure) -> completionCalled.set(true)));
+            Assert.assertTrue(mailbox.submit(pendingActor, () -> "must-not-run",
+                    (value, failure) -> Assert.fail("Invalid context must suppress cancellation")));
+
+            actorThread.run(() -> Assert.assertTrue(mailbox.runForActor(activeActor)));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+            Assert.assertEquals(1, mailbox.pendingCount());
+
+            // The owning scene/session expires after the Native operation but before its
+            // render-thread completion reaches the callback queue.
+            contextValid.set(false);
+            renderDispatcher.runNext();
+
+            Assert.assertFalse("Stale completion must not mutate its former scene/session",
+                    completionCalled.get());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertFalse(mailbox.submit(new RemoteHero(), () -> "retry",
+                    (value, failure) -> Assert.fail("Invalid context must reject submissions")));
+            Assert.assertEquals(0, renderDispatcher.size());
+        }
+    }
+
+    @Test
+    public void invalidContextPreventsPendingCommandFromStarting() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            AtomicBoolean contextValid = new AtomicBoolean(true);
+            AtomicBoolean operationCalled = new AtomicBoolean(false);
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderDispatcher, contextValid::get);
+            RemoteHero actor = new RemoteHero();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                operationCalled.set(true);
+                return "must-not-run";
+            }, (value, failure) -> Assert.fail("Invalid context must suppress completion")));
+
+            contextValid.set(false);
+            actorThread.run(() -> Assert.assertFalse(mailbox.runForActor(actor)));
+
+            Assert.assertFalse("An expired scene/session must not start queued work",
+                    operationCalled.get());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertEquals(0, renderDispatcher.size());
+        }
+    }
+
+    @Test
+    public void staleQueuedCancellationCallbackIsDiscarded() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            AtomicBoolean contextValid = new AtomicBoolean(true);
+            AtomicBoolean cancellationCalled = new AtomicBoolean(false);
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderDispatcher, contextValid::get);
+            RemoteHero actor = new RemoteHero();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "not-run",
+                    (value, failure) -> cancellationCalled.set(true)));
+            mailbox.close();
+            Assert.assertEquals(1, renderDispatcher.size());
+
+            contextValid.set(false);
+            renderDispatcher.runNext();
+
+            Assert.assertFalse("A queued cancellation must not call into an expired scene/session",
+                    cancellationCalled.get());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertEquals(0, renderDispatcher.size());
+        }
+    }
+
+    @Test
     public void operationFailureIsReturnedToCompletionWithoutEscapingActorThread() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {

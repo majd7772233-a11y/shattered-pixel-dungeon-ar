@@ -1077,3 +1077,20 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Android Gradle log: `:core:test`, `:core:headlessTest`, and `:android:assembleDebug` completed; `BUILD SUCCESSFUL`, 61 actionable tasks executed.
 - NativeActorCommandMailboxTest contains nine @Test methods. The workflow did not print an aggregate JUnit XML count; no aggregate count is claimed.
 - This closes part 2's mailbox failure semantics only. The Actor scheduler is not yet wired to the mailbox; stop-on-terminal behavior in Actor.process() is part 3.
+
+
+## 2026-12-05 - Part 4 groundwork: Native mailbox stale-context callback fence
+
+- Added an optional BooleanSupplier context guard to NativeActorCommandMailbox while preserving the
+  existing constructors and default behavior.
+- Guard checks run before a command starts and immediately before render completion/cancellation
+  callbacks. A stale context invalidates the mailbox, clears pending/in-flight reservations, wakes
+  waiters and suppresses callbacks rather than invoking old scene/session code.
+- Added three tests: staleRenderCompletionIsDiscardedAndReleasesReservations,
+  invalidContextPreventsPendingCommandFromStarting, and staleQueuedCancellationCallbackIsDiscarded.
+- Focused command: gradlew.bat :core:test --tests
+  com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeActorCommandMailboxTest
+  --no-daemon --console=plain --max-workers=1.
+- This is mailbox-layer groundwork only. GameScene must still inject exact scene identity plus
+  sessionGeneration and invalidate the mailbox at the beginning of destroy(); that production
+  wiring is coupled to part 3. No Native movement or multiplayer gameplay is enabled.

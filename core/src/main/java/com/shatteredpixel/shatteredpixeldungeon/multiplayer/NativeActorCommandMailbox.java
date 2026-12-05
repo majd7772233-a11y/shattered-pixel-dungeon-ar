@@ -11,6 +11,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 /**
  * Serializes remote-hero commands at that hero's real Actor scheduler turn.
@@ -31,6 +32,7 @@ public final class NativeActorCommandMailbox {
     private final Thread actorThread;
     private final Executor renderThreadDispatcher;
     private final int maxOutstanding;
+    private final BooleanSupplier contextValid;
 
     private final Map<RemoteHero, Command<?>> pending = new IdentityHashMap<>();
     private final Map<RemoteHero, Command<?>> inFlight = new IdentityHashMap<>();
@@ -39,17 +41,29 @@ public final class NativeActorCommandMailbox {
     private final Object completionLock = new Object();
 
     public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher) {
-        this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING);
+        this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING, () -> true);
     }
 
     public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher,
                                      int maxOutstanding) {
-        if (actorThread == null || renderThreadDispatcher == null || maxOutstanding < 1) {
+        this(actorThread, renderThreadDispatcher, maxOutstanding, () -> true);
+    }
+
+    public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher,
+                                     BooleanSupplier contextValid) {
+        this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING, contextValid);
+    }
+
+    public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher,
+                                     int maxOutstanding, BooleanSupplier contextValid) {
+        if (actorThread == null || renderThreadDispatcher == null || maxOutstanding < 1
+                || contextValid == null) {
             throw new IllegalArgumentException("INVALID_ACTOR_COMMAND_MAILBOX_CONFIGURATION");
         }
         this.actorThread = actorThread;
         this.renderThreadDispatcher = renderThreadDispatcher;
         this.maxOutstanding = maxOutstanding;
+        this.contextValid = contextValid;
     }
 
     /**
@@ -62,6 +76,10 @@ public final class NativeActorCommandMailbox {
     public <T> boolean submit(RemoteHero actor, Callable<T> operation,
                               BiConsumer<? super T, ? super Throwable> completion) {
         if (actor == null || operation == null || completion == null) return false;
+        if (!isContextValid()) {
+            invalidateContext();
+            return false;
+        }
 
         // Actor.process waits on this same monitor. Enqueue + notify under the monitor
         // prevents a command wakeup from being lost immediately before wait().
@@ -90,6 +108,10 @@ public final class NativeActorCommandMailbox {
             throw new IllegalStateException("NATIVE_ACTOR_COMMAND_WRONG_THREAD");
         }
         if (actor == null) return false;
+        if (!isContextValid()) {
+            invalidateContext();
+            return false;
+        }
 
         final Command<?> command;
         synchronized (actorThread) {
@@ -220,6 +242,10 @@ public final class NativeActorCommandMailbox {
                 // callback body form one ordered section, so a failure cannot race another
                 // callback past the terminal-state check.
                 synchronized (completionLock) {
+                    if (!isContextValid()) {
+                        invalidateContext();
+                        return;
+                    }
                     if (hasTerminalFailure()) {
                         releaseInFlight(command);
                         return;
@@ -241,10 +267,16 @@ public final class NativeActorCommandMailbox {
     private void dispatchCancellation(Command<?> command, Throwable cancellation) {
         try {
             renderThreadDispatcher.execute(() -> {
-                try {
-                    command.completeCancellation(cancellation);
-                } catch (Throwable callbackFailure) {
-                    failTerminal(null, callbackFailure);
+                synchronized (completionLock) {
+                    if (!isContextValid()) {
+                        invalidateContext();
+                        return;
+                    }
+                    try {
+                        command.completeCancellation(cancellation);
+                    } catch (Throwable callbackFailure) {
+                        failTerminal(null, callbackFailure);
+                    }
                 }
             });
         } catch (Throwable dispatchFailure) {
@@ -252,10 +284,40 @@ public final class NativeActorCommandMailbox {
         }
     }
 
+    private boolean isContextValid() {
+        try {
+            return contextValid.getAsBoolean();
+        } catch (Throwable contextFailure) {
+            failTerminal(null, contextFailure);
+            return false;
+        }
+    }
+
     private boolean hasTerminalFailure() {
         synchronized (actorThread) {
             synchronized (this) {
                 return terminalFailure != null;
+            }
+        }
+    }
+
+    /**
+     * Invalidates this mailbox when its owning scene or session is no longer current.
+     *
+     * <p>This is deliberately different from close(): no cancellation callback is delivered
+     * into an invalid context. The operation is serialized with render callbacks, pending and
+     * in-flight reservations are cleared, and owner-thread waiters are notified. Callers should
+     * invalidate at the start of scene teardown, before waiting for the Actor thread.</p>
+     */
+    public void invalidateContext() {
+        synchronized (completionLock) {
+            synchronized (actorThread) {
+                synchronized (this) {
+                    closed = true;
+                    pending.clear();
+                    inFlight.clear();
+                }
+                actorThread.notifyAll();
             }
         }
     }

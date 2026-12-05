@@ -991,3 +991,32 @@ Command completion callbacks now enter a shared completionLock. The terminal-sta
 The terminal-failure propagation and queued-callback admission serialization code at SHA 3ddc7dccdbbb1c19948ce14e46bf4b1e64afe223 passed GitHub Actions run 47526341006. Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android debug APK compile all succeeded. The Android Gradle job ran :core:test, :core:headlessTest and :android:assembleDebug and reported BUILD SUCCESSFUL with 61 actionable tasks. NativeActorCommandMailboxTest contains nine @Test declarations; the workflow did not expose a total JUnit XML count.
 
 Part 2 is complete at the mailbox boundary: dispatcher rejection and completion callback exceptions produce a retained terminal failure, close the mailbox, cancel queued-but-not-started commands, wake waiters with the original cause, and suppress queued completion callbacks that have not begun. Production Actor.process()/GameScene integration remains part 3.
+
+
+## 18. Addendum - 2026-12-05 - Native mailbox stale-context callback fence (part 4 groundwork)
+
+NativeActorCommandMailbox now accepts an optional BooleanSupplier context guard. Existing constructors
+remain source-compatible and default to a valid context. A guarded mailbox checks the supplier before
+starting a command and immediately before invoking either its render completion callback or a queued
+cancellation callback.
+
+When the guard reports that the owning context is stale, invalidateContext() serializes with callback
+admission, permanently closes the mailbox, clears pending and in-flight reservations without invoking
+callbacks, and wakes the Actor-thread monitor. Already-queued completion/cancellation runnables also
+re-check the guard at execution time, so work queued before invalidation cannot call into the expired
+context. Guard exceptions enter the existing terminal-failure path rather than being treated as valid.
+
+NativeActorCommandMailboxTest adds three regressions:
+- staleRenderCompletionIsDiscardedAndReleasesReservations: expires the context after an operation is
+  queued for render completion and verifies the callback is skipped and all reservations are cleared.
+- invalidContextPreventsPendingCommandFromStarting: expires the context before Actor-thread consumption
+  and verifies the queued operation never runs.
+- staleQueuedCancellationCallbackIsDiscarded: closes with a queued cancellation, expires the context,
+  and verifies the cancellation callback is suppressed.
+
+Boundary: this is the mailbox-level stale-context fence. The production GameScene creation path must
+still supply a guard that captures both the exact owning GameScene identity and MultiplayerManager
+sessionGeneration, and GameScene.destroy() must call invalidateContext() before waiting for Actor-thread
+shutdown. That wiring depends on the pending part 3 Actor.process integration; this addendum does not
+claim stale-scene/session protection is active in gameplay yet. No movement, rollback journal,
+EVENT_BATCH/sequence commit, recipient delivery or ACTION/MOVE enablement is added.
