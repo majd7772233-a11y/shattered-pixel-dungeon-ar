@@ -174,78 +174,91 @@ public final class NativeActorCommandMailbox {
             throw new IllegalArgumentException("NATIVE_ACTOR_COMMAND_MISSING_ACTOR");
         }
 
-        Command<?> actorContinuationCommand = null;
+        Command<?> continuationCommand = null;
         synchronized (actorThread) {
             while (true) {
                 synchronized (this) {
+                    Command<?> command = inFlight.get(actor);
+                    if (command != null && command.actorContinuation != null
+                            && command.renderCompletionFinished && !command.actorContinuationRunning) {
+                        command.actorContinuationRunning = true;
+                        continuationCommand = command;
+                        break;
+                    }
                     if (terminalFailure != null) {
-                        // A different command may have failed while this actor was waiting.
-                        // Do not strand a continuation that can no longer run safely.
-                        inFlight.remove(actor);
+                        if (command != null && command.actorContinuation == null) {
+                            inFlight.remove(actor);
+                        }
                         throw new IllegalStateException(
                                 "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
                     }
                     if (contextInvalidated) {
+                        if (command != null && command.actorContinuation == null) {
+                            inFlight.remove(actor);
+                        }
                         throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
                     }
                     if (pending.containsKey(actor)) {
                         throw new IllegalStateException("NATIVE_ACTOR_COMMAND_NOT_STARTED");
                     }
-
-                    Command<?> command = inFlight.get(actor);
                     if (command == null) return;
-                    if (command.actorContinuation != null && command.renderCompletionFinished) {
-                        actorContinuationCommand = command;
-                        break;
-                    }
                 }
-                // GameScene may notify this monitor every frame. Treat each wake as
-                // advisory only; the in-flight predicate above is the completion signal.
                 actorThread.wait();
             }
         }
-
-        runActorContinuation(actorContinuationCommand);
+        runActorContinuation(continuationCommand);
     }
 
     /**
-     * Completes the second half of the command on the owner Actor thread. The render-thread
-     * callback may validate/prepare a decision, but only this continuation may finalize
-     * Actor-thread-owned Native mutations such as a rollback journal.
+     * Finalizes the command on its owner Actor thread. Any render/dispatch/context failure is
+     * delivered to the continuation so an Actor-thread-owned rollback journal can be restored.
      */
     private void runActorContinuation(Command<?> command) {
         synchronized (completionLock) {
-            Throwable terminal = getTerminalFailure();
-            if (terminal != null) {
-                releaseInFlight(command);
-                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminal);
+            Throwable handoffFailure;
+            synchronized (actorThread) {
+                synchronized (this) {
+                    handoffFailure = command.actorContinuationFailure;
+                }
             }
 
             if (isContextInvalidated()) {
-                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
-            }
-            boolean contextValid = isContextValid();
-            terminal = getTerminalFailure();
-            if (terminal != null) {
-                releaseInFlight(command);
-                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminal);
-            }
-            if (!contextValid || isContextInvalidated()) {
+                if (handoffFailure == null) {
+                    handoffFailure = new CancellationException(
+                            "NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                }
+            } else if (!isContextValid()) {
                 invalidateContext();
-                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                if (handoffFailure == null) {
+                    handoffFailure = new CancellationException(
+                            "NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                }
             }
 
+            Throwable terminal = getTerminalFailure();
+            if (terminal != null) handoffFailure = terminal;
+
             try {
-                command.completeActorContinuation();
+                command.completeActorContinuation(handoffFailure);
             } catch (Throwable continuationFailure) {
                 failTerminal(command, continuationFailure);
                 throw new IllegalStateException(
                         "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", continuationFailure);
             }
+
             releaseInFlight(command);
+
+            terminal = getTerminalFailure();
+            if (terminal != null) {
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminal);
+            }
+            if (isContextInvalidated()) {
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+            }
         }
     }
 
+    /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
     /** Must be checked while Actor.process holds the actorThread monitor before waiting. */
     public boolean hasPendingForActor(RemoteHero actor) {
         synchronized (actorThread) {
@@ -331,28 +344,44 @@ public final class NativeActorCommandMailbox {
     private <T> void execute(Command<T> command) {
         T result = null;
         Throwable failure = null;
-        try {
-            result = command.operation.call();
-        } catch (Throwable commandFailure) {
-            failure = commandFailure;
+        synchronized (completionLock) {
+            if (isContextInvalidated()) {
+                if (command.actorContinuation == null) releaseInFlight(command);
+                return;
+            }
+            if (!isContextValid()) {
+                invalidateContext();
+                return;
+            }
+            Throwable terminalBeforeOperation = getTerminalFailure();
+            if (terminalBeforeOperation != null) {
+                if (command.actorContinuation == null) releaseInFlight(command);
+                else markActorContinuationReady(command, terminalBeforeOperation);
+                return;
+            }
+            try {
+                result = command.operation.call();
+            } catch (Throwable commandFailure) {
+                failure = commandFailure;
+            }
+            command.result = result;
+            command.operationFailure = failure;
         }
 
         final T completedResult = result;
         final Throwable completedFailure = failure;
-        command.result = completedResult;
-        command.operationFailure = completedFailure;
         try {
             renderThreadDispatcher.execute(() -> {
-                // Serialize completion callbacks with one another. The terminal check and
-                // callback body form one ordered section, so a failure cannot race another
-                // callback past the terminal-state check.
                 synchronized (completionLock) {
-                    if (isContextInvalidated() || !isContextValid()) {
+                    if (isContextInvalidated()) return;
+                    if (!isContextValid()) {
                         invalidateContext();
                         return;
                     }
-                    if (hasTerminalFailure()) {
-                        releaseInFlight(command);
+                    Throwable terminal = getTerminalFailure();
+                    if (terminal != null) {
+                        if (command.actorContinuation == null) releaseInFlight(command);
+                        else markActorContinuationReady(command, terminal);
                         return;
                     }
                     try {
@@ -361,20 +390,8 @@ public final class NativeActorCommandMailbox {
                         failTerminal(command, callbackFailure);
                         return;
                     }
-
-                    if (command.actorContinuation == null) {
-                        releaseInFlight(command);
-                    } else {
-                        // Keep the reservation until awaitRenderCompletion runs the
-                        // Actor-thread continuation after this render callback returns.
-                        synchronized (actorThread) {
-                            synchronized (this) {
-                                if (inFlight.get(command.actor) != command) return;
-                                command.renderCompletionFinished = true;
-                            }
-                            actorThread.notifyAll();
-                        }
-                    }
+                    if (command.actorContinuation == null) releaseInFlight(command);
+                    else markActorContinuationReady(command, null);
                 }
             });
         } catch (Throwable dispatchFailure) {
@@ -446,7 +463,21 @@ public final class NativeActorCommandMailbox {
                     closed = true;
                     contextInvalidated = true;
                     pending.clear();
-                    inFlight.clear();
+                    CancellationException cancellation =
+                            new CancellationException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+                    List<RemoteHero> releaseWithoutContinuation = new ArrayList<>();
+                    for (Map.Entry<RemoteHero, Command<?>> entry : inFlight.entrySet()) {
+                        Command<?> command = entry.getValue();
+                        if (command.actorContinuation == null) {
+                            releaseWithoutContinuation.add(entry.getKey());
+                        } else {
+                            if (command.actorContinuationFailure == null) {
+                                command.actorContinuationFailure = cancellation;
+                            }
+                            command.renderCompletionFinished = true;
+                        }
+                    }
+                    for (RemoteHero actor : releaseWithoutContinuation) inFlight.remove(actor);
                 }
                 actorThread.notifyAll();
             }
@@ -469,8 +500,18 @@ public final class NativeActorCommandMailbox {
                     pending.clear();
                 }
                 if (failedCommand != null
-                        && inFlight.get(failedCommand.actor) == failedCommand) {
+                        && inFlight.get(failedCommand.actor) == failedCommand
+                        && (failedCommand.actorContinuation == null
+                        || failedCommand.actorContinuationRunning)) {
                     inFlight.remove(failedCommand.actor);
+                }
+                for (Command<?> command : inFlight.values()) {
+                    if (command.actorContinuation != null && !command.actorContinuationRunning) {
+                        if (command.actorContinuationFailure == null) {
+                            command.actorContinuationFailure = terminalFailure;
+                        }
+                        command.renderCompletionFinished = true;
+                    }
                 }
             }
             actorThread.notifyAll();
@@ -505,7 +546,9 @@ public final class NativeActorCommandMailbox {
         final BiConsumer<? super T, ? super Throwable> actorContinuation;
         T result;
         Throwable operationFailure;
+        Throwable actorContinuationFailure;
         boolean renderCompletionFinished;
+        boolean actorContinuationRunning;
 
         Command(RemoteHero actor, Callable<T> operation,
                 BiConsumer<? super T, ? super Throwable> completion,
@@ -516,9 +559,10 @@ public final class NativeActorCommandMailbox {
             this.actorContinuation = actorContinuation;
         }
 
-        void completeActorContinuation() {
+        void completeActorContinuation(Throwable handoffFailure) {
             if (actorContinuation != null) {
-                actorContinuation.accept(result, operationFailure);
+                actorContinuation.accept(result,
+                        handoffFailure != null ? handoffFailure : operationFailure);
             }
         }
 

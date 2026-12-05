@@ -1,3 +1,24 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (ACTOR CONTINUATION FAILURE-PATH ROLLBACK)
+
+- Parent: `f02d8e4bad8beff75d714ee4c020cc665388e6e4`. The ordinary two-stage Render-to-Actor handoff passed exact-head CI run
+  [47537048420](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537048420)
+  on `cb7dd50476a31c0cf552e1951c5ead674d8882f3`; docs-only pin
+  `f02d8e4bad8beff75d714ee4c020cc665388e6e4` passed run
+  [47537307289](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47537307289).
+- Review found the first handoff draft skipped the continuation on Render dispatch rejection,
+  Render callback failure and context invalidation. Those paths could strand an Actor-thread-owned
+  NativeMoveMutationJournal.
+- Follow-up retains those in-flight commands, passes the first terminal/cancellation failure to the
+  owner-thread continuation, and releases the reservation only after it returns. Continuation
+  failure remains terminal.
+- Added three NativeMoveMutationJournal-backed tests forcing dispatcher rejection, Render callback
+  failure and context invalidation; each proves rollback before the wait reports failure.
+- This is still mailbox infrastructure only. No actual SPD MOVE caller, complete before-image,
+  event/sequence commit or recipient delivery is enabled. Exact-head CI required.
+- WebGPT task remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER HANDOFF VERIFIED)
 
 - Branch: `multiplayer-framework-core-14118577486727081892`.

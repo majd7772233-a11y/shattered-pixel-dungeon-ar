@@ -1268,3 +1268,18 @@ pending exact-head CI. No production Native MOVE caller or full SPD before-image
   for future journal finalization.
 - No production Native MOVE caller or complete SPD before-image/rollback is implemented. ACTION/MOVE
   remain disabled.
+
+
+### Batch 11-B failure-path continuation guarantee
+
+The two-stage mailbox preserves in-flight commands with an Actor-thread continuation when Render
+dispatch fails, the Render completion callback throws, or the captured scene/session context is
+invalidated. It records the first terminal/cancellation cause, wakes the owner Actor thread, invokes
+the continuation with that failure, and releases the reservation only after the continuation
+returns. This permits an Actor-thread-owned NativeMoveMutationJournal to rollback on failed paths,
+not only after a successful Render callback. Commands without continuations retain their previous
+fail-closed behavior.
+
+Three regressions register a real NativeMoveMutationJournal, mutate an AtomicInteger on the Actor
+thread, and force dispatcher rejection, Render callback failure, or context invalidation. Each proves
+rollback completes before awaitRenderCompletion reports the terminal/context failure.

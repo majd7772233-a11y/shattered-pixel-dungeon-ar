@@ -1293,3 +1293,15 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   JUnit count.
 - The Render-to-Actor continuation and reservation lifetime are verified. This does not prove
   actual Native SPD rollback or authorize MOVE.
+
+
+### Batch 11-B failure-path continuation regressions
+
+- In-flight commands with Actor-thread continuations are retained through Render dispatch rejection,
+  Render completion callback failure and scene/session context invalidation.
+- Each failure is passed to the continuation on the exact owner Actor thread; the reservation is
+  released only after the continuation returns.
+- Added three NativeMoveMutationJournal-backed tests forcing each failure path and proving the
+  before-image is restored before awaitRenderCompletion reports the error.
+- Commands without continuations retain their prior fail-closed behavior. No Native MOVE caller,
+  live SPD before-image, event/sequence commit or recipient delivery is introduced.

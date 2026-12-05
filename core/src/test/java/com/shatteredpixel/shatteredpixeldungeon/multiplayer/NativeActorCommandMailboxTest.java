@@ -509,6 +509,173 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
+    public void actorContinuationRollsBackAfterDispatcherRejection() throws Exception {
+        java.util.concurrent.Executor rejectingDispatcher = command -> {
+            throw new java.util.concurrent.RejectedExecutionException("render-dispatcher-closed");
+        };
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, rejectingDispatcher);
+            RemoteHero actor = new RemoteHero();
+            AtomicInteger nativeState = new AtomicInteger();
+            AtomicReference<NativeMoveMutationJournal> journal = new AtomicReference<>();
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                NativeMoveMutationJournal moveJournal = new NativeMoveMutationJournal();
+                journal.set(moveJournal);
+                moveJournal.apply("native-state", () -> nativeState.set(1), () -> nativeState.set(0));
+                return "result";
+            }, (value, failure) -> Assert.fail("Rejected dispatcher must not run Render completion"),
+                    (value, failure) -> {
+                        Assert.assertTrue(failure instanceof java.util.concurrent.RejectedExecutionException);
+                        journal.get().rollback();
+                    }));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException terminal) {
+                    waitFailure.set(terminal);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue(commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertTrue(actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", waitFailure.get().getMessage());
+            Assert.assertTrue(waitFailure.get().getCause()
+                    instanceof java.util.concurrent.RejectedExecutionException);
+            Assert.assertEquals(0, nativeState.get());
+            Assert.assertEquals(NativeMoveMutationJournal.State.ROLLED_BACK, journal.get().getState());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        }
+    }
+
+    @Test
+    public void actorContinuationRollsBackAfterRenderCallbackFailure() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero actor = new RemoteHero();
+            AtomicInteger nativeState = new AtomicInteger();
+            AtomicReference<NativeMoveMutationJournal> journal = new AtomicReference<>();
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                NativeMoveMutationJournal moveJournal = new NativeMoveMutationJournal();
+                journal.set(moveJournal);
+                moveJournal.apply("native-state", () -> nativeState.set(1), () -> nativeState.set(0));
+                return "result";
+            }, (value, failure) -> {
+                throw new IllegalStateException("render-validation-failed");
+            }, (value, failure) -> {
+                Assert.assertEquals("render-validation-failed", failure.getMessage());
+                journal.get().rollback();
+            }));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException terminal) {
+                    waitFailure.set(terminal);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue(commandConsumed.await(2, TimeUnit.SECONDS));
+            renderDispatcher.runNext();
+            Assert.assertTrue(actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", waitFailure.get().getMessage());
+            Assert.assertEquals("render-validation-failed", waitFailure.get().getCause().getMessage());
+            Assert.assertEquals(0, nativeState.get());
+            Assert.assertEquals(NativeMoveMutationJournal.State.ROLLED_BACK, journal.get().getState());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        }
+    }
+
+    @Test
+    public void actorContinuationRollsBackAfterContextInvalidation() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            AtomicBoolean contextValid = new AtomicBoolean(true);
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderDispatcher, contextValid::get);
+            RemoteHero actor = new RemoteHero();
+            AtomicInteger nativeState = new AtomicInteger();
+            AtomicReference<NativeMoveMutationJournal> journal = new AtomicReference<>();
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicBoolean renderCompletionCalled = new AtomicBoolean(false);
+
+            Assert.assertTrue(mailbox.submit(actor, () -> {
+                NativeMoveMutationJournal moveJournal = new NativeMoveMutationJournal();
+                journal.set(moveJournal);
+                moveJournal.apply("native-state", () -> nativeState.set(1), () -> nativeState.set(0));
+                return "result";
+            }, (value, failure) -> renderCompletionCalled.set(true),
+                    (value, failure) -> {
+                        Assert.assertTrue(failure instanceof java.util.concurrent.CancellationException);
+                        journal.get().rollback();
+                    }));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException invalidated) {
+                    waitFailure.set(invalidated);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue(commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, nativeState.get());
+            contextValid.set(false);
+            mailbox.invalidateContext();
+
+            Assert.assertTrue(actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED",
+                    waitFailure.get().getMessage());
+            Assert.assertEquals(0, nativeState.get());
+            Assert.assertEquals(NativeMoveMutationJournal.State.ROLLED_BACK, journal.get().getState());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+
+            renderDispatcher.runNext();
+            Assert.assertFalse(renderCompletionCalled.get());
+        }
+    }
+
+    @Test
     public void contextInvalidationWakesActorWaiterAsFailure() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
