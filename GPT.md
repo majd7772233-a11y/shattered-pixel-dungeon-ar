@@ -1,3 +1,14 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 2 MAILBOX TERMINAL FAILURE SEMANTICS)
+
+- Branch: multiplayer-framework-core-14118577486727081892; parent checkpoint: 584d1859662a25fc5b23439ad9748ac93e2118cb. Part 1's conditional awaitRenderCompletion primitive is complete and passed exact-head CI run 47525041065 at f06d015f982da399fe994849c9498315611b29fa.
+- Part 2 adds a retained first terminal failure. Render-dispatch rejection and completion/cancellation callback exceptions close the mailbox, clear unstarted commands, remove the affected in-flight reservation as part of the failure transition, notify Actor Thread waiters and make awaitRenderCompletion throw NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE with the original cause. New submissions are rejected.
+- Added regression coverage for dispatcher rejection and render completion callback failure, including queued-command cancellation. Operation exceptions delivered to a successful completion callback remain non-terminal by design.
+- Exact-head GitHub Actions verification for this part is PENDING. This remains mailbox-level behavior only: no Actor.process/GameScene binding, no movement, no rollback, no event/sequence creation/delivery, and ACTION/MOVE remain fail-closed.
+- Next: exact-head CI, then inspect and implement production Actor.process integration with scheduler stop-on-terminal-failure and preserve RemoteHero.act TICK semantics.
+- Protected untracked docs/multiplayer/TEMPORARY_MULTIPLAYER_REPAIR_BATCHES.md and server/.wrangler/ remain excluded and untouched.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (PART 1 CONDITIONAL NATIVE MAILBOX WAIT)
 
 - GitHub branch: multiplayer-framework-core-14118577486727081892; implementation parent: b4c090187f7aa04285e6b263a6ad8cb4bf4bb46e. This change is limited to the first sub-step of the actor/render barrier; keep the WebGPT task RUNNING/open.

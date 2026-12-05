@@ -237,7 +237,7 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
-    public void dispatcherRejectionReleasesInFlightSlot() throws Exception {
+    public void dispatcherRejectionClosesMailboxAndFailsActorWait() throws Exception {
         java.util.concurrent.Executor rejectingDispatcher = command -> {
             throw new java.util.concurrent.RejectedExecutionException("render-dispatcher-closed");
         };
@@ -245,15 +245,96 @@ public class NativeActorCommandMailboxTest {
             NativeActorCommandMailbox mailbox =
                     new NativeActorCommandMailbox(actorThread.thread, rejectingDispatcher);
             RemoteHero actor = new RemoteHero();
+            AtomicReference<IllegalStateException> waitFailure = new AtomicReference<>();
 
             Assert.assertTrue(mailbox.submit(actor, () -> "result", (value, failure) -> {}));
-            actorThread.run(() -> Assert.assertTrue(mailbox.runForActor(actor)));
+            actorThread.run(() -> {
+                Assert.assertTrue(mailbox.runForActor(actor));
+                try {
+                    mailbox.awaitRenderCompletion(actor);
+                    Assert.fail("Dispatcher rejection must never look like successful completion");
+                } catch (IllegalStateException terminal) {
+                    waitFailure.set(terminal);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    Assert.fail("The synchronous rejection path must not block");
+                }
+            });
 
-            Assert.assertEquals("Rejected render dispatch must not leak the actor reservation",
-                    0, mailbox.inFlightCount());
-            Assert.assertTrue("A later command for the same actor must not remain blocked",
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertFalse("A terminal mailbox must reject retries",
                     mailbox.submit(actor, () -> "retry", (value, failure) -> {}));
-            mailbox.close();
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE",
+                    waitFailure.get().getMessage());
+            Assert.assertTrue(waitFailure.get().getCause()
+                    instanceof java.util.concurrent.RejectedExecutionException);
+            Assert.assertEquals("render-dispatcher-closed",
+                    waitFailure.get().getCause().getMessage());
+        }
+    }
+
+    @Test
+    public void completionCallbackFailureClosesMailboxAndFailsWaitingActor() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero actor = new RemoteHero();
+            RemoteHero queuedActor = new RemoteHero();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> cancelledFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "result", (value, failure) -> {
+                throw new IllegalStateException("render-completion-callback-failed");
+            }));
+            Assert.assertTrue(mailbox.submit(queuedActor, () -> "must-not-run",
+                    (value, failure) -> cancelledFailure.set(failure)));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException terminal) {
+                    waitFailure.set(terminal);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue("Actor thread must consume the failing command",
+                    commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+            Assert.assertEquals(1, mailbox.pendingCount());
+
+            renderDispatcher.runNext();
+
+            Assert.assertTrue("Terminal failure must release the Actor waiter",
+                    actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE",
+                    ((IllegalStateException) waitFailure.get()).getMessage());
+            Assert.assertEquals("render-completion-callback-failed",
+                    waitFailure.get().getCause().getMessage());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertFalse(mailbox.submit(new RemoteHero(), () -> "retry",
+                    (value, failure) -> Assert.fail("Terminal mailbox must reject new commands")));
+
+            renderDispatcher.runNext();
+            Assert.assertTrue(cancelledFailure.get()
+                    instanceof java.util.concurrent.CancellationException);
+            Assert.assertEquals(0, renderDispatcher.size());
         }
     }
     @Test

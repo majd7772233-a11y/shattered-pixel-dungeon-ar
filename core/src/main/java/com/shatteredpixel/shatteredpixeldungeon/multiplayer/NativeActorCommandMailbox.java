@@ -35,6 +35,7 @@ public final class NativeActorCommandMailbox {
     private final Map<RemoteHero, Command<?>> pending = new IdentityHashMap<>();
     private final Map<RemoteHero, Command<?>> inFlight = new IdentityHashMap<>();
     private boolean closed;
+    private Throwable terminalFailure;
 
     public NativeActorCommandMailbox(Thread actorThread, Executor renderThreadDispatcher) {
         this(actorThread, renderThreadDispatcher, DEFAULT_MAX_OUTSTANDING);
@@ -126,6 +127,10 @@ public final class NativeActorCommandMailbox {
         synchronized (actorThread) {
             while (true) {
                 synchronized (this) {
+                    if (terminalFailure != null) {
+                        throw new IllegalStateException(
+                                "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
+                    }
                     if (pending.containsKey(actor)) {
                         throw new IllegalStateException("NATIVE_ACTOR_COMMAND_NOT_STARTED");
                     }
@@ -208,39 +213,64 @@ public final class NativeActorCommandMailbox {
 
         final T completedResult = result;
         final Throwable completedFailure = failure;
-        dispatch(() -> {
-            try {
-                command.completion.accept(completedResult, completedFailure);
-            } catch (RuntimeException | Error callbackFailure) {
-                Game.reportException(callbackFailure);
-            } finally {
+        try {
+            renderThreadDispatcher.execute(() -> {
+                try {
+                    command.completion.accept(completedResult, completedFailure);
+                } catch (Throwable callbackFailure) {
+                    failTerminal(command, callbackFailure);
+                    return;
+                }
                 releaseInFlight(command);
-            }
-        }, () -> releaseInFlight(command));
+            });
+        } catch (Throwable dispatchFailure) {
+            failTerminal(command, dispatchFailure);
+        }
     }
 
     private void dispatchCancellation(Command<?> command, Throwable cancellation) {
-        dispatch(() -> {
-            try {
-                command.completeCancellation(cancellation);
-            } catch (RuntimeException | Error callbackFailure) {
-                Game.reportException(callbackFailure);
-            }
-        }, null);
+        try {
+            renderThreadDispatcher.execute(() -> {
+                try {
+                    command.completeCancellation(cancellation);
+                } catch (Throwable callbackFailure) {
+                    failTerminal(null, callbackFailure);
+                }
+            });
+        } catch (Throwable dispatchFailure) {
+            failTerminal(null, dispatchFailure);
+        }
     }
 
-    private void dispatch(Runnable callback, Runnable onDispatchFailure) {
-        try {
-            renderThreadDispatcher.execute(callback);
-        } catch (RuntimeException | Error dispatchFailure) {
-            if (onDispatchFailure != null) {
-                try {
-                    onDispatchFailure.run();
-                } catch (RuntimeException | Error cleanupFailure) {
-                    dispatchFailure.addSuppressed(cleanupFailure);
+    /**
+     * Permanently closes the mailbox after a completion path becomes unreliable.
+     * The first failure is retained for awaitRenderCompletion; the affected actor
+     * reservation is removed only together with this terminal failure transition.
+     */
+    private void failTerminal(Command<?> failedCommand, Throwable failure) {
+        List<Command<?>> cancelled = new ArrayList<>();
+        synchronized (actorThread) {
+            synchronized (this) {
+                if (terminalFailure == null) {
+                    terminalFailure = failure;
+                    closed = true;
+                    cancelled.addAll(pending.values());
+                    pending.clear();
+                }
+                if (failedCommand != null
+                        && inFlight.get(failedCommand.actor) == failedCommand) {
+                    inFlight.remove(failedCommand.actor);
                 }
             }
-            Game.reportException(dispatchFailure);
+            actorThread.notifyAll();
+        }
+
+        Game.reportException(failure);
+
+        CancellationException cancellation =
+                new CancellationException("NATIVE_ACTOR_COMMAND_MAILBOX_TERMINAL_FAILURE");
+        for (Command<?> command : cancelled) {
+            dispatchCancellation(command, cancellation);
         }
     }
 

@@ -958,3 +958,17 @@ NativeActorCommandMailboxTest adds a concurrency regression that blocks the rend
 Scope boundary: this is only the conditional wait primitive. It is not yet wired into Actor.process() or GameScene; no ACTION/MOVE admission, scheduler integration, failure-terminal semantics, session guard, movement, rollback journal, event/sequence commit or recipient delivery is implemented here. Current dispatcher-rejection cleanup still releases the slot and is intentionally left for part 2 (fail-closed completion failure handling).
 
 Verification closeout: follow-up test/documentation commit f06d015f982da399fe994849c9498315611b29fa passed exact-head GitHub Actions run 47525041065 (all three jobs: backend tests/build, Durable Object SQLite rollback/eviction, and Android debug compile). The Android job ran :core:compileTestJava, :core:test, :core:headlessTest and :android:assembleDebug successfully; Gradle reported BUILD SUCCESSFUL with 61 actionable tasks. The first CI attempt e3960daf27e11c154d5186dc54bfbcadf7da759b failed only because the new test lambda did not catch InterruptedException; the follow-up commit added the catch and passed. No aggregate JUnit test count is claimed because the workflow log did not print one.
+
+
+## 17. Addendum - 2026-12-05 - Native mailbox terminal completion failures (part 2)
+
+The mailbox now distinguishes ordinary closure from an unreliable completion path. It retains the first terminal failure, marks itself closed, atomically clears not-yet-started commands, removes the affected in-flight reservation, and notifies the owner Actor thread. awaitRenderCompletion checks the terminal failure before returning for an empty in-flight slot, so the scheduler receives an explicit IllegalStateException with the original cause instead of treating dispatcher rejection or callback failure as success.
+
+Render dispatch rejection and completion/cancellation callback exceptions enter the same terminal path. Pending commands are returned through cancellation callbacks on the render dispatcher. A secondary failure while dispatching those cancellations is reported without replacing the original terminal cause. A normal operation exception remains a result delivered to the completion callback; it is not automatically classified as a mailbox infrastructure failure because the later transaction layer must decide whether it was safely rolled back.
+
+Regression coverage:
+- Dispatcher rejection: closes the mailbox, clears the reservation, causes awaitRenderCompletion to throw with the RejectedExecutionException cause, and rejects retry.
+- Completion callback exception: wakes a blocked Actor waiter with the original callback cause, closes the mailbox, cancels queued commands, and rejects subsequent submissions.
+- Existing operation-failure delivery remains non-terminal when the completion callback successfully handles the failure.
+
+Scope: part 2 makes mailbox completion fail closed. It is not yet wired into Actor.process() or GameScene. The next integration must deliberately handle the terminal exception by stopping the Actor scheduler rather than allowing normal turns to proceed. No Native MOVE, rollback journal, event/sequence commit, recipient delivery or ACTION/MOVE enablement is introduced.

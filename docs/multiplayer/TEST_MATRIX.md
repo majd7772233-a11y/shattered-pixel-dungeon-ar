@@ -1044,3 +1044,13 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Initial exact-head CI run 47524848555 on e3960daf27e11c154d5186dc54bfbcadf7da759b failed during :core:compileTestJava: the pending-command guard lambda did not catch the checked InterruptedException declared by awaitRenderCompletion. This was a test-source compilation issue; no runtime test executed in that run.
 - Follow-up code/test/docs commit: `f06d015f982da399fe994849c9498315611b29fa`. Exact-head GitHub Actions run [47525041065](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47525041065) completed **SUCCESS** on that SHA: Backend typecheck/tests, Durable Object SQLite rollback/eviction, and Android debug APK compile all passed. The Android log confirms `:core:compileTestJava`, `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported `BUILD SUCCESSFUL`, 61/61 actionable tasks. The workflow log did not emit a JUnit aggregate count; no count is claimed.
 - Scope: conditional wait primitive only. No Actor.process/GameScene binding, no move execution, no scheduler time spend, no transaction journal/rollback, no event/sequence creation or delivery, and no ACTION/MOVE enablement.
+
+
+## 2026-12-05 - Part 2: Native mailbox terminal completion failures
+
+- Added a retained first-failure terminal state to NativeActorCommandMailbox. Render-dispatch rejection and render completion/cancellation callback exceptions now close the mailbox, clear pending commands, release the affected in-flight reservation as part of the failure transition, and wake the owner Actor thread.
+- awaitRenderCompletion now checks terminalFailure before the in-flight predicate and throws NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE with the original failure as its cause. New submissions are rejected after the transition.
+- Added dispatcherRejectionClosesMailboxAndFailsActorWait and completionCallbackFailureClosesMailboxAndFailsWaitingActor. The callback-failure regression also proves queued commands are cancelled and the mailbox remains closed.
+- Existing operationFailureIsReturnedToCompletionWithoutEscapingActorThread remains deliberately non-terminal when the completion callback handles the operation error and returns normally; transaction rollback/acceptance is a later layer.
+- Verification for this exact commit: pending exact-head GitHub Actions. Do not claim success before :core:compileTestJava, :core:test, :core:headlessTest and :android:assembleDebug pass.
+- Scope: mailbox failure semantics only; no Actor.process/GameScene integration, Native move or scheduler mutation, rollback, event/sequence commit, recipient delivery or ACTION/MOVE enablement.
