@@ -1233,3 +1233,21 @@ then validates the live Sprite gate on the final otherwise-accepted path.
   the RemoteHero and attached to a Group.
 - This closes only the preflight slice. Native MOVE execution remains disabled and has no production
   rollback caller, authoritative event/sequence creation or peer delivery.
+
+
+## 25. Addendum - 2026-12-05 - Two-stage Actor/Render mailbox finalization
+
+NativeActorCommandMailbox supports an optional second-stage continuation on the owner Actor
+thread. The Render completion callback validates/prepares the result first, while the command
+reservation remains in-flight. When awaitRenderCompletion wakes, it invokes the continuation on
+the exact Actor thread that owns the operation, then releases the reservation. A continuation
+exception enters terminal mailbox failure and stops the scheduler.
+
+This is the correct finalization boundary for a NativeMoveMutationJournal constructed on Actor
+thread: the Render callback must not commit/rollback it. The continuation is the only point where
+the journal can be finalized without violating thread confinement. Regression tests verify
+Render/Actor thread identity and reservation lifetime, and a forced continuation failure.
+
+The parent Sprite/preflight ordering and headless fixture correction passed exact-head CI run
+47536526131 at code SHA 0beae62e177329b028d18daa119b44e683d9d20c. The new handoff itself is still
+pending exact-head CI. No production Native MOVE caller or full SPD before-image/rollback is added.

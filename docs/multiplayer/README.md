@@ -1,3 +1,16 @@
+## Current continuation checkpoint - 2026-12-05 - Owner Actor-thread completion return (CI pending)
+
+- NativeActorCommandMailbox can run a Render completion callback followed by an optional
+  continuation on the exact owner Actor thread.
+- The actor reservation is retained through both stages. This allows an Actor-thread-owned journal
+  to be committed/rolled back on its creating thread, not from the Render callback.
+- Tests cover the round-trip ordering/thread identity, reservation hold and fail-closed continuation
+  exception.
+- Sprite preflight checks world legality first and sprite readiness last. The headless modifier
+  fixture creates its live sprite only after Buff setup/cleanup.
+- The parent Sprite/preflight CI succeeded; exact-head CI for the new mailbox handoff is pending.
+- No Native MOVE executor or ACTION/MOVE/LAN gameplay is enabled.
+
 ## Current continuation checkpoint - 2026-12-05 - Native MOVE rollback-journal primitive (foundation only; no executor)
 
 - Batch 11-A introduces a thread-confined journal that registers a complete restoration before each

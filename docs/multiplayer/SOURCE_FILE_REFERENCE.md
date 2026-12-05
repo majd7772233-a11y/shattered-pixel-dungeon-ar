@@ -531,3 +531,14 @@ This source audit did not change these files and adds no runtime test claim. A f
 | `core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveMutationJournalTest.java` | Eight tests for reverse rollback, partially failing forward mutation, close rollback, successful commit, failed restoration, terminal state, owner-thread confinement and invalid entries. |
 
 No production caller is wired. NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove still defaults to null, SPDNativeRoomAuthorityPort has no move override, and ACTION/MOVE remain fail-closed.
+
+
+## Batch 11-B - Owner Actor-thread completion handoff (2026-12-05)
+
+| Source path | Responsibility / boundary |
+|---|---|
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeActorCommandMailbox.java` | Optional Render completion followed by exact owner Actor-thread continuation. The in-flight reservation remains held across both stages; a thrown continuation is terminal. |
+| `core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeActorCommandMailboxTest.java` | Tests Render-to-Actor ordering/thread identity, reservation lifetime and fail-closed continuation failure. |
+
+The two-stage handoff enables correct finalization of an Actor-thread-owned journal. It does not
+connect an SPD MOVE caller or establish complete native state rollback.

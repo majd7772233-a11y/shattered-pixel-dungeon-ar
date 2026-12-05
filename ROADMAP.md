@@ -1727,3 +1727,19 @@ LAN as a playable match until those remaining pieces have tests.
   `:core:test`, `:core:headlessTest` and `:android:assembleDebug`; Gradle reported
   `BUILD SUCCESSFUL` with 61 actionable tasks. This is not complete rollback or playable Native movement.
 
+
+
+## 2026-12-05 - Batch 11-B owner-thread completion handoff (implementation pending CI)
+
+- NativeActorCommandMailbox.submit() has an optional Actor-thread continuation after Render
+  completion. The Render callback validates/prepares the result; the reservation stays in-flight
+  until awaitRenderCompletion() resumes on the exact owner Actor thread and executes the
+  continuation. Only then is the reservation released and a later scheduler turn admitted.
+- This is the intended finalization point for a thread-confined NativeMoveMutationJournal. Render
+  validation cannot directly commit/rollback an Actor-thread journal.
+- Added tests for Render/Actor thread identity, callback ordering, reservation lifetime and terminal
+  handling when the owner-thread continuation throws.
+- Parent preflight/Sprite fixture code SHA 0beae62e passed exact-head CI run 47536526131, all three
+  jobs. The docs-only pin is c574524f.
+- Exact-head CI for this combined follow-up is pending. No actual SPD move caller, complete rollback
+  capture, event/sequence commit or peer delivery is enabled.

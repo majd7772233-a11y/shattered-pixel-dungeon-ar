@@ -385,6 +385,130 @@ public class NativeActorCommandMailboxTest {
     }
 
     @Test
+    public void renderDecisionReturnsToOwnerActorThreadBeforeReservationRelease() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero actor = new RemoteHero();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicReference<Thread> renderCompletionThread = new AtomicReference<>();
+            AtomicReference<Thread> actorContinuationThread = new AtomicReference<>();
+            AtomicBoolean renderCompletionBodyReturned = new AtomicBoolean(false);
+            AtomicBoolean actorContinuationSawRenderCompletion = new AtomicBoolean(false);
+            AtomicBoolean actorContinuationHeldReservation = new AtomicBoolean(false);
+            AtomicReference<String> finalizedResult = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "validated-result",
+                    (value, failure) -> {
+                        renderCompletionThread.set(Thread.currentThread());
+                        Assert.assertEquals("validated-result", value);
+                        Assert.assertNull(failure);
+                        renderCompletionBodyReturned.set(true);
+                    },
+                    (value, failure) -> {
+                        actorContinuationThread.set(Thread.currentThread());
+                        actorContinuationSawRenderCompletion.set(renderCompletionBodyReturned.get());
+                        actorContinuationHeldReservation.set(mailbox.inFlightCount() == 1);
+                        if (failure == null) finalizedResult.set(value);
+                    }));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue("The Actor thread must consume the command",
+                    commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+
+            Thread renderThread = new Thread(() -> {
+                try {
+                    renderDispatcher.runNext();
+                } catch (Throwable failure) {
+                    actorFailure.compareAndSet(null, failure);
+                }
+            }, "NativeActorCommandMailboxTest-TwoStageRender");
+            renderThread.start();
+            renderThread.join(2000);
+
+            Assert.assertFalse("Render callback worker must finish", renderThread.isAlive());
+            Assert.assertTrue("Actor continuation must resume after render completion",
+                    actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertSame(renderThread, renderCompletionThread.get());
+            Assert.assertSame(actorThread.thread, actorContinuationThread.get());
+            Assert.assertTrue(actorContinuationSawRenderCompletion.get());
+            Assert.assertTrue("Reservation stays held during Actor-thread finalization",
+                    actorContinuationHeldReservation.get());
+            Assert.assertEquals("validated-result", finalizedResult.get());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        }
+    }
+
+    @Test
+    public void actorContinuationFailureClosesMailboxAndFailsWaiter() throws Exception {
+        QueuedExecutor renderDispatcher = new QueuedExecutor();
+        try (ActorThreadHarness actorThread = new ActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderDispatcher);
+            RemoteHero actor = new RemoteHero();
+            CountDownLatch commandConsumed = new CountDownLatch(1);
+            CountDownLatch actorResumed = new CountDownLatch(1);
+            AtomicReference<Throwable> waitFailure = new AtomicReference<>();
+            AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+
+            Assert.assertTrue(mailbox.submit(actor, () -> "render-result",
+                    (value, failure) -> {},
+                    (value, failure) -> {
+                        throw new IllegalStateException("actor-finalization-failed");
+                    }));
+
+            actorThread.post(() -> {
+                try {
+                    Assert.assertTrue(mailbox.runForActor(actor));
+                    commandConsumed.countDown();
+                    mailbox.awaitRenderCompletion(actor);
+                } catch (IllegalStateException terminal) {
+                    waitFailure.set(terminal);
+                } catch (Throwable failure) {
+                    actorFailure.set(failure);
+                } finally {
+                    actorResumed.countDown();
+                }
+            });
+
+            Assert.assertTrue("The Actor thread must consume the command",
+                    commandConsumed.await(2, TimeUnit.SECONDS));
+            Assert.assertEquals(1, mailbox.inFlightCount());
+            renderDispatcher.runNext();
+
+            Assert.assertTrue("Actor continuation failure must end the wait",
+                    actorResumed.await(2, TimeUnit.SECONDS));
+            Assert.assertNull(actorFailure.get());
+            Assert.assertNotNull(waitFailure.get());
+            Assert.assertEquals("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE",
+                    waitFailure.get().getMessage());
+            Assert.assertEquals("actor-finalization-failed",
+                    waitFailure.get().getCause().getMessage());
+            Assert.assertTrue(mailbox.isClosed());
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+            Assert.assertFalse(mailbox.submit(new RemoteHero(), () -> "retry",
+                    (value, failure) -> Assert.fail("Failed Actor finalization must reject retry")));
+        }
+    }
+
+    @Test
     public void contextInvalidationWakesActorWaiterAsFailure() throws Exception {
         QueuedExecutor renderDispatcher = new QueuedExecutor();
         try (ActorThreadHarness actorThread = new ActorThreadHarness()) {

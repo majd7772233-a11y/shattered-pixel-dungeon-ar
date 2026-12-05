@@ -259,3 +259,16 @@ This is only a coordinator for explicitly registered compensations. It does not 
 SPD side effect or capture Hero/Level/occupancy/scheduler state itself. Until a production MOVE
 adapter proves complete before-images and forced rollback over the real supported mutation set,
 the Render-thread room authority must keep MOVE fail-closed.
+
+
+## 2026-12-05 - Two-stage command finalization
+
+Native command completion may now have two stages: a Render-thread validation/preparation callback,
+followed by an optional continuation executed on the exact owner Actor thread. The mailbox keeps
+the actor's in-flight reservation across both stages, preventing Actor.process from admitting a
+later turn while an Actor-thread-owned journal is being committed or rolled back. A continuation
+exception is terminal and stops the scheduler.
+
+The Sprite readiness check is the last NativeMoveStepPreflight gate, after gameplay legality checks.
+The headless modifier fixture attaches a Sprite only after Buff setup/cleanup. These are
+infrastructure/preflight changes only; no Native MOVE executor is enabled.

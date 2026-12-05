@@ -371,3 +371,16 @@ The later Render-thread validation callback must not call commit() or rollback()
 journal. The decision must be handed back to the owner Actor thread, which alone may finalize it.
 Until that two-thread return path and actual SPD before-images are tested, Native MOVE remains
 unimplemented.
+
+
+## 2026-12-05 - Two-stage Actor/Render result handoff
+
+1. The selected RemoteHero command executes on the owner Actor thread.
+2. The operation result reaches the Render thread for validation/decision preparation.
+3. The mailbox keeps the in-flight reservation while the Render callback executes.
+4. awaitRenderCompletion resumes on the exact owner Actor thread and runs the optional continuation.
+5. The continuation commits/rolls back its Actor-thread-owned journal; only after it returns does
+   the mailbox release the reservation and Actor.process may continue.
+
+A throwing continuation is a terminal mailbox failure. This still does not itself create a room
+event, advance a sequence, or deliver the result to every recipient; those remain independent gates.

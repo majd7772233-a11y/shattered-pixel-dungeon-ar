@@ -1264,3 +1264,17 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   `BUILD SUCCESSFUL`, 61 actionable tasks. No aggregate JUnit test count is claimed.
 - Native MOVE is still preflight-only, with no before-image capture/production executor/event/sequence/
   recipient delivery. ACTION/MOVE stay fail-closed.
+
+
+## 2026-12-05 - Batch 11-B owner Actor-thread completion handoff (CI pending)
+
+- NativeActorCommandMailbox now supports an optional Actor-thread continuation after the Render
+  completion callback. In-flight remains held until awaitRenderCompletion runs that continuation
+  on the exact owner Actor thread.
+- Added tests for Render completion before Actor continuation, exact thread identity, reservation
+  retention during finalization and terminal failure when the continuation throws.
+- NativeActorCommandMailboxTest will declare 17 @Test methods on the combined new head.
+- Parent Sprite/preflight code SHA 0beae62e passed exact-head CI run 47536526131 (all jobs);
+  docs-only pin c574524f records that checkpoint.
+- Exact-head CI for this mailbox handoff is pending. No actual SPD movement, rollback capture,
+  event/sequence commit or recipient delivery is implemented.

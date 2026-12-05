@@ -76,6 +76,20 @@ public final class NativeActorCommandMailbox {
      */
     public <T> boolean submit(RemoteHero actor, Callable<T> operation,
                               BiConsumer<? super T, ? super Throwable> completion) {
+        return submit(actor, operation, completion, null);
+    }
+
+    /**
+     * Queue one command with a two-stage result handoff.
+     *
+     * <p>The render completion validates/prepares the result on the render thread. When an
+     * Actor-thread continuation is supplied, the in-flight reservation remains held after
+     * that callback returns. awaitRenderCompletion() then executes the continuation on the
+     * owner Actor thread before releasing the reservation or admitting another actor turn.</p>
+     */
+    public <T> boolean submit(RemoteHero actor, Callable<T> operation,
+                              BiConsumer<? super T, ? super Throwable> completion,
+                              BiConsumer<? super T, ? super Throwable> actorContinuation) {
         if (actor == null || operation == null || completion == null) return false;
         if (!isContextValid()) {
             invalidateContext();
@@ -91,7 +105,7 @@ public final class NativeActorCommandMailbox {
                         || pending.containsKey(actor) || inFlight.containsKey(actor)) {
                     return false;
                 }
-                pending.put(actor, new Command<>(actor, operation, completion));
+                pending.put(actor, new Command<>(actor, operation, completion, actorContinuation));
             }
             actorThread.notifyAll();
             return true;
@@ -140,9 +154,9 @@ public final class NativeActorCommandMailbox {
     }
 
     /**
-     * Waits until the render-thread completion callback releases this actor's in-flight
-     * command reservation. Call this only from the owner Actor thread immediately after
-     * runForActor(actor) consumes a command.
+     * Waits for the render-thread completion callback to return. If the command supplied an
+     * actor-thread continuation, this method runs it on the owner Actor thread before releasing
+     * the in-flight reservation. Call this only after runForActor(actor) consumes the command.
      *
      * <p>The Actor thread waits on the same monitor that GameScene periodically notifies.
      * Every wake-up rechecks the actor-specific in-flight condition, so periodic or spurious
@@ -160,10 +174,14 @@ public final class NativeActorCommandMailbox {
             throw new IllegalArgumentException("NATIVE_ACTOR_COMMAND_MISSING_ACTOR");
         }
 
+        Command<?> actorContinuationCommand = null;
         synchronized (actorThread) {
             while (true) {
                 synchronized (this) {
                     if (terminalFailure != null) {
+                        // A different command may have failed while this actor was waiting.
+                        // Do not strand a continuation that can no longer run safely.
+                        inFlight.remove(actor);
                         throw new IllegalStateException(
                                 "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminalFailure);
                     }
@@ -173,14 +191,58 @@ public final class NativeActorCommandMailbox {
                     if (pending.containsKey(actor)) {
                         throw new IllegalStateException("NATIVE_ACTOR_COMMAND_NOT_STARTED");
                     }
-                    if (!inFlight.containsKey(actor)) {
-                        return;
+
+                    Command<?> command = inFlight.get(actor);
+                    if (command == null) return;
+                    if (command.actorContinuation != null && command.renderCompletionFinished) {
+                        actorContinuationCommand = command;
+                        break;
                     }
                 }
                 // GameScene may notify this monitor every frame. Treat each wake as
                 // advisory only; the in-flight predicate above is the completion signal.
                 actorThread.wait();
             }
+        }
+
+        runActorContinuation(actorContinuationCommand);
+    }
+
+    /**
+     * Completes the second half of the command on the owner Actor thread. The render-thread
+     * callback may validate/prepare a decision, but only this continuation may finalize
+     * Actor-thread-owned Native mutations such as a rollback journal.
+     */
+    private void runActorContinuation(Command<?> command) {
+        synchronized (completionLock) {
+            Throwable terminal = getTerminalFailure();
+            if (terminal != null) {
+                releaseInFlight(command);
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminal);
+            }
+
+            if (isContextInvalidated()) {
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+            }
+            boolean contextValid = isContextValid();
+            terminal = getTerminalFailure();
+            if (terminal != null) {
+                releaseInFlight(command);
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", terminal);
+            }
+            if (!contextValid || isContextInvalidated()) {
+                invalidateContext();
+                throw new IllegalStateException("NATIVE_ACTOR_COMMAND_CONTEXT_INVALIDATED");
+            }
+
+            try {
+                command.completeActorContinuation();
+            } catch (Throwable continuationFailure) {
+                failTerminal(command, continuationFailure);
+                throw new IllegalStateException(
+                        "NATIVE_ACTOR_COMMAND_TERMINAL_FAILURE", continuationFailure);
+            }
+            releaseInFlight(command);
         }
     }
 
@@ -277,6 +339,8 @@ public final class NativeActorCommandMailbox {
 
         final T completedResult = result;
         final Throwable completedFailure = failure;
+        command.result = completedResult;
+        command.operationFailure = completedFailure;
         try {
             renderThreadDispatcher.execute(() -> {
                 // Serialize completion callbacks with one another. The terminal check and
@@ -297,7 +361,20 @@ public final class NativeActorCommandMailbox {
                         failTerminal(command, callbackFailure);
                         return;
                     }
-                    releaseInFlight(command);
+
+                    if (command.actorContinuation == null) {
+                        releaseInFlight(command);
+                    } else {
+                        // Keep the reservation until awaitRenderCompletion runs the
+                        // Actor-thread continuation after this render callback returns.
+                        synchronized (actorThread) {
+                            synchronized (this) {
+                                if (inFlight.get(command.actor) != command) return;
+                                command.renderCompletionFinished = true;
+                            }
+                            actorThread.notifyAll();
+                        }
+                    }
                 }
             });
         } catch (Throwable dispatchFailure) {
@@ -343,9 +420,13 @@ public final class NativeActorCommandMailbox {
     }
 
     private boolean hasTerminalFailure() {
+        return getTerminalFailure() != null;
+    }
+
+    private Throwable getTerminalFailure() {
         synchronized (actorThread) {
             synchronized (this) {
-                return terminalFailure != null;
+                return terminalFailure;
             }
         }
     }
@@ -421,15 +502,26 @@ public final class NativeActorCommandMailbox {
         final RemoteHero actor;
         final Callable<T> operation;
         final BiConsumer<? super T, ? super Throwable> completion;
+        final BiConsumer<? super T, ? super Throwable> actorContinuation;
+        T result;
+        Throwable operationFailure;
+        boolean renderCompletionFinished;
 
         Command(RemoteHero actor, Callable<T> operation,
-                BiConsumer<? super T, ? super Throwable> completion) {
+                BiConsumer<? super T, ? super Throwable> completion,
+                BiConsumer<? super T, ? super Throwable> actorContinuation) {
             this.actor = actor;
             this.operation = operation;
             this.completion = completion;
+            this.actorContinuation = actorContinuation;
         }
 
-        @SuppressWarnings("unchecked")
+        void completeActorContinuation() {
+            if (actorContinuation != null) {
+                actorContinuation.accept(result, operationFailure);
+            }
+        }
+
         void completeCancellation(Throwable cancellation) {
             completion.accept(null, cancellation);
         }

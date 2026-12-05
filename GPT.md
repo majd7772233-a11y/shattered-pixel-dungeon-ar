@@ -1,3 +1,27 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (TWO-STAGE ACTOR/RENDER RETURN; CI PENDING)
+
+- Current parent: `c574524f4878c76017f1e85dc352eaa7e772c31c` on
+  `multiplayer-framework-core-14118577486727081892`.
+- Parent preflight fix code SHA `0beae62e177329b028d18daa119b44e683d9d20c` passed exact-head run
+  [47536526131](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47536526131)
+  across all three jobs. The docs-only pin is `c574524f4878c76017f1e85dc352eaa7e772c31c`.
+- NativeActorCommandMailbox is extended with an optional Actor-thread continuation after the
+  Render-thread completion callback. The Render callback validates/prepares the result; the mailbox
+  retains the in-flight reservation until awaitRenderCompletion() executes the continuation on the
+  exact owner Actor thread. Only that continuation may commit/rollback an Actor-thread-owned
+  NativeMoveMutationJournal. A thrown continuation is terminal.
+- Added renderDecisionReturnsToOwnerActorThreadBeforeReservationRelease and
+  actorContinuationFailureClosesMailboxAndFailsWaiter. NativeActorCommandMailboxTest will declare
+  17 @Test methods on the new code head.
+- Sprite preflight remains a final check after logical legality. The headless modifier fixture
+  attaches its Sprite only after Buff setup/cleanup; parent exact-head tests pass with this ordering.
+- Exact-head CI for this combined mailbox follow-up is pending.
+- No production MOVE caller, complete SPD before-image/rollback, event/sequence commit or recipient
+  delivery is enabled. ACTION/MOVE/LAN remain fail-closed.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (NATIVE MOVE PREFLIGHT SPRITE GATE VERIFIED)
 
 - Code/test/docs commit: `de82c00ddfb747bb4921ad7243fcf37502a93c42` added the live linked CharSprite
