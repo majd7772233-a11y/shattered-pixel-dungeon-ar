@@ -1237,10 +1237,8 @@ public class GameScene extends PixelScene {
 		for (com.shatteredpixel.shatteredpixeldungeon.multiplayer.RemotePlayer player
 				: MultiplayerManager.getInstance().getRemotePlayers().values()) {
 			if (player == null || player.heroInstance == null) continue;
-			HeroSprite sprite = new HeroSprite();
-			sprite.link(player.heroInstance);
+			HeroSprite sprite = new HeroSprite(player.heroInstance);
 			scene.add(sprite);
-			player.heroInstance.sprite = sprite;
 			sprite.place(player.pos);
 		}
 	}

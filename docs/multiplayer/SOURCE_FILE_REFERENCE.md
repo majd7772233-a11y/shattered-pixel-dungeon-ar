@@ -542,3 +542,17 @@ No production caller is wired. NativeMoveStepPreflight remains read-only, Native
 
 The two-stage handoff enables correct finalization of an Actor-thread-owned journal. It does not
 connect an SPD MOVE caller or establish complete native state rollback.
+
+
+
+## Batch 11-C - RemoteHero sprite ownership and camera isolation (2026-12-05)
+
+| Source path | Responsibility / boundary |
+|---|---|
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/sprites/HeroSprite.java` | Explicit Hero owner constructor, owner-specific armor tier, and local-Hero-only camera follow. |
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/sprites/CharSprite.java` | Explicit-facing link overload to avoid consuming dungeon RNG while creating remote visuals. |
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/scenes/GameScene.java` | Constructs remote visuals with the exact RemoteHero owner instead of relinking a local HeroSprite. |
+| `core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java` | Verifies local/remote sprite pointer isolation and remote Group attachment in headless Core tests. |
+
+This is a visual identity prerequisite only. It does not enable Native movement.
+

@@ -1330,3 +1330,18 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
   until rollback/finalization returns.
 - This does not implement a production Native SPD movement caller or complete Hero/Level/Sprite
   before-image. No MOVE/ACTION activation, event/sequence commit or recipient delivery is inferred.
+
+
+
+## 2026-12-05 - Batch 11-C RemoteHero sprite ownership regression (CI pending)
+
+- HeroSprite has an explicit Hero owner constructor; default construction remains bound to
+  Dungeon.hero. Remote construction no longer temporarily steals the local Hero sprite pointer.
+- Armor/animation setup uses the linked Hero's own tier and alive state.
+- Remote sprite place/move/jump no longer pans Camera.main; only the local Hero sprite may pan-follow.
+- CharSprite explicit-facing link supports deterministic remote visual creation without consuming
+  the shared dungeon random stream.
+- GameScene.refreshRemotePlayerSprites uses the owner constructor exactly once.
+- Added `remoteHeroSpriteConstructionKeepsTheLocalHeroSpriteOwnedByTheLocalHero`.
+- Exact-head CI pending; no Native MOVE executor enabled.
+

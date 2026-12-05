@@ -1311,3 +1311,25 @@ No behavioral contract is changed by this compile correction.
 - NativeActorCommandMailboxTest declares 20 @Test methods; CI did not print an aggregate JUnit count.
 - The continuation is still infrastructure; no production Native MOVE caller or full SPD before-image
   is connected. No event/sequence commit or peer delivery is authorized.
+
+
+
+## 22. Addendum - 2026-12-05 - RemoteHero sprite ownership and camera isolation (Batch 11-C)
+
+The previous remote-sprite refresh path called `new HeroSprite()`, whose constructor immediately
+linked the new sprite to `Dungeon.hero`, and then re-linked the same sprite to the remote Hero.
+That left the local Hero's `sprite` field pointing at a visual whose `ch` pointed to a different
+character. HeroSprite also panned the camera on every place/move/jump, including remote actors.
+
+Added an explicit `HeroSprite(Hero)` constructor and retained the no-argument local constructor.
+The explicit constructor builds animation frames from the supplied Hero's armor tier and links
+directly to that Hero. CharSprite exposes an explicit-facing link overload, allowing remote sprite
+construction to avoid consuming the shared dungeon random stream. HeroSprite now follows the camera
+only when its linked character is exactly `Dungeon.hero`. GameScene uses the new constructor and
+does not re-link the sprite.
+
+A headless regression verifies that constructing a remote HeroSprite leaves the local Hero's sprite
+pointer intact, links the exact RemoteHero, assigns its sprite pointer, and attaches it to a Group.
+This removes a cross-character visual ownership hazard, but it does not implement Native movement
+or prove a complete rollback baseline.
+

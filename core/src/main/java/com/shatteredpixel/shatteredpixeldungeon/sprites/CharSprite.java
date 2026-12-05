@@ -143,13 +143,21 @@ public class CharSprite extends MovieClip implements Tweener.Listener, MovieClip
 	
 	//intended to be used for placing a character in the game world
 	public void link( Char ch ) {
+		link(ch, Random.Int(Dungeon.level.length()));
+	}
+
+	/**
+	 * Links a character with an explicit facing cell. Remote replica visuals use this overload
+	 * so creating their sprite does not consume the shared dungeon RNG stream.
+	 */
+	public void link( Char ch, int facingCell ) {
 		linkVisuals( ch );
 		
 		this.ch = ch;
 		ch.sprite = this;
 		
 		place( ch.pos );
-		turnTo( ch.pos, Random.Int( Dungeon.level.length() ) );
+		turnTo( ch.pos, facingCell );
 		renderShadow = true;
 		
 		if (ch != Dungeon.hero) {

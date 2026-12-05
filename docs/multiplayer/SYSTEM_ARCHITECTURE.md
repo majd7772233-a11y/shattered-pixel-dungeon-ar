@@ -272,3 +272,14 @@ exception is terminal and stops the scheduler.
 The Sprite readiness check is the last NativeMoveStepPreflight gate, after gameplay legality checks.
 The headless modifier fixture attaches a Sprite only after Buff setup/cleanup. These are
 infrastructure/preflight changes only; no Native MOVE executor is enabled.
+
+
+
+## 2026-12-05 - Remote visual ownership boundary
+
+A remote Hero's visual must be created for that exact Hero. The default HeroSprite constructor remains
+the local Dungeon.hero convenience path; GameScene uses the explicit Hero constructor for remote
+replicas. A remote sprite must never overwrite Dungeon.hero.sprite and must never pan the local
+camera during its own place/move/jump animation. Remote visual construction uses deterministic facing
+so it does not consume the run's shared random stream.
+

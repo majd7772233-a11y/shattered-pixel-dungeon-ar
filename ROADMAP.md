@@ -1754,3 +1754,20 @@ LAN as a playable match until those remaining pieces have tests.
   `BUILD SUCCESSFUL`, 61 actionable tasks. No aggregate JUnit count was emitted.
 - NativeActorCommandMailboxTest declares 17 tests. Two-stage Render/Actor completion is verified;
   a production MOVE caller and complete SPD rollback remain unimplemented.
+
+
+
+## 2026-12-05 - Batch 11-C RemoteHero sprite ownership and camera isolation (CI pending)
+
+- Added `HeroSprite(Hero)` for an explicit local/remote owner; the no-argument constructor remains
+  bound to `Dungeon.hero`. Remote construction uses explicit deterministic facing to avoid
+  consuming the shared dungeon RNG.
+- Armor-tier and animation initialization now read from the linked Hero. Camera pan-follow in
+  place/move/jump is restricted to the local `Dungeon.hero`, preventing remote avatars from
+  pulling the local camera.
+- GameScene remote-sprite refresh uses the explicit owner constructor and no longer relinks a sprite
+  that was initially attached to the local Hero.
+- Added a headless regression for local/remote sprite pointer isolation and remote Group attachment.
+- This is a visual ownership prerequisite only; no movement executor or transaction commit is wired.
+- Exact-head CI pending.
+

@@ -1,3 +1,24 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (REMOTE HERO SPRITE OWNERSHIP / CAMERA ISOLATION; CI PENDING)
+
+- Parent HEAD: `2d979da4fdb207eeab27594df4311cc5bb02a6db`.
+- Added an explicit `HeroSprite(Hero)` constructor. The no-argument constructor remains the
+  local `Dungeon.hero` path; remote sprites now link directly to their supplied RemoteHero.
+- HeroSprite armor/animation initialization reads the linked Hero's tier and alive state. Camera
+  pan-follow on place/move/jump is restricted to the exact local Hero, so remote movement cannot
+  pull Camera.main away from the local player.
+- Added `CharSprite.link(Char,int)` for explicit facing. Remote sprite construction uses this
+  overload to avoid consuming the shared dungeon RNG stream.
+- GameScene.refreshRemotePlayerSprites no longer constructs a local HeroSprite and re-links it to
+  the remote actor. It creates the sprite for the exact RemoteHero owner once.
+- Added `remoteHeroSpriteConstructionKeepsTheLocalHeroSpriteOwnedByTheLocalHero`, a headless
+  regression for local/remote sprite pointer isolation and remote Group attachment.
+- This repairs a visual ownership hazard required before MOVE animation. It does not implement
+  Native MOVE execution, a complete SPD before-image, authority commit, room sequence/event
+  advancement or peer delivery. ACTION/MOVE and LAN gameplay remain fail-closed.
+- Exact-head CI is pending. WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (ACTOR CONTINUATION FAILURE-PATH ROLLBACK VERIFIED)
 
 - Code/test/docs implementation SHA: `02f299c2ff72e6f479c49d68fc9d283f2fcc5c3f`.
