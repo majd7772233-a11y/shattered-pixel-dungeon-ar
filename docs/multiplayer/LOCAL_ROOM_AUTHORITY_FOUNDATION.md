@@ -1292,3 +1292,22 @@ was replaced: markActorContinuationReady() had been inserted before dispatchCanc
 was removed with the old execute-to-dispatchCancellation range. The helper is now placed after
 execute() and before dispatchCancellation(), where both execute and render callback paths can call it.
 No behavioral contract is changed by this compile correction.
+
+
+### Batch 11-B failure-path continuation exact-head verification
+
+- Failure-path implementation commit `02f299c2ff72e6f479c49d68fc9d283f2fcc5c3f` adds Actor-thread
+  continuation delivery for Render dispatcher rejection, Render callback exception and context
+  invalidation. Three NativeMoveMutationJournal-backed tests prove rollback before the wait reports
+  the failure.
+- A first compile run exposed a missing helper after a method-range replacement. The helper was
+  restored in `c9dcdb773e8b92e9bdf534cbae35e2c372331531`.
+- Exact-head GitHub Actions run
+  [47538432077](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47538432077)
+  passed all three jobs: Backend typecheck/tests, Durable Object SQLite rollback/eviction and
+  Android debug APK compile.
+- Android ran `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`; Gradle reported
+  `BUILD SUCCESSFUL` with 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 20 @Test methods; CI did not print an aggregate JUnit count.
+- The continuation is still infrastructure; no production Native MOVE caller or full SPD before-image
+  is connected. No event/sequence commit or peer delivery is authorized.

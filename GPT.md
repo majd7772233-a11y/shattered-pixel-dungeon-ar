@@ -1,3 +1,28 @@
+## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (ACTOR CONTINUATION FAILURE-PATH ROLLBACK VERIFIED)
+
+- Code/test/docs implementation SHA: `02f299c2ff72e6f479c49d68fc9d283f2fcc5c3f`.
+- The first exact-head run [47538254434](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47538254434)
+  exposed a compile error: the markActorContinuationReady helper was removed by the execute()
+  replacement range. The follow-up compile correction is `c9dcdb773e8b92e9bdf534cbae35e2c372331531`.
+- Exact-head run [47538432077](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47538432077)
+  completed **SUCCESS** on `c9dcdb77`: Backend typecheck/tests, Durable Object SQLite rollback/eviction,
+  and Android debug APK compile all passed.
+- Android log confirms `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`;
+  Gradle reported `BUILD SUCCESSFUL` with 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 20 @Test methods (the CI log did not print an aggregate
+  JUnit total). Three new regressions construct a NativeMoveMutationJournal, mutate a test state,
+  and force dispatcher rejection, Render callback failure, or context invalidation. Each verifies
+  the Actor-thread continuation rolls back the state before the owner wait reports the failure.
+- Failure/invalidation now preserve in-flight commands with Actor-thread continuations and deliver
+  the first terminal/cancellation cause to the continuation. Reservations release only after the
+  continuation returns. Continuation failures remain terminal.
+- This is still mailbox/journal infrastructure only. No production SPD MOVE caller, complete
+  Hero/Level/Sprite before-image, authoritative event/sequence commit or peer delivery exists.
+  ACTION/MOVE and LAN gameplay remain fail-closed.
+- WebGPT task `736e12e9-b54c-4b2a-a654-9d28b6d23a50` remains RUNNING/open.
+
+---
+
 ## ACTIVE PROJECT CHECKPOINT - 2026-12-05 (CONTINUATION FAILURE-PATH COMPILE FIX)
 
 - Parent: `02f299c2ff72e6f479c49d68fc9d283f2fcc5c3f`.

@@ -1314,3 +1314,19 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - The prior code commit did not compile because the replacement range removed this helper. The new
   exact-head CI must compile Core and run the three journal rollback regressions before acceptance.
 - Removed a duplicate Javadoc marker introduced at the await/health-check boundary.
+
+
+### Batch 11-B failure-path continuation exact-head closeout
+
+- Final code/test SHA: `c9dcdb773e8b92e9bdf534cbae35e2c372331531`; exact-head GitHub Actions run
+  [47538432077](https://github.com/majd7772233-a11y/shattered-pixel-dungeon-ar/actions/runs/47538432077)
+  completed **SUCCESS** across Backend typecheck/tests, Durable Object SQLite rollback/eviction
+  and Android debug APK compile.
+- Android executed `:core:test`, `:core:headlessTest`, and `:android:assembleDebug`;
+  `BUILD SUCCESSFUL`, 61 actionable tasks.
+- NativeActorCommandMailboxTest declares 20 @Test methods. No aggregate JUnit test total is claimed.
+- New NativeMoveMutationJournal-backed tests verify Actor-thread rollback after dispatcher rejection,
+  Render callback failure and context invalidation. The mailbox keeps the continuation reservation
+  until rollback/finalization returns.
+- This does not implement a production Native SPD movement caller or complete Hero/Level/Sprite
+  before-image. No MOVE/ACTION activation, event/sequence commit or recipient delivery is inferred.
