@@ -90,6 +90,8 @@ public class MultiplayerManager implements TransportCallback {
    private volatile LocalRoomPeerClientSession localLanPeerSession;
    /** Prevents a verified inner delivery from being mistaken for a raw transport message. */
    private boolean localLanProcessingVerifiedDelivery;
+   /** Temporary diagnostic for the Host MOVE Render finalizer regression. */
+   private volatile String localLanNativeHostMoveFinalizerDiagnostic = "not-entered";
    /** Prepared before the TCP listener starts so no accepted socket can bypass the room adapter. */
    private volatile LANTransport localLanHostTransport;
    private volatile SPDNativeRoomAuthorityPort localLanHostNativePort;
@@ -1211,6 +1213,8 @@ private MultiplayerManager() {
                   LocalRoomAuthority.NativeMutationLease lease = leaseRef.get();
                   NativeMoveTransaction.Request request = requestRef.get();
                   if (outcome == NativeMoveStepMailboxTransaction.Outcome.COMMITTED) {
+                     localLanNativeHostMoveFinalizerDiagnostic = "entered-committed";
+                     try {
                      NativeMoveTransaction.Commit commit = commitRef.get();
                      if (!Game.isOnRenderThread() || lease == null || request == null || commit == null
                              || pendingLocalLanHostNativeMove != pending
@@ -1225,6 +1229,7 @@ private MultiplayerManager() {
                              || hero.sprite == null || hero.sprite.isMoving) {
                         throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_RENDER_FINALIZER_CONTEXT_INVALID");
                      }
+                     localLanNativeHostMoveFinalizerDiagnostic = "context-valid";
 
                      LocalRoomAuthority.Result finalized =
                              authority.finalizeLocalHostNativeMoveCommit(lease, request, commit);
@@ -1235,14 +1240,25 @@ private MultiplayerManager() {
                                 ? "LOCAL_NATIVE_HOST_MOVE_FINALIZATION_REJECTED" : finalized.getErrorCode());
                      }
 
+                     localLanNativeHostMoveFinalizerDiagnostic =
+                             "authority-accepted deliveries=" + finalized.getDeliveries().size();
                      // Start the Host tween only after the complete authority result exists.
                      hero.sprite.move(source, target);
+                     localLanNativeHostMoveFinalizerDiagnostic += ";sprite-moving=" + hero.sprite.isMoving;
                      if (!hero.sprite.isMoving) {
                         throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_SPRITE_TWEEN_NOT_STARTED");
                      }
                      armLocalLanNativeHostMoveResponseTimeout(pending, LOCAL_LAN_NATIVE_MOVE_RESPONSE_TIMEOUT_MS);
-                      listener.routeAuthorityResult(finalized);
+                     localLanNativeHostMoveFinalizerDiagnostic += ";timeout-armed";
+                     listener.routeAuthorityResult(finalized);
+                     localLanNativeHostMoveFinalizerDiagnostic += ";authority-result-routed";
                      return;
+                     } catch (RuntimeException | Error finalizerFailure) {
+                        localLanNativeHostMoveFinalizerDiagnostic =
+                                "failed:" + finalizerFailure.getClass().getSimpleName()
+                                        + ":" + String.valueOf(finalizerFailure.getMessage());
+                        throw finalizerFailure;
+                     }
                   }
 
                   if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLBACK_FAILED
