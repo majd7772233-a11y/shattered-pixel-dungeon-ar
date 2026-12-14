@@ -1103,6 +1103,7 @@ public class NativeCombatRuntimeIntegrationTest {
                     + "; activeAuthorityMatchesHost=" + (readPrivateField(manager, "localLanHostAuthority") == authority)
                     + "; hostAuthorityDeliveryCount=" + readPrivateField(peerListener, "hostAuthorityDeliveryCount")
                     + "; hostAuthorityDeliveryFailure=" + readPrivateField(peerListener, "lastHostAuthorityDeliveryFailure")
+                    + "; snapshotRoute=" + MessageRouter.lastSnapshotRouteDiagnostic()
                     + "; heroPosition=" + localHero.pos
                     + "; pendingHostMove=" + readPrivateField(manager, "pendingLocalLanHostNativeMove")
                     + "; mailboxPending=" + mailbox.pendingCount()
