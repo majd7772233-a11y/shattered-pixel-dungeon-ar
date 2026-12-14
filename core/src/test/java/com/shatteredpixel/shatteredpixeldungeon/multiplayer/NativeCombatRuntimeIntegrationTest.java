@@ -911,7 +911,8 @@ public class NativeCombatRuntimeIntegrationTest {
             Dungeon.hero = localHero;
             refreshPreflightFieldOfView(localHero, level);
             seedHeadlessHeroAnimationFilm(localHero);
-            new Group().add(new HeroSprite(localHero));
+            Group hostSpriteGroup = new Group();
+            hostSpriteGroup.add(new HeroSprite(localHero));
             Actor.add(localHero);
 
             manager.updateLastSequence(0L);
@@ -1100,6 +1101,16 @@ public class NativeCombatRuntimeIntegrationTest {
                 if (renderCallback != null) {
                     renderCallback.run();
                     renderCallbacksProcessed++;
+                }
+                // Actor.process waits on the HeroSprite monitor while isMoving. The real
+                // GameScene update advances the sibling PosTweener and its onComplete notifies
+                // that monitor; reproduce one sufficiently long Render frame in this headless test.
+                float previousElapsed = Game.elapsed;
+                Game.elapsed = Math.max(previousElapsed, 1f);
+                try {
+                    hostSpriteGroup.update();
+                } finally {
+                    Game.elapsed = previousElapsed;
                 }
                 synchronized (actorThread) {
                     actorThread.notifyAll();
