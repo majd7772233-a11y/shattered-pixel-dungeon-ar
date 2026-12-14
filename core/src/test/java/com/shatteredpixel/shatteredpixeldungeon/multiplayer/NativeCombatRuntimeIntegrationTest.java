@@ -1114,6 +1114,11 @@ public class NativeCombatRuntimeIntegrationTest {
                     + "; rollbackCapture=" + WorldSnapshot.lastRollbackCaptureDiagnostic()
                     + "; snapshotRestore=" + WorldSnapshot.lastRestoreDiagnostic()
                     + "; roomSnapshotReady=" + manager.isRoomSnapshotReady()
+                    + "; hostAuthorityDeliveryCount=" + readPrivateField(peerListener, "hostAuthorityDeliveryCount")
+                    + "; lastHostAuthorityDelivery=" + readPrivateField(peerListener, "lastHostAuthorityDelivery")
+                    + "; hostSnapshotDeliveryCount=" + readPrivateField(peerListener, "hostSnapshotDeliveryCount")
+                    + "; lastHostSnapshotDeliverySequence=" + readPrivateField(peerListener, "lastHostSnapshotDeliverySequence")
+                    + "; hostMultiplayerActive=" + manager.isMultiplayerActive()
                     + "; heroPosition=" + localHero.pos
                     + "; pendingHostMove=" + readPrivateField(manager, "pendingLocalLanHostNativeMove")
                     + "; mailboxPending=" + mailbox.pendingCount()
