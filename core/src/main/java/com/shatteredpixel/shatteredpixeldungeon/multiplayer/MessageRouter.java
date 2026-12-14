@@ -103,6 +103,9 @@ public final class MessageRouter {
             case ROOM_AUTH_ACCEPTED:
             case ROOM_AUTHENTICATED_FRAME:
             case ROOM_AUTHENTICATED_DELIVERY:
+            case NATIVE_MOVE_REQUEST:
+                // Native MOVE requests are consumed only by LANLocalRoomAuthorityPeerListener
+                // after HMAC unwrap and exact peer/session binding; never execute them here.
             case ACTION:
             case LEVEL_DATA:
             case LEVEL_READY:
@@ -293,14 +296,95 @@ public final class MessageRouter {
     private static void handleCombatRequest(NetworkMessage message) {
         if (message == null || message.payloadJson == null) return;
         MultiplayerManager manager = MultiplayerManager.getInstance();
-        // Network transports deliver callbacks on their own thread. Native SPD combat touches
-        // Actor scheduling, Dungeon state, sprites and inventory; run it only on the game thread.
-        runOnCurrentSessionRenderThread(manager, () -> handleCombatRequestOnRenderThread(message));
+        // Resolve/create the RemoteHero and its sprite on Render, then submit the native
+        // simulation to that exact actor's scheduler turn.
+        runOnCurrentSessionRenderThread(manager, () -> prepareCombatRequestOnRenderThread(message));
     }
 
-    private static void handleCombatRequestOnRenderThread(NetworkMessage message) {
+    private static void prepareCombatRequestOnRenderThread(NetworkMessage message) {
         MultiplayerManager manager = MultiplayerManager.getInstance();
         if (!manager.isMultiplayerActive() || Dungeon.level == null || Dungeon.hero == null) return;
+        final long expectedSequence = message.sequence;
+        final int expectedBranch = Dungeon.branch;
+        if (expectedSequence < 0L || manager.getLastSequence() != expectedSequence) {
+            manager.requestResync(manager.getLastSequence());
+            return;
+        }
+        try {
+            JsonValue payload = new JsonReader().parse(message.payloadJson);
+            String attackerId = stringValue(payload.get("attackerId"), null);
+            if (attackerId == null || attackerId.trim().isEmpty()) {
+                manager.requestResync(manager.getLastSequence());
+                return;
+            }
+
+            RemotePlayer remote = manager.getRemotePlayer(attackerId);
+            if (remote == null) {
+                remote = new RemotePlayer(attackerId, "Player", "WARRIOR");
+                manager.addRemotePlayer(remote);
+            }
+            RemotePlayerActionReceiver.setupRemoteHeroInstanceOnRenderThread(remote);
+            if (!(remote.heroInstance instanceof com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero)) {
+                manager.requestResync(manager.getLastSequence());
+                return;
+            }
+
+            final RemotePlayer expectedRemote = remote;
+            final com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero expectedHero =
+                    (com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero) remote.heroInstance;
+            final com.shatteredpixel.shatteredpixeldungeon.levels.Level expectedLevel = Dungeon.level;
+            final int expectedDepth = Dungeon.depth;
+            final long expectedSessionGeneration = manager.getSessionGeneration();
+
+            boolean submitted = Actor.submitNativeActorCommand(expectedHero, () -> {
+                if (!manager.isSessionGenerationCurrent(expectedSessionGeneration)
+                        || Dungeon.level != expectedLevel || Dungeon.depth != expectedDepth
+                        || Dungeon.branch != expectedBranch || message.sequence != expectedSequence
+                        || manager.getLastSequence() != expectedSequence
+                        || Dungeon.hero == null || !manager.isMultiplayerActive()
+                        || manager.getRemotePlayer(attackerId) != expectedRemote
+                        || expectedRemote.heroInstance != expectedHero
+                        || !Actor.chars().contains(expectedHero)) {
+                    throw new IllegalStateException("STALE_NATIVE_COMBAT_REQUEST_CONTEXT");
+                }
+                executeCombatRequestOnActorThread(message, expectedRemote, expectedHero,
+                        expectedLevel, expectedDepth, expectedBranch, expectedSequence,
+                        expectedSessionGeneration);
+                return Boolean.TRUE;
+            }, (result, failure) -> {
+                if (failure != null || !Boolean.TRUE.equals(result)) {
+                    manager.requestResync(manager.getLastSequence());
+                }
+            });
+
+            if (!submitted) {
+                manager.requestResync(manager.getLastSequence());
+            }
+        } catch (RuntimeException invalidRequest) {
+            manager.requestResync(manager.getLastSequence());
+        }
+    }
+
+    private static void executeCombatRequestOnActorThread(
+            NetworkMessage message,
+            RemotePlayer expectedRemote,
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero expectedRemoteHero,
+            com.shatteredpixel.shatteredpixeldungeon.levels.Level expectedLevel,
+            int expectedDepth,
+            int expectedBranch,
+            long expectedSequence,
+            long expectedSessionGeneration) {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        if (!manager.isSessionGenerationCurrent(expectedSessionGeneration)
+                || !manager.isMultiplayerActive() || Dungeon.level != expectedLevel
+                || Dungeon.depth != expectedDepth || Dungeon.branch != expectedBranch
+                || message.sequence != expectedSequence || manager.getLastSequence() != expectedSequence
+                || Dungeon.hero == null
+                || manager.getRemotePlayer(expectedRemote.playerId) != expectedRemote
+                || expectedRemote.heroInstance != expectedRemoteHero
+                || !Actor.chars().contains(expectedRemoteHero)) {
+            throw new IllegalStateException("STALE_NATIVE_COMBAT_REQUEST_CONTEXT");
+        }
         try {
             JsonValue payload = new JsonReader().parse(message.payloadJson);
             String requestId = stringValue(payload.get("requestId"), message.requestId);
@@ -324,13 +408,11 @@ public final class MessageRouter {
             String projectileSourceItemId = throwWithImpact ? stringValue(projectileMutationValue.get("itemId"), null) : null;
             int projectileSourceQuantity = throwWithImpact ? intValue(projectileMutationValue.get("sourceQuantityBefore"), -1) : -1;
             if ("THROWN".equals(attackWeaponMode) && !throwWithImpact) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
             if (spiritArrowAttack && (spiritArrowValue == null || !spiritArrowValue.isObject()
                     || projectileMutationValue != null)) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
             float damageMultiplier = floatValue(payload.get("damageMultiplier"), 1f);
             float damageBonus = floatValue(payload.get("damageBonus"), 0f);
@@ -342,8 +424,7 @@ public final class MessageRouter {
                     || ("PLAYER".equals(targetType) && (!manager.getLocalPlayerId().equals(targetPlayerId)
                         || Dungeon.hero == null || Dungeon.hero.HP <= 0))
                     || (!"MOB".equals(targetType) && !"PLAYER".equals(targetType))) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
             com.shatteredpixel.shatteredpixeldungeon.actors.Char target;
             Integer resolvedTargetLocalActorId = null;
@@ -353,8 +434,7 @@ public final class MessageRouter {
                 Integer localMobId = manager.getLocalActorIdForServerEntity(targetEntityId);
                 resolvedTargetLocalActorId = localMobId;
                 if (localMobId == null) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 Mob mobTarget = null;
                 for (Mob candidate : Dungeon.level.mobs) {
@@ -363,17 +443,18 @@ public final class MessageRouter {
                 target = mobTarget;
             }
             if (target == null || target.HP <= 0) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
             RemotePlayer remote = manager.getRemotePlayer(attackerId);
-            if (remote == null) {
-                remote = new RemotePlayer(attackerId, "Player", "WARRIOR");
-                manager.addRemotePlayer(remote);
+            if (remote != expectedRemote || remote.heroInstance != expectedRemoteHero
+                    || !Actor.chars().contains(expectedRemoteHero)
+                    || Dungeon.level != expectedLevel || Dungeon.depth != expectedDepth
+                    || Dungeon.branch != expectedBranch || message.sequence != expectedSequence
+                    || manager.getLastSequence() != expectedSequence
+                    || !manager.isSessionGenerationCurrent(expectedSessionGeneration)) {
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
-            RemotePlayerActionReceiver.setupRemoteHeroInstance(remote);
-            com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero remoteHero =
-                    (com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero) remote.heroInstance;
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero remoteHero = expectedRemoteHero;
             WorldSnapshot.restoreRemoteHeroState(remoteHero, attackerStateBefore);
             remoteHero.pos = attackerPos;
             com.shatteredpixel.shatteredpixeldungeon.items.KindOfWeapon chosenWeapon = null;
@@ -382,41 +463,36 @@ public final class MessageRouter {
                 for (com.shatteredpixel.shatteredpixeldungeon.items.Item candidate
                         : remoteHero.belongings.getAllItems(com.shatteredpixel.shatteredpixeldungeon.items.Item.class)) {
                     if (candidate != null && projectileSourceItemId.equals(candidate.multiplayerItemId())) {
-                        if (source != null) { manager.requestResync(manager.getLastSequence()); return; }
+                        if (source != null) { throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED"); }
                         source = candidate;
                     }
                 }
                 if (source == null || source.quantity() != projectileSourceQuantity || !source.stackable
                         || !source.getClass().getName().equals(stringValue(projectileMutationValue.get("itemClass"), ""))
                         || projectileCell < 0 || projectileCell >= Dungeon.level.length()) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 com.shatteredpixel.shatteredpixeldungeon.items.Item detached = source.detach(remoteHero.belongings.backpack);
                 if (detached == null || detached.quantity() != 1) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 if (projectileSourceQuantity > 1) detached.setMultiplayerItemId(projectileItemId);
                 if (!projectileItemId.equals(detached.multiplayerItemId())
                         || !attackWeaponBundle.equals(SPDLevelSnapshot.currentItemBundle(detached))
                         || !(detached instanceof com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.MissileWeapon)) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 chosenWeapon = (com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.MissileWeapon) detached;
             } else if ("THROWN".equals(attackWeaponMode) || "ABILITY".equals(attackWeaponMode)) {
                 chosenWeapon = SPDLevelSnapshot.findOwnedAttackWeapon(remoteHero, attackWeaponBundle);
                 if (chosenWeapon == null || ("THROWN".equals(attackWeaponMode)
                         && !(chosenWeapon instanceof com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.MissileWeapon))) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
             } else if (spiritArrowAttack) {
                 chosenWeapon = SPDLevelSnapshot.findOwnedAttackWeapon(remoteHero, attackWeaponBundle);
                 if (!(chosenWeapon instanceof SpiritBow)) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 SpiritBow bow = (SpiritBow) chosenWeapon;
                 SnipersMark mark = remoteHero.buff(SnipersMark.class);
@@ -433,32 +509,33 @@ public final class MessageRouter {
                         || !bow.multiplayerItemId().equals(expectedBowItemId)
                         || !("NONE".equals(String.valueOf(bow.augment))
                             || "DAMAGE".equals(String.valueOf(bow.augment)))) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
                 // The mark stores a process-local Actor ID. Rebind only the transient authority
                 // copy after the server has validated its stable entity ID against the level.
                 mark.object = resolvedTargetLocalActorId;
             } else if (!"EQUIPPED".equals(attackWeaponMode) && !"UNARMED".equals(attackWeaponMode)) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             } else if ("EQUIPPED".equals(attackWeaponMode)) {
                 com.shatteredpixel.shatteredpixeldungeon.items.KindOfWeapon equipped =
                         remoteHero.belongings == null ? null : remoteHero.belongings.weapon();
                 String equippedBundle = equipped == null ? "" : SPDLevelSnapshot.currentItemBundle(equipped);
                 if (!equippedBundle.equals(attackWeaponBundle)) {
-                    manager.requestResync(manager.getLastSequence());
-                    return;
+                    throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                 }
             } else if ("UNARMED".equals(attackWeaponMode)
                     && remoteHero.belongings != null && remoteHero.belongings.weapon() != null) {
-                manager.requestResync(manager.getLastSequence());
-                return;
+                throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
             }
             com.shatteredpixel.shatteredpixeldungeon.items.KindOfWeapon previousThrown = remoteHero.belongings.thrownWeapon;
             com.shatteredpixel.shatteredpixeldungeon.items.KindOfWeapon previousAbility = remoteHero.belongings.abilityWeapon;
-            manager.beginAuthorityCombat(requestId);
+            boolean authorityCombatStarted = false;
+            boolean actionCostCaptureStarted = false;
             try {
+                manager.beginAuthorityCombat(requestId);
+                authorityCombatStarted = true;
+                remoteHero.beginNativeCombatActionCostCapture();
+                actionCostCaptureStarted = true;
                 remoteHero.belongings.thrownWeapon = null;
                 remoteHero.belongings.abilityWeapon = null;
                 if ("THROWN".equals(attackWeaponMode) && throwWithImpact) {
@@ -466,8 +543,7 @@ public final class MessageRouter {
                             (com.shatteredpixel.shatteredpixeldungeon.items.weapon.missiles.MissileWeapon) chosenWeapon;
                     if (!remoteHero.beginNativeProjectileMutation(attackerStateBefore, projectileMutationJson,
                             projectileCell, projectileHeapId, projectileItemId, projectileResultItemId)) {
-                        manager.requestResync(manager.getLastSequence());
-                        return;
+                        throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                     }
                     boolean hit = remoteHero.shoot(target, projectile);
                     String outcome = projectile.resolveMultiplayerProjectileImpact(remoteHero, target, projectileCell,
@@ -484,8 +560,7 @@ public final class MessageRouter {
                     if (!remoteHero.beginNativeSpiritArrowAttack(attackerStateBefore,
                             spiritArrowValue.toString(), attackWeaponBundle, mark.id())) {
                         bow.sniperSpecial = false;
-                        manager.requestResync(manager.getLastSequence());
-                        return;
+                        throw new IllegalStateException("NATIVE_COMBAT_REQUEST_REJECTED");
                     }
                     remoteHero.shoot(target, bow.knockArrow());
                     bow.sniperSpecial = false;
@@ -494,13 +569,22 @@ public final class MessageRouter {
                     if ("ABILITY".equals(attackWeaponMode)) remoteHero.belongings.abilityWeapon = chosenWeapon;
                     remoteHero.attack(target, damageMultiplier, damageBonus, accuracyMultiplier);
                 }
+                float nativeActionCost = remoteHero.finishNativeCombatActionCostCapture();
+                if (!Float.isFinite(nativeActionCost) || nativeActionCost < 0f) {
+                    throw new IllegalStateException("NATIVE_COMBAT_ACTION_COST_NOT_CAPTURED");
+                }
             } finally {
+                if (actionCostCaptureStarted) {
+                    remoteHero.cancelNativeCombatActionCostCapture();
+                }
                 remoteHero.belongings.thrownWeapon = previousThrown;
                 remoteHero.belongings.abilityWeapon = previousAbility;
-                manager.endAuthorityCombat();
+                if (authorityCombatStarted) {
+                    manager.endAuthorityCombat();
+                }
             }
         } catch (RuntimeException error) {
-            manager.requestResync(manager.getLastSequence());
+            throw new IllegalStateException("NATIVE_COMBAT_EXECUTION_FAILED", error);
         }
     }
 
@@ -577,6 +661,9 @@ public final class MessageRouter {
 
     private static void handleAcceptedActionMessage(NetworkMessage message) {
         MultiplayerManager manager = MultiplayerManager.getInstance();
+        // Correlate the exact recipient-bound Native MOVE receipt even when EVENT_BATCH already
+        // advanced this sequence and the generic handler below will discard it as a duplicate.
+        manager.onLocalLanNativeMoveAccepted(message);
         if (message == null || message.sequence <= manager.getLastSequence() || manager.hasPendingResync()) return;
         if (message.sequence != manager.getLastSequence() + 1L) {
             manager.requestResync(message.sequence);
@@ -1061,7 +1148,7 @@ public final class MessageRouter {
                         }
                         applySnapshotPlayerReadiness(root.get("players"));
                         manager.markSnapshotApplied(snapshot.sequence);
-                      manager.markWorldSynchronized();
+                        manager.markWorldSynchronized();
                         manager.synchronizeNativeWorldTurnCounter(snapshot.nativeWorldTurnCounter);
                         if (manager.isFloorTransitionPending()) {
                             manager.markFloorTransitionComplete();
@@ -1073,6 +1160,9 @@ public final class MessageRouter {
                         if (manager.isLevelPublisher()) {
                             manager.publishPublisherRebase(false);
                         }
+                        // Release the held Hero Move only after every restore/readiness/clock
+                        // update in this authoritative Snapshot has completed on Render.
+                        manager.onLocalLanNativeMoveSnapshotApplied(snapshot.sequence);
                     } else {
                         WorldSnapshot.rollbackToLastApplied();
                         manager.requestResync(snapshot.sequence);
@@ -1734,7 +1824,8 @@ public final class MessageRouter {
     }
 
     private static void handleErrorMessage(NetworkMessage message) {
-        // Keep the action pending state in MultiplayerManager available for retry/resync policy.
+        // Authenticated LAN MOVE denials are correlated to the single pending guest request.
+        MultiplayerManager.getInstance().handleLocalLanNativeMoveError(message);
     }
 
     private static String stringValue(JsonValue value, String fallback) {

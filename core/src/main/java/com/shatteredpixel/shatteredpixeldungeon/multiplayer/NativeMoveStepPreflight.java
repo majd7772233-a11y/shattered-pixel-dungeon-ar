@@ -2,13 +2,17 @@ package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
 import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
+import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Foresight;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.GreaterHaste;
 import com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Vertigo;
 import com.shatteredpixel.shatteredpixeldungeon.actors.blobs.Blob;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroSubClass;
-import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
+import com.shatteredpixel.shatteredpixeldungeon.items.artifacts.TalismanOfForesight;
 import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
+
+import java.util.Arrays;
 
 /**
  * Conservative preflight for the first actor-scoped Native RemoteHero movement slice.
@@ -16,7 +20,8 @@ import com.shatteredpixel.shatteredpixeldungeon.levels.Terrain;
  * This class never mutates actor or world state. It calculates visibility into a
  * request-local scratch buffer and permits only a direct step between plain floor cells.
  * Cells whose Native occupancy/press path can trigger traps, plants, terrain changes,
- * heaps, blobs or transitions are rejected.
+ * heaps, blobs or transitions are rejected. It also rejects stale actor FOV and any
+ * state where Hero.search(false) could mutate discovery state or consume RNG.
  *
  * Passing this preflight is not an action commit: callers still need an atomic rollback,
  * sequence/event production and recipient delivery before executing or accepting a move.
@@ -33,6 +38,8 @@ public final class NativeMoveStepPreflight {
         ACTOR_VERTIGO_ACTIVE,
         ACTOR_GREATER_HASTE_ACTIVE,
         ACTOR_FREERUNNER_MOVEMENT_EFFECT,
+        ACTOR_FIELD_OF_VIEW_STALE,
+        ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS,
         ACTOR_SPRITE_UNAVAILABLE,
         ACTOR_SPRITE_MOVING,
         ACTOR_NOT_REGISTERED,
@@ -51,7 +58,7 @@ public final class NativeMoveStepPreflight {
     private NativeMoveStepPreflight() {
     }
 
-    public static Rejection evaluate(RemoteHero actor, Level level, int target) {
+    public static Rejection evaluate(Hero actor, Level level, int target) {
         if (level == null || level != Dungeon.level) {
             return Rejection.INVALID_CONTEXT;
         }
@@ -126,6 +133,27 @@ public final class NativeMoveStepPreflight {
             return Rejection.TARGET_BLOB_EFFECT_PRESENT;
         }
 
+        // Hero.getCloser() calls search(false) after a successful move. That search can
+        // write mapped[], reveal secret terrain, charge a Talisman, interrupt the Hero and
+        // consume the shared RNG stream. Keep this first move slice to states where the
+        // legacy automatic search is provably a no-op.
+        if (actor.fieldOfView == null
+                || actor.fieldOfView.length != level.length()
+                || level.secret == null
+                || level.secret.length != level.length()
+                || !Arrays.equals(actor.fieldOfView, movementFieldOfView)) {
+            return Rejection.ACTOR_FIELD_OF_VIEW_STALE;
+        }
+        if (actor.buff(Foresight.class) != null
+                || actor.buff(TalismanOfForesight.Foresight.class) != null) {
+            return Rejection.ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS;
+        }
+        for (int cell = 0; cell < level.length(); cell++) {
+            if (actor.fieldOfView[cell] && level.secret[cell]) {
+                return Rejection.ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS;
+            }
+        }
+
         // Preserve the specific gameplay rejection above. Sprite readiness is the final
         // gate: only a move that is otherwise legal may be rejected for missing visual state.
         Rejection spriteState = validateSprite(actor);
@@ -141,7 +169,7 @@ public final class NativeMoveStepPreflight {
      * linked to this RemoteHero and attached to a scene Group. A moving tween means its
      * visual before-image is already changing, so reject rather than overlap two motions.
      */
-    static Rejection validateSprite(RemoteHero actor) {
+    static Rejection validateSprite(Hero actor) {
         if (actor == null || actor.sprite == null
                 || !actor.sprite.exists || !actor.sprite.alive
                 || actor.sprite.ch != actor || actor.sprite.parent == null) {

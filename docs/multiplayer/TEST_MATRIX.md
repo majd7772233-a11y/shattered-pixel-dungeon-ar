@@ -1,5 +1,106 @@
+## 2026-12-09 - Phase 21-C.1 Native MOVE JSON integer precision regression
+
+- Regression proved that expectedLevelSeed=444.00000000000001 was rounded by the old double conversion and accepted as the live floor seed 444.
+- NativeMoveRequestParser.integer now requires JsonValue.isLong() and reads asLong() directly before applying the safe-integer bound. Decimal/exponent JSON numeric tokens are rejected for all identity and cell-index fields.
+- NativeMoveRequestParserTest.rejectsFractionalNumbersThatDoubleRoundingWouldMatchToCurrentWorld covers fractional floor seed, run seed and source position. Red/green: failed against the old parser, passed after the fix. Parser suite: 8/8.
+- Full Core: 519/519 tests in 50 XML suites; 0 failures/errors/skips. Android Debug assemble: PASS, 46 tasks (5 executed, 41 up-to-date). APK 35,456,795 bytes; SHA-256 F71A7F37DBBADBA01A101C4D3D3F3B5291364828F27295993B13C14752370C8E.
+- Parser-only validation. No move was executed; generic ACTION/MOVE remains gated, Internet MOVE is not established, and there is no two-device gameplay claim.
+## 2026-12-09 - Phase 21-C.1-O.3 global operator credential lifecycle (DESIGN-ONLY)
+
+- Added INTEGRITY_OPERATOR_CREDENTIAL_LIFECYCLE.md: global one-use jti consumption, cross-room/per-subject rate limiting, dedicated key separation, retry behavior, audit-sink acknowledgement and strict JOSE/JWT/JWKS requirements.
+- The proposed global operator guard is distinct from room-local nonce replay protection. Neither is implemented.
+- Full Worker baseline: 521/521 across 13 files; six schema/protocol/routing/action validators PASS. Current auth tests still do not cover jti consumption, global limits, audit acknowledgement or strict duplicate-field parsing.
+- No runtime code/config or new tests changed. Integrity Hold remains unchanged.
+## 2026-12-09 - Phase 21-C.1-O.2 target-bound inspect route contract (DESIGN-ONLY)
+
+- Added INTEGRITY_OPERATOR_INSPECT_ROUTE_CONTRACT.md with the proposed authenticated Worker inspect route and private DO route. Both are design names only; neither exists.
+- Added the required cross-room binding: exact canonical roomCode in the internal HMAC pathname must be the same value used in MATCH_ROOM.idFromName(roomCode). A per-DO nonce table by itself does not prevent cross-room request redirection.
+- Specified one-use nonce consumption in durable per-room SQLite, atomic unique-key insert in transactionSync, bounded body reads, exact route dispatch, fail-closed behavior and separate operator JWT subject/jti replay-rate controls.
+- Current baseline tests: auth + inspection helpers 9/9; TypeScript noEmit PASS. No new nonce or Worker/DO integration tests were added; route, concurrency, room isolation and eviction behavior remain unproven.
+- No runtime source/schema/config changed. Integrity Hold unchanged; no repair/clear endpoint exists.
+## 2026-12-09 - Phase 21-C.1-O.1 private route/replay guard (BLOCKED)
+
+- No runtime source or tests changed in this attempt; WebGPT security checks blocked the code edit. No alternative editing path was used.
+- Read-only review confirms Worker routes only /room/{roomCode} to MatchRoom; MatchRoom.fetch currently accepts WebSocket requests only. Operator helpers are not connected.
+- Current internal HMAC lacks a nonce and durable replay consumption; do not expose it until an atomic DO-local nonce consumer is implemented and tested.
+- No route/DO integration test, nonce store, audit sink, archive restore or hold clear exists. Integrity Hold unchanged. This is NOT a passing route test.
+## 2026-12-09 - Phase 21-C.1-N.1 read-only Integrity Hold inspection invariants
+
+- Added server/src/admin/integrity-hold-inspection.test.ts with three helper-level tests.
+- Verified a valid persisted hold with missing original receipt/event/archive controls remains NO_GO; a malformed marker is rejected; an absent marker also remains NO_GO.
+- The fake SqlStorage throws on every non-SELECT statement, so the tests assert that the inspection helper does not write room state, clear reservations/claims, or alter lifecycle.
+- Focused result: 3/3. Full Worker npm test: 521/521 across 13 Vitest files; all six schema/protocol/routing/action validators pass. TypeScript tsc --noEmit passes.
+- This does not test a live operator endpoint: Worker/DO route integration remains blocked/unimplemented, no endpoint bindings are configured, and no archive/audit sink or repair transaction exists. No hold was cleared and no room was modified.
+## 2026-12-09 - Phase 21-C.1-N operator authentication primitives (PARTIAL)
+
+- Added ES256/P-256 JWT validation against a strict configured JWKS with issuer, audience, scope, bounded token lifetime, not-before/issued-at, subject, key ID, and token ID checks.
+- Added HMAC-SHA-256 request signing/verification primitive binding timestamp, method, exact path, and body digest for a future private Worker-to-Durable-Object operator hop.
+- Added tests for valid ES256 tokens; expired/wrong issuer/wrong audience/insufficient scope; tampered signatures and duplicate key IDs; valid internal request signatures; and modified body/wrong path/stale timestamp rejection; plus missing configuration fail-closed. Focused result: 6/6.
+- Full Worker npm test: 518/518 across 12 Vitest files. All six schema/protocol/routing/action validators PASS. TypeScript npm exec -- tsc --noEmit PASS.
+- Important limitation: no Worker operator route or MatchRoom internal command was connected; worker.ts remains unchanged. Helpers are currently unused/unreachable, no live operator plane is proven, and no Durable Object integration test was run. No secret/JWKS or external audit sink configured; no repair is implemented.
+- This is not a repair test. The hold marker, reservations, claims and room lifecycle are untouched.
+
+## 2026-12-09 - Phase 21-C.1-M audited Integrity Hold repair design (documentation-only)
+
+- Reviewed the Worker entry, Env contract, Durable Object WebSocket authentication, Integrity Hold gate, handoff mismatch handling, persistent room schema, and C.1-L SQLite regression boundaries.
+- Recorded the verified security boundary: there is no administrator role/route/repair command or application repair audit log; the existing Bearer credential is a player reconnect session and must never authorize a repair.
+- Added the design-only recovery runbook with exact evidence requirements, NO-GO classification, immutable archive prerequisite, two-person approval, compare-and-swap transaction contract, shared handoff cancellation requirement, and after-state checks.
+- No runtime source/schema/test files changed, so no runtime test suite was rerun for this documentation-only phase. git diff --check and documentation reference checks are the applicable checks.
+- This is not a repair acceptance test. No marker was cleared, no Durable Object data was written, and no room was made playable. Executable recovery remains blocked on a separately reviewed operator control plane.
 - Follow-on exact-head CI: run 44576949868 passed 3/3 jobs on commit 33513defbabf4bd3e64e0ee9ae9e2e90f2f4a48e (Backend TypeScript/Vitest, Durable Object SQLite, Android JVM/debug APK).
 # Multiplayer Automated Test Matrix
+
+## 2026-12-07 - Enforce minimum COOP_DUNGEON snapshot roster (validator only)
+
+- NativeMoveTransaction post-action snapshot roster cardinality is now 2-4, matching RoomAuthorityRules.COOP_DUNGEON minPlayers=2 and maxPlayers=4.
+- Added rejectsSinglePlayerSnapshotEvenWhenMoverIsPublisher. The sole player is the publisher and also the accepted mover at the target, so the test fails only when the minimum roster count is not enforced.
+- Focused forced NativeMoveTransactionTest: 18/18, zero failures/errors/skips.
+- Full G2 after this source change: Core 49 XML / 481 tests; Headless 1 XML / 2 tests; 483 total, zero failures/errors/skips. Android Debug packaging passed; 51 tasks (7 executed / 44 up-to-date).
+- APK: android/build/outputs/apk/debug/android-debug.apk; 37,205,955 bytes; SHA-256 C4C56EF0C44B7A00072585157447610B66D0EB9D5E6E1E73FBCD57FECBBACAD9.
+- This closes a cardinality mismatch only; no MOVE producer, full transaction rollback, authority sequence/receipt/event generation or peer broadcast was added. Keep MOVE disabled.
+
+## 2026-12-07 - Native MOVE commit requires an actual post-action snapshot (contract only)
+
+- NativeMoveTransaction.Commit now includes postActionSnapshot. The old three-argument constructor is retained for source compatibility but is non-committable because no actual SNAPSHOT is present.
+- The snapshot must be server-authored, at the exact commit sequence, have a nonempty bounded correlation ID, and fit the 16 MiB bound. Payload run seed/depth/sequence must match the request/world and game mode must be COOP_DUNGEON, matching the only mode currently admitted by SPDNativeRoomAuthorityPort.
+- Request now requires the independently pinned expectedLevelSeed in addition to the run seed. Nested Level depth/branch/floor seed must match the request, and the actual Level JSON must pass SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot (complete tile set, interaction/entity arrays, native metadata and Hero state bundle).
+- Snapshot players must be 2-4 unique IDs with integer in-bounds positions; the moved player must be ALIVE at the exact requested destination; the expected publisher must be present. The old Request constructor without a pinned floor seed remains source-compatible but isValid() returns false.
+- Regressions cover missing/malformed/wrong snapshot type/sender/sequence/correlation, run seed/depth/floor seed/mode mismatch, incomplete tile map, stale/missing/dead mover, missing publisher and duplicate roster IDs. NativeMoveTransactionTest: 17/17, 0 failures/errors/skips.
+- Related focused test classes also passed: NativeActorCommandMailboxTest 22/22, NativeCombatRuntimeIntegrationTest 124/124, LocalRoomAuthorityTest 19/19.
+- Full G2 after these changes: Core 49 XML reports / 480 tests, Headless 1 XML / 2 tests; zero failures/errors/skips. Android Debug build passed in the same BUILD SUCCESSFUL run (51 tasks, 9 executed / 42 up-to-date). APK 37,205,970 bytes; SHA-256 6C1E4BCADF888DB11CDAB73F0182CEA45C86DE879F191365460442DE7847A51F.
+- This only validates the shape/content of a claimed commit result; no producer or production commit path exists. It does not execute movement, roll back the complete SPD world, create receipt/events/sequences or broadcast snapshots to peers. Keep MOVE disabled.
+
+
+## 2026-12-06 - Native MOVE Actor/Render/Actor mailbox bridge (rollback-only)
+
+- Added Actor.submitNativeActorCommand(actor, operation, renderCompletion, actorContinuation) as a facade over the existing owner-thread continuation overload; the existing three-argument facade is unchanged.
+- Added NativeMoveStepMailboxTransaction: preflight and NativeMoveStepMutation.prepare run inside the exact actor mailbox operation; only immutable scalar-only PreparedResult crosses to Render; the prepared journal/witness and RemoteHero are dereferenced only in the owner Actor continuation.
+- The per-RemoteHero mailbox in-flight reservation acts as an operation lease throughout the Render callback and Actor continuation. Same-actor overlapping submissions are rejected in both windows.
+- Both a positive and a negative Render validation verdict cause rollback. Positive validation is diagnostic only: there is no authority commit yet. Rollback failure is escalated through the actor continuation as a terminal mailbox failure so the Actor scheduler cannot continue as if the world were restored.
+- Regressions: nativeMoveStepMailboxTransactionCompletesActorRenderActorThenRollsBack, nativeMoveStepMailboxTransactionRollsBackWhenRenderRejects, nativeMoveStepMailboxTransactionStopsSchedulerWhenPreparationRollbackFails. Targeted run: NativeActorCommandMailboxTest 22 tests and the three matching NativeCombatRuntimeIntegrationTest cases; zero failures/errors/skips; BUILD SUCCESSFUL.
+- Final G2 aggregate after these additions: Core 49 XML / 474 tests and Headless 1 XML / 2 tests; zero failures/errors/skips. Android Debug packaging passed in the same BUILD SUCCESSFUL run (51 tasks, 10 executed / 41 up-to-date); APK 37,204,280 bytes, SHA-256 73C1A27A9AA502FDCC03142120825EA0D5BADF23A708703188DFEC9C81E7F8D0. This validates the mailbox handoff contract with a test harness; it does not wire MessageRouter/MOVE ingress, invoke LocalRoomAuthority.commitMove, create a receipt/snapshot/sequence/event, deliver to peers or accept a sprite tween. The earlier unjournalled terrain injection remains a visible ROLLBACK_FAILED. Keep MOVE disabled.
+## 2026-12-06 - neutral-floor Native MOVE rollback staging (Unlazy G5; still fail-closed)
+
+- Added package-private NativeMoveStepMutation as a rollback-only prepared mutation for a preflight-admitted adjacent EMPTY / EMPTY_SP floor step by a RemoteHero with a live HeroSprite.
+- It captures NativeMoveStepStateWitness, runs SPD's RemoteHero.move / real scaled action-cost / search(false) path without starting PosTweener, and only accepts the exact post-delta observed by the witness: RemoteHero source-to-target occupancy, cooldown delta and expected FOV-derived sprite visibility. Actor FOV, Level arrays, secret cells, interactions, blobs, buffs, scheduler clock and all other checked sprite state must remain unchanged.
+- The journal restores RemoteHero position, the exact pre-move cooldown, visibility and derived speed presentation. The state remains PREPARED until an owner-thread decision; close() defaults to rollback. There is intentionally no commit/accept method, no event publisher and no Worker/LocalRoomAuthority wiring.
+- Regressions: nativeMoveStepMutationStagesNeutralFloorStepAndRestoresOnRollback, nativeMoveStepMutationCloseDefaultsToRollback, nativeMoveStepMutationFailsClosedWhenOccupancyChangesUnexpectedTerrain, and nativeMoveStepMutationUsesActualScaledCooldownDelta. The last verifies Cripple changes one neutral-floor step to a 2-tick cost and that rollback restores its exact pre-move cooldown.
+- Focused selection NativeCombatRuntimeIntegrationTest.nativeMoveStepMutation*: BUILD SUCCESSFUL; 8 Gradle tasks executed. Final G2 combined run: Core 471 tests / 0 failures / 0 errors / 0 skipped; Headless 2 / 0 failures / 0 errors / 0 skipped; Debug APK build PASS. 51 Gradle tasks, 7 executed / 44 up-to-date.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,200,228 bytes; SHA-256 AF3EF1E0995250A9168999FC5FEAF94F3E65E729688D455E8C08A5F18355F437.
+- Failure-injection test intentionally adds an unjournalled target-cell terrain mutation after occupyCell; actor-owned state is compensated but the journal reports ROLLBACK_FAILED and does not claim world restoration. This demonstrates fail-closed diagnosis, not universal rollback.
+- G5 remains OPEN: the prepared mutation is not yet enforced by or wired into a production NativeActorCommandMailbox continuation; the Render verdict/Actor continuation contract is documented but not integrated, there is no authority receipt/complete snapshot/sequence/peer delivery, and no visual tween is committed. Native MOVE remains disabled. No emulator/ADB/device/Worker/CI acceptance is claimed.
+
+
+## 2026-12-06 - RemoteHero movement RNG isolation (Unlazy native MOVE safety)
+
+- Implementation remains uncommitted on branch multiplayer-framework-core-14118577486727081892 at HEAD ccf2f9bde93458a3172ad2ef3e84e1250d012829.
+- Source review found Hero.move() consumes the process-wide SPD RNG to vary footstep pitch even on ordinary floor. RemoteHero.move() now wraps inherited movement in a deterministic scoped Random generator and restores the shared generator in finally while holding the Random class monitor.
+- Regression: NativeCombatRuntimeIntegrationTest.remoteHeroPlainFloorMoveDoesNotAdvanceSharedDungeonRandom proves an allowed plain-floor step updates RemoteHero.pos but does not advance the next value of a seeded shared-world RNG.
+- Focused RNG regression and the full NativeCombatRuntimeIntegrationTest selection both passed after forced recompilation (8 Gradle tasks each).
+- Unlazy G2 combined verification: Core 467 tests / 0 failures / 0 errors / 0 skipped; Headless 2 tests / 0 failures / 0 errors / 0 skipped; Android Debug build PASS. Combined result BUILD SUCCESSFUL; 51 Gradle tasks (10 executed, 41 up-to-date).
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,197,428 bytes; SHA-256 948F63DFEE479E40ADB8CF7FCCF56E6C78D046DBDA5B62EBE5DC59A8CB46610D.
+- This only isolates incidental RNG. It does not provide a complete movement rollback image, Level.occupyCell/pressCell side-effect transaction, asynchronous sprite/tween rollback, room-sequence commit/event or peer delivery. Native MOVE remains fail-closed; no exact-head CI, emulator, ADB, APK installation, Worker, LAN/Bluetooth or physical multi-device acceptance is claimed.
+
 
 ## 2026-12-04 - Actor-owned FOV and fail-closed Native MOVE preflight (Batch 9; no execution)
 
@@ -1372,3 +1473,65 @@ The added nativeMovePreflightRejectsUnjournaledMovementModifiers regression prov
 - Full local verification: :core:test, :core:headlessTest and :android:assembleDebug completed BUILD SUCCESSFUL (51 actionable tasks: 11 executed, 40 up-to-date). Core JUnit: 49 XML reports / 455 tests / 0 failures / 0 errors / 0 skipped. Headless JUnit: 1 XML report / 2 tests / 0 failures / 0 errors / 0 skipped.
 - Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
 - This is a purity correction to the preflight only. It does not create a MOVE caller, snapshot or rollback the actor/world, advance the room sequence, create PLAYER_MOVED/EVENT_BATCH, or deliver a result. ACTION/MOVE and LAN Start remain disabled.
+
+## 2026-12-05 - Batch 11-E automatic-search side-effect fence
+
+- Added rejection coverage for missing/stale actor FOV, active Foresight, active TalismanOfForesight.Foresight and visible secret terrain.
+- Focused NativeCombatRuntimeIntegrationTest report: 108 tests, 0 failures, 0 errors, 0 skipped. The latest full Core/Headless/Android build recorded in the preceding checkpoint predates the Talisman assertion and does not verify this final test-only addition.
+- Native MOVE remains admission-only; no actor move, before-image, rollback execution, room event/sequence commit or peer delivery has been implemented. ACTION/MOVE and LAN Start remain fail-closed.
+
+## 2026-12-05 - Batch 11-F Native MOVE freshness witness regressions
+
+- Added bounded witness checks for actor position/scheduler/FOV/buff drift; secret and terrain drift; trap/plant/heap changes; Blob target-volume and backing-array changes; Sprite transform/presentation/parent drift; and wrong-thread access.
+- Focused `NativeCombatRuntimeIntegrationTest`: 114 tests / 0 failures / 0 errors / 0 skipped. The two newest cases specifically verify plant/heap and Blob volume/backing-array mutation detection.
+- The last complete full run predates those two latest tests: Core 460, Headless 2, Android Debug packaging passed. The subsequent full-build request was blocked by the tool security filter, so no aggregate result is claimed for the latest test sources.
+- The witness is not a rollback snapshot or scheduler lease. No Native MOVE executor, rollback execution, event/sequence commit or peer delivery was enabled; `ACTION/MOVE` and LAN Start remain fail-closed.
+
+## 2026-12-07 — asynchronous authority and commit lifecycle
+
+| Test suite | New/verified coverage | Result |
+|---|---|---|
+| NativeActorCommandMailboxTest | Deferred CompletionStage holds RemoteHero reservation; overlapping command rejected; owner Actor continuation resumes only after Render-dispatched authority reply; timeout propagation; late reply after context invalidation suppressed. | 25/25 |
+| NativeCombatRuntimeIntegrationTest | Prepared mutation reaches COMMITTED only after actor revalidation; explicit authority rejection rolls back without terminal close; malformed ACCEPTED receipt rolls back and terminally stops scheduler; authority timeout rolls back and terminally stops scheduler. | 128/128 |
+| NativeMoveTransactionTest | Actual snapshot/receipt identity, run/level seed, depth, sequence, player location and status validation. | 18/18 |
+| Full Core + Headless | All current project JVM and Headless tests. | 488/488 + 2/2 |
+
+All focused tests above passed with forced Gradle task execution. MOVE remains disabled because the authority seam is not yet connected to the production LocalRoomAuthority/MessageRouter path.
+
+## 2026-12-07 - Phase 21-C.1-C deferred asynchronous disconnect
+
+LocalRoomAuthorityTest verifies synchronous disconnect fail-closed during an active room lease, immediate token revocation, queued CompletionStage completion, duplicate notification coalescing, wrong-thread release rejection, and room-state effects only after the exact lease is released on the game/render thread.
+LANLocalRoomAuthorityPeerListenerTest was rerun after the peer disconnect and reject paths were changed to CompletionStage handling and GameThreadDispatcher re-entry.
+
+Focused Unlazy G1: 201 tests, 0 failures, 0 errors, 0 skipped:
+- LocalRoomAuthorityTest 22/22
+- LANLocalRoomAuthorityPeerListenerTest 8/8
+- NativeActorCommandMailboxTest 25/25
+- NativeCombatRuntimeIntegrationTest 128/128
+- NativeMoveTransactionTest 18/18
+
+Full G2: Core 491/491, Headless 2/2, zero failures/errors/skips. Android Debug packaging succeeded. Local automation only; no two-device multiplayer gameplay proof is claimed.
+
+## 2026-12-07 - Phase 21-C.1-C non-blocking handleAsync follow-up
+
+Two LocalRoomAuthorityTest cases exercise handleAsync:
+- A worker-originated room command returns before the queued game-thread task runs; the command is applied only when the supplied executor runs it on the game thread.
+- An executor that invokes the task on the wrong thread and an executor that rejects dispatch both return explicit errors without mutating the room.
+
+LANLocalRoomAuthorityPeerListener now consumes handleAsync for authenticated authority commands and re-enters GameThreadDispatcher for result delivery and callbacks. This is still room lifecycle/control ingress; unsupported gameplay ACTION frames remain rejected.
+
+Focused Unlazy G1 after this addition: 203 tests / 0 failures / 0 errors / 0 skipped (LocalRoomAuthority 24, LAN peer listener 8, Mailbox 25, Combat 128, MoveTransaction 18).
+Full G2 after this addition: Core 493/493, Headless 2/2, Android Debug build successful.
+
+## 2026-12-07 - Phase 21-C.1-D lease-aware Actor/Render tests
+
+- LocalRoomAuthorityTest.nativeMutationLeaseBindsOneExactAuthenticatedMoveEnvelopeAndRemoteHero: checks request/player/world/publisher identity and rejects a different RemoteHero object.
+- LocalRoomAuthorityTest.nativeMutationLeaseQuarantinesRoomAfterNativeRollbackFailure: quarantine is Render/game-thread-only, revokes the Actor continuation token, refuses lease release and prevents a second room lease.
+- NativeActorCommandMailboxTest.asyncRenderFinalizerRunsAfterActorContinuationBeforeReservationRelease: Actor finalization precedes Render cleanup, with the Actor slot still held throughout.
+- NativeActorCommandMailboxTest.asyncRenderFinalizerReceivesActorContinuationFailureBeforeTerminalStop: Render finalizer receives the Actor failure before mailbox terminal stop.
+- NativeActorCommandMailboxTest.pendingAsyncInvalidationRunsOnlyTheRenderResourceFinalizer: pending invalidation calls only the resource finalizer on Render, never operation/authority/gameplay callbacks.
+- NativeCombatRuntimeIntegrationTest.authoritativeMoveRoomLeaseReleasesOnRenderOnlyAfterActorRollback: explicit authority rejection returns to Actor, rollback restores position and cooldown, then Render release reopens the room slot.
+- NativeCombatRuntimeIntegrationTest.pendingAuthoritativeMoveInvalidationReleasesRoomLeaseWithoutStartingActorMutation: a never-started command does not mutate actor state and releases its resource from Render.
+- Focused G1: 202 tests / 0 failures / 0 errors / 0 skipped across LocalRoomAuthority 26, Mailbox 28, Combat 130 and MoveTransaction 18.
+- Full G2: Core 500/500, Headless 2/2, Android Debug BUILD SUCCESSFUL.
+- These are JVM/runtime harness tests, not a two-device match or proof of production ingress. commitMove() remains default-null and ACTION/MOVE remain disabled.

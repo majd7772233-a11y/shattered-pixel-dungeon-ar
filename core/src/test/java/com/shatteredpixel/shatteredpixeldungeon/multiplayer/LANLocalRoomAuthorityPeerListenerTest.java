@@ -62,6 +62,32 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         Assert.assertEquals(1, fixture.adapter.getPeerCount());
         Assert.assertTrue(fixture.connections.isOpen("socket-a"));
 
+        NetworkMessage move = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":444,\"expectedDepth\":1,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":3,\"targetPosition\":4}");
+        move.requestId = "signed-native-move-before-start";
+        move.senderId = session.getPlayerId();
+        move.sequence = 7L;
+        NetworkMessage signedMove = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedCommand(
+                move, session.getIntegrityKey(), "guest-transport-a");
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", signedMove));
+        fixture.dispatcher.drain();
+
+        Assert.assertEquals("signed MOVE intake is handled by its dedicated room admission path",
+                2, fixture.events.authorityResults.size());
+        Assert.assertEquals("ROOM_MATCH_NOT_PLAYING",
+                fixture.events.authorityResults.get(1).getErrorCode());
+        Assert.assertTrue("a well-authenticated but premature MOVE must not disconnect its peer",
+                fixture.connections.isOpen("socket-a"));
+        NetworkMessage moveErrorFrame = fixture.connections.lastSent("socket-a");
+        Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_DELIVERY, moveErrorFrame.messageType);
+        NetworkMessage moveError = LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedDelivery(
+                moveErrorFrame, "host-transport", session.getPlayerId(), session.getIntegrityKey());
+        Assert.assertNotNull(moveError);
+        Assert.assertEquals(MessageType.ERROR, moveError.messageType);
+        Assert.assertTrue(moveError.payloadJson.contains("ROOM_MATCH_NOT_PLAYING"));
         NetworkMessage rawReady = new NetworkMessage(MessageType.READY, "{\"ready\":true}");
         rawReady.senderId = "guest-transport-a";
         fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
@@ -80,6 +106,103 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
     }
 
+
+    @Test
+    public void nativeMoveCompletionIsQueuedOnceAndPublishedOnlyAfterLeaseRelease() throws Exception {
+        Fixture fixture = new Fixture();
+        fixture.createRoom();
+        fixture.connect("socket-a", "guest-transport-a");
+        LocalRoomPeerClientSession guestClient = fixture.authenticateGuest(
+                "socket-a", "guest-transport-a", fixture.ticket);
+
+        NetworkMessage join = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+        join.requestId = "async-move-join";
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", guestClient.wrapCommand(join)));
+        fixture.dispatcher.drain();
+        Assert.assertTrue(fixture.events.authorityResults.get(0).isAccepted());
+
+        String readyPayload = "{\"ready\":true,\"seed\":1234,\"sequence\":7,"
+                + "\"className\":\"WARRIOR\","
+                + "\"heroStateJson\":\"{\\\"hp\\\":20,\\\"ht\\\":20,\\\"pos\\\":3,\\\"shielding\\\":0}\"}";
+        NetworkMessage hostReady = new NetworkMessage(MessageType.READY, readyPayload);
+        hostReady.requestId = "async-move-host-ready";
+        hostReady.senderId = "host-player";
+        LocalRoomAuthority.Result hostReadyResult =
+                fixture.authority.handle(fixture.authority.getHostSession(), hostReady);
+        Assert.assertTrue(hostReadyResult.getErrorCode(), hostReadyResult.isAccepted());
+
+        NetworkMessage guestReady = new NetworkMessage(MessageType.READY, readyPayload);
+        guestReady.requestId = "async-move-guest-ready";
+        guestReady.senderId = guestClient.getAssignedPlayerId();
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", guestClient.wrapCommand(guestReady)));
+        fixture.dispatcher.drain();
+        Assert.assertTrue(fixture.authority.isCurrentSession(fixture.events.authenticatedSession));
+
+        NetworkMessage start = new NetworkMessage(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}");
+        start.requestId = "async-move-start";
+        start.senderId = "host-player";
+        LocalRoomAuthority.Result startResult =
+                fixture.authority.handle(fixture.authority.getHostSession(), start);
+        Assert.assertTrue(startResult.getErrorCode(), startResult.isAccepted());
+
+        fixture.events.transferNativeMoveLease = true;
+        int resultsBeforeMove = fixture.events.authorityResults.size();
+        int sentBeforeMove = fixture.connections.messages("socket-a").size();
+        NetworkMessage move = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":444,\"expectedDepth\":1,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":3,\"targetPosition\":4}");
+        move.requestId = "async-native-move-1";
+        move.senderId = guestClient.getAssignedPlayerId();
+        move.sequence = 7L;
+        fixture.fromWorker(() -> fixture.adapter.onPeerMessage(
+                "socket-a", "guest-transport-a", guestClient.wrapCommand(move)));
+        fixture.dispatcher.drain();
+
+        Assert.assertEquals(1, fixture.events.nativeMoveHandlerCalls);
+        Assert.assertNotNull("Async handler must retain the completion callback",
+                fixture.events.nativeMoveCompletion);
+        Assert.assertNotNull("Async handler must retain the exact admitted room lease",
+                fixture.events.nativeMoveLease);
+        Assert.assertTrue("Lease ownership is transferred while Actor work is pending",
+                fixture.events.nativeMoveLease.isOpenForActorContinuation());
+        Assert.assertEquals(resultsBeforeMove, fixture.events.authorityResults.size());
+        Assert.assertEquals("No guest delivery may be published before completion",
+                sentBeforeMove, fixture.connections.messages("socket-a").size());
+
+        LocalRoomAuthority.Result completedResult = fixture.authority.rejectNativeMoveRequest(
+                fixture.events.authenticatedSession, move, "NATIVE_MOVE_ASYNC_TEST_COMPLETE");
+        fixture.events.nativeMoveCompletion.onCompleted(completedResult);
+        Assert.assertEquals("Completion must only enqueue publication; it cannot deliver inline",
+                resultsBeforeMove, fixture.events.authorityResults.size());
+        Assert.assertEquals(sentBeforeMove, fixture.connections.messages("socket-a").size());
+
+        Assert.assertTrue("Test represents the mailbox's final Render release",
+                fixture.events.nativeMoveLease.release());
+        fixture.events.nativeMoveCompletion.onCompleted(
+                fixture.authority.rejectNativeMoveRequest(
+                        fixture.events.authenticatedSession, move, "NATIVE_MOVE_DUPLICATE_COMPLETION"));
+        fixture.dispatcher.drain();
+
+        Assert.assertEquals("A repeated completion callback must not publish twice",
+                resultsBeforeMove + 1, fixture.events.authorityResults.size());
+        Assert.assertSame(completedResult, fixture.events.authorityResults.get(resultsBeforeMove));
+        Assert.assertTrue(fixture.events.allCallbacksOnGameThread);
+        Assert.assertTrue(fixture.authority.isCurrentSession(fixture.events.authenticatedSession));
+        Assert.assertTrue(fixture.connections.isOpen("socket-a"));
+
+        NetworkMessage deliveredFrame = fixture.connections.lastSent("socket-a");
+        Assert.assertEquals(MessageType.ROOM_AUTHENTICATED_DELIVERY, deliveredFrame.messageType);
+        NetworkMessage delivered = LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedDelivery(
+                deliveredFrame, "host-transport", guestClient.getAssignedPlayerId(),
+                fixture.events.authenticatedSession.getIntegrityKey());
+        Assert.assertNotNull(delivered);
+        Assert.assertEquals(MessageType.ERROR, delivered.messageType);
+        Assert.assertTrue(delivered.payloadJson.contains("NATIVE_MOVE_ASYNC_TEST_COMPLETE"));
+    }
 
     @Test
     public void authorityDeliveriesReachOnlyTheMatchingAuthenticatedRoomMember() throws Exception {
@@ -371,9 +494,7 @@ public class LANLocalRoomAuthorityPeerListenerTest {
             create.requestId = "host-create-room";
             LocalRoomAuthority.Result result = authority.handle(authority.getHostSession(), create);
             Assert.assertTrue(result.getErrorCode(), result.isAccepted());
-            for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
-                adapter.routeAuthorityDelivery(delivery);
-            }
+            adapter.routeAuthorityResult(result);
             ticket = authority.createInvitation(authority.getHostSession());
         }
 
@@ -496,6 +617,10 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         final List<LocalRoomAuthority.Result> disconnections = new ArrayList<>();
         final List<NetworkMessage> hostAuthorityDeliveries = new ArrayList<>();
         String lastRejectedReason;
+        boolean transferNativeMoveLease;
+        int nativeMoveHandlerCalls;
+        LocalRoomAuthority.NativeMutationLease nativeMoveLease;
+        LANLocalRoomAuthorityPeerListener.EventHandler.NativeMoveRequestCompletion nativeMoveCompletion;
 
         RecordingEvents(Thread owner) { this.owner = owner; }
 
@@ -527,6 +652,19 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         }
 
         @Override
+        public boolean onNativeMoveRequest(
+                String connectionId, String transportPlayerId,
+                LocalRoomAuthority.Session session, NetworkMessage request,
+                LocalRoomAuthority.NativeMoveAdmission admission,
+                LANLocalRoomAuthorityPeerListener.EventHandler.NativeMoveRequestCompletion completion) {
+            checkThread();
+            nativeMoveHandlerCalls++;
+            nativeMoveLease = admission.getLease();
+            nativeMoveCompletion = completion;
+            return transferNativeMoveLease;
+        }
+
+        @Override
         public void onHostAuthorityDelivery(NetworkMessage message) {
             checkThread();
             hostAuthorityDeliveries.add(message);
@@ -549,6 +687,7 @@ public class LANLocalRoomAuthorityPeerListenerTest {
 
         @Override public boolean isOnGameThread() { return dispatcher.isOnGameThread(); }
         @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
+        @Override public Long currentLevelSeed() { return 444L; }
         @Override public boolean supportsGameMode(String gameMode) {
             return "COOP_DUNGEON".equals(gameMode);
         }
@@ -565,16 +704,26 @@ public class LANLocalRoomAuthorityPeerListenerTest {
         public LocalRoomAuthority.ValidatedHeroState validateReadyProof(
                 String playerId, String className, String heroStateJson,
                 long expectedSeed, long expectedSequence) {
-            return null;
+            if (expectedSeed != world.seed || expectedSequence != world.sequence
+                    || className == null || heroStateJson == null
+                    || !heroStateJson.contains("\"hp\":20")) return null;
+            return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE", 20, 20, 3, 0);
         }
 
         @Override
         public boolean canStartMatch(String gameMode, long seed, long sequence,
                                      List<LocalRoomAuthority.MemberView> roster) {
-            return false;
+            return supportsGameMode(gameMode) && seed == world.seed && sequence == world.sequence
+                    && world.completeSnapshot && !world.transitionPending && world.publisherReady
+                    && roster != null && roster.size() == 2;
         }
 
-        @Override public NetworkMessage buildCurrentSnapshotMessage() { return null; }
+        @Override public NetworkMessage buildCurrentSnapshotMessage() {
+            NetworkMessage snapshot = new NetworkMessage(MessageType.SNAPSHOT, "{\\\"nativeSnapshot\\\":true}");
+            snapshot.senderId = "SERVER";
+            snapshot.sequence = world.sequence;
+            return snapshot;
+        }
 
         @Override
         public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(

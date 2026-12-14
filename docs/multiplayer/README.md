@@ -1,12 +1,72 @@
-## Current continuation checkpoint - 2026-12-05 - Native MOVE preflight FOV isolation (full CI pending)
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1 Native MOVE integer parser hardening
 
-- Base branch SHA: 7243facd00ed4a910e39b96de645cb028d90ec54 on multiplayer-framework-core-14118577486727081892.
-- NativeMoveStepPreflight now calculates visibility into a request-local FOV buffer. It does not replace or write RemoteHero.fieldOfView.
-- Added nativeMovePreflightDoesNotMutateActorOwnedFieldOfView. Focused NativeCombatRuntimeIntegrationTest passes 107/107 tests, zero failures/errors/skips.
-- Full local verification passes :core:test (455 tests), :core:headlessTest (2 tests) and :android:assembleDebug; 51 actionable tasks, 11 executed, 40 up-to-date. Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
-- Implementation commit b02492850284acb825f16df1fbae88439f38de7e passed exact-head GitHub Actions run 47548189627 (3/3 jobs). Local Core/Headless/Android verification also passed.
-- No MOVE executor, full actor/world/sprite before-image, rollback of occupancy/search effects, event/sequence commit or all-recipient delivery is implemented. ACTION/MOVE and LAN Start remain disabled.
-- Next design gate: reconcile the existing RemoteHero.act() TICK with Hero.getCloser()'s additional spend(delay / speed()), and capture every Char.move()/Level.occupyCell()/Hero.move()/search(false) effect. Do not introduce a simplified movement path.
+- NativeMoveRequestParser now rejects decimal/exponent numeric tokens and accepts only bounded JSON long integer tokens. The prior double conversion could round a fractional floor seed such as 444.00000000000001 to 444.
+- Added red/green parser regression for fractional floor seed, run seed and source position; NativeMoveRequestParserTest 8/8.
+- Full Core 519/519 across 50 suites, zero failures/errors/skips; Android Debug assemble PASS. APK 35,456,795 bytes, SHA-256 F71A7F37DBBADBA01A101C4D3D3F3B5291364828F27295993B13C14752370C8E.
+- Parser hardening only. 21-C.1, G5/G6 and the Integrity Hold operator plane remain open. No generic ACTION/MOVE enablement or real multiplayer/gameplay claim.
+
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1-O.3 (DESIGN-ONLY)
+
+- Added INTEGRITY_OPERATOR_CREDENTIAL_LIFECYCLE.md defining one-use operator jti consumption and a global per-subject rate guard, independent of the room-local internal HMAC nonce.
+- Proposed service-wide INTEGRITY_OPERATOR_GUARD binding is not implemented. No operator issuer or global guard/audit binding exists.
+- Requires external immutable audit acknowledgement before room dispatch and before returning inspection diagnostics; strict JWT/JWKS parsing and key-revocation tests are still missing.
+- Full Worker suite currently passes 521/521; this is only the existing baseline, not proof of the proposed guard.
+- No runtime code/config changed. Integrity Hold remains active and the WebGPT task remains RUNNING/open.
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1-O.2 (DESIGN-ONLY)
+
+- Added Integrity Hold Inspect Route Security Contract (INTEGRITY_OPERATOR_INSPECT_ROUTE_CONTRACT.md), including exact proposed Worker/DO routes and target-room binding inside HMAC.
+- The internal signature must bind the same canonical roomCode used for MATCH_ROOM.idFromName(roomCode); per-DO nonce storage alone is not sufficient for cross-room replay resistance.
+- Durable nonce consumption, bounded body reading, strict route dispatch, and separate JWT jti rate/audit policy are requirements only. No runtime implementation or route exists.
+- Current baseline: helper tests 9/9 and TypeScript noEmit PASS. No nonce/replay or Worker/DO integration tests ran or exist.
+- C.1-L Integrity Hold unchanged; no repair/clear route. WebGPT task remains RUNNING/open.
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1-O.1 (BLOCKED/PARTIAL)
+
+- Worker/DO operator inspect route remains unconnected. WebGPT security checks blocked the attempt to add nonce/replay protection; no code or tests changed and no alternate editing path was used.
+- The existing internal HMAC still lacks a nonce and persistent replay guard. Keep helpers unexposed. Integrity Hold remains active; no repair command exists.
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1-N operator-plane foundation (PARTIAL)
+
+- Added an ES256/P-256 operator-token validation primitive and HMAC signing/verification for private Worker-to-Durable-Object requests. Six focused tests cover valid/invalid claims, signatures, key ambiguity, tampered bodies, route binding, and expired internal signatures.
+- Added a read-only Integrity Hold inspection builder that emits marker/publisher/lifecycle metadata, reservation match status, receipt/event/snapshot digests, claim counts, and NO-GO reasons without returning session tokens or mutating room data.
+- Added three helper-level inspection tests (3/3): valid hold with missing independent recovery controls, malformed marker, and absent marker; each proves NO_GO, repairCommitEnabled=false, and SELECT-only SQL. TypeScript compilation passes; full Worker suite passes 521/521 across 13 files plus all protocol/schema/routing/action validators.
+- This is PARTIAL: WebGPT security filtering blocked Worker route integration; worker.ts and MatchRoom.fetch remain unchanged, and the new code is not reachable through an endpoint. No operator keys, HMAC secret or external audit sink are configured. No Durable Object route integration test or repair transaction exists.
+- Keep the hold in place. Do not claim an active operator channel or repair capability.
+
+## Current continuation checkpoint - 2026-12-09 - Phase 21-C.1-M audited Integrity Hold repair design
+
+- Added the design-only [Publisher Handoff Integrity Hold Recovery Runbook](PUBLISHER_HANDOFF_INTEGRITY_REPAIR_RUNBOOK.md).
+- The current Worker/Durable Object has no administrator role, operator route, repair command, supported storage export path, or application-level repair audit log. A Bearer token is a player reconnect credential, not administrative authorization.
+- The only candidate in-place recovery is exact restoration of the original receipt and event from an independent immutable archive, then exact-owner handoff cancellation under two-person approval, CAS checks, and an atomic audit transaction. Otherwise the room remains quarantined.
+- No unquarantine or runtime code change was performed. This phase designs the future procedure; it does not make a held room repairable or playable.
+## Current continuation checkpoint - 2026-12-07 - COOP snapshot roster minimum corrected
+
+- Enforced a minimum of two players (maximum four) in NativeMoveTransaction post-action snapshots, matching RoomAuthorityRules.COOP_DUNGEON.
+- Added rejectsSinglePlayerSnapshotEvenWhenMoverIsPublisher; the sole player is both the expected publisher and the accepted mover, so the regression isolates the roster-size guard.
+- Forced NativeMoveTransactionTest: 18/18. Full G2: Core 481/481, Headless 2/2, zero failures/errors/skips; Android Debug APK 37,205,955 bytes, SHA-256 C4C56EF0C44B7A00072585157447610B66D0EB9D5E6E1E73FBCD57FECBBACAD9.
+- No production MOVE route exists: commitMove remains default-null and no receipt/event/sequence producer, complete rollback or all-peer delivery was connected. Keep ACTION/MOVE and LAN gameplay fail-closed.
+## Current continuation checkpoint - 2026-12-07 - Native MOVE requires a complete post-action snapshot (contract only)
+
+- Added an actual server SNAPSHOT message to NativeMoveTransaction.Commit; the legacy three-argument constructor fails closed without it.
+- The SNAPSHOT must be server authored at the exact committed sequence, with bounded payload/correlation ID, expected run seed/depth and COOP_DUNGEON (the only mode currently supported by SPDNativeRoomAuthorityPort).
+- Request now binds a separate expected floor seed. The nested Level depth/branch/floor seed must match; the complete Level JSON passes isCompleteNativeLevelSnapshot. The roster must contain 2-4 unique players, the mover must be ALIVE at the requested target and the publisher must be present.
+- NativeMoveTransactionTest passes 17/17. Related mailbox/combat/authority tests pass 22/22, 124/124 and 19/19. Full G2: Core 480/480, Headless 2/2, zero failures/errors/skips; Android Debug APK 37,205,970 bytes, SHA-256 6C1E4BCADF888DB11CDAB73F0182CEA45C86DE879F191365460442DE7847A51F.
+- This closes only a validation contract gap. No production MOVE caller, commitMove implementation, receipt/event/sequence producer, actual post-move snapshot capture, all-peer delivery, universal rollback or accepted sprite tween exists. Keep MOVE/UI and LAN gameplay fail-closed; no Worker/device/two-peer test or exact-head CI is claimed.
+## Current continuation checkpoint - 2026-12-06 - Native MOVE Actor/Render/Actor bridge (rollback-only)
+
+- Added a four-argument Actor.submitNativeActorCommand facade over the existing mailbox continuation feature.
+- Added NativeMoveStepMailboxTransaction: exact owner Actor operation re-runs the narrow preflight and prepares the native neutral-floor step; Render sees only an immutable scalar PreparedResult; the Prepared handle and journal stay on Actor and are revalidated/rolled back in the owner continuation.
+- The per-RemoteHero in-flight reservation is held across the complete Render/Actor continuation window and rejects a second command for the same actor. Rollback failure escalates to a terminal mailbox/scheduler failure.
+- Targeted JVM checks passed: NativeActorCommandMailboxTest 22/22; all three matching NativeCombatRuntimeIntegrationTest bridge cases 3/3; zero failures/errors/skips. Full G2 passed: Core 474/474, Headless 2/2, zero failures/errors/skips; Android Debug APK 37,204,280 bytes, SHA-256 73C1A27A9AA502FDCC03142120825EA0D5BADF23A708703188DFEC9C81E7F8D0. See TEST_MATRIX.md and BUILD_TEST_AND_CI.md.
+- This remains an isolated handoff/rollback harness, not a production MOVE route. MessageRouter does not call it; LocalRoomAuthority.commitMove is still default-null and the production SPD adapter has no override. No receipt, complete post-world snapshot, sequence/event, all-peer delivery or accepted sprite tween exists. MOVE/UI and LAN gameplay remain fail-closed; no device/two-peer test or exact-head CI is claimed.
+## Current continuation checkpoint - 2026-12-05 - Batch 11-F: bounded Native MOVE state witness
+
+- Base: branch `multiplayer-framework-core-14118577486727081892`, HEAD `ccf2f9bde93458a3172ad2ef3e84e1250d012829`.
+- Batch 11-E preflight rejects missing/stale actor FOV, active Foresight/Talisman Foresight, and visible secret cells to keep automatic `Hero.search(false)` side effects outside the admitted candidate slice.
+- Batch 11-F adds `NativeMoveStepStateWitness`, a bounded freshness detector rather than a rollback snapshot. It detects actor/scheduler/FOV/buff changes, level/cell/visibility drift, occupancy and target interaction changes, Blob target-volume/array drift, and public Sprite linkage/lifecycle/transform/presentation changes.
+- It does not restore state, capture private animation/PosTweener or arbitrary world state, acquire a scheduler lease, or prevent cross-thread races. Capture and validation require the same serialized owner thread with exclusive mutation access.
+- Focused `NativeCombatRuntimeIntegrationTest`: 114/114, zero failures/errors/skips, including plant, heap and Blob drift regressions.
+- Last complete full build before those two latest tests: Core 460, Headless 2, Android Debug build passed. APK: 37,194,635 bytes; SHA-256 `762FF6C47C9865D012DCF545AE6652C959EA357CE227745054687F76909FA3A5`. The next aggregate build was blocked by the tool security filter and was not retried through another route.
+- No commit, push, or 11-E/11-F exact-head CI yet. No Native MOVE executor, rollback execution, event/sequence commit, or all-peer delivery exists; `ACTION/MOVE` and LAN Start remain fail-closed. No device/two-peer test is claimed.
+- Protected untracked paths remain untouched. WebGPT task remains RUNNING/open.
 
 ## Current continuation checkpoint - 2026-12-05 - Native MOVE rollback-journal primitive (foundation only; no executor)
 

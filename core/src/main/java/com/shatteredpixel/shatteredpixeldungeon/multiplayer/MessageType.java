@@ -17,6 +17,7 @@ public enum MessageType {
     READY,
     MATCH_START,
     ACTION,
+    NATIVE_MOVE_REQUEST,
     LEVEL_DATA,
     LEVEL_READY,
     LEVEL_PUBLISHER_CHANGED,

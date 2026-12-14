@@ -49,9 +49,25 @@ public class MultiplayerActionDispatcher {
         MultiplayerManager manager = MultiplayerManager.getInstance();
         Hero hero = Dungeon.hero;
         if (!manager.isMultiplayerActive() || action == null || hero == null || Dungeon.level == null) return true;
-        if (shouldRejectUncommittedLocalLanAction(manager.isLocalLanSession())) {
-            // LAN start is intentionally disabled until authenticated Native action commits exist.
-            // Do not allow a stale/bypassed gameplay scene to mutate only the host's local world.
+        if (manager.isLocalLanSession()) {
+            if (manager.isLocalLanHost()) {
+                // The Host uses trusted local admission and never emits a wire MOVE request.
+                if (manager.consumeLocalLanNativeHostMoveCompletion(hero, action)) return true;
+                if (action instanceof HeroAction.Move
+                        && manager.submitLocalLanNativeHostMoveStep(hero, (HeroAction.Move) action)) {
+                    return false;
+                }
+                hero.rejectUnsupportedMultiplayerWorldAction();
+                return false;
+            }
+
+            // A guest Move remains at the pre-act boundary. The authority commits one adjacent
+            // Native step, and the original HeroAction continues only after its full snapshot.
+            if (manager.consumeLocalLanNativeMoveCompletion(hero, action)) return true;
+            if (action instanceof HeroAction.Move
+                    && manager.submitLocalLanNativeMoveStep(hero, (HeroAction.Move) action)) {
+                return false;
+            }
             hero.rejectUnsupportedMultiplayerWorldAction();
             return false;
         }

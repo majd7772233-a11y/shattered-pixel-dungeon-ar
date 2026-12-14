@@ -1,0 +1,1 @@
+This folder contains the built output assets for the worker "spd-multiplayer-backend" generated at 2026-11-30T10:53:17.531Z.

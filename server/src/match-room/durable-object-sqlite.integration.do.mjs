@@ -15,7 +15,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
     const beforeHero = {
       hp: 9, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       cooldown: 1,
       combatBundle: JSON.stringify({
@@ -96,7 +96,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       const sql = state.storage.sql;
       sql.exec("DELETE FROM mobs");
       sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         playerId, session.sessionToken, 9, 9, 20, "ALIVE", 1
       );
       sql.exec(
@@ -173,6 +173,381 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     });
   });
 
+  it("routes OPEN_CHEST through the claim-aware handler and preserves exact request replay", async () => {
+    const roomName = "phase21-open-chest-claim-routing-v2";
+    const playerId = "phase21-open-chest-player-001";
+    const sessionToken = "phase21-open-chest-session-001";
+    const challengerId = "phase21-open-chest-player-002";
+    const challengerSessionToken = "phase21-open-chest-session-002";
+    const requestId = "phase21-open-chest-request-001";
+    const replayRequestId = requestId;
+    const conflictingRequestId = "phase21-open-chest-request-002";
+    const heapId = "phase21-open-chest-heap-001";
+    const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
+    const sent = [];
+    const session = { playerId, sessionToken };
+    const socket = {
+      send: value => sent.push(String(value)),
+      deserializeAttachment: () => session
+    };
+    const challengerSession = { playerId: challengerId, sessionToken: challengerSessionToken };
+    const challengerSocket = {
+      send: value => sent.push(String(value)),
+      deserializeAttachment: () => challengerSession
+    };
+    const heroState = {
+      hp: 20, ht: 20, pos: 9, shielding: 0, cooldown: 1, buffCount: 0,
+      combatBundle: JSON.stringify({
+        id: 21, time: 10, lvl: 1, exp: 0, subClass: "NONE", STR: 10,
+        HP: 20, HT: 20, pos: 9, items: "native-inventory", buffs: [],
+        talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
+      }),
+      inventoryBundle: "native-inventory",
+      inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
+      notesBundle: "notes", questStateBundle: "quests",
+      ankhCount: 0, blessedAnkhCount: 0, gold: 0, alchemyEnergy: 5,
+      ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
+    };
+    const heroStateJson = JSON.stringify(heroState);
+    const challengerHeroState = {
+      ...heroState, pos: 11,
+      combatBundle: JSON.stringify({ ...JSON.parse(heroState.combatBundle), pos: 11 })
+    };
+    const challengerHeroStateJson = JSON.stringify(challengerHeroState);
+    const chest = {
+      heapId, pos: 10, type: "CHEST", seen: true, haunted: false,
+      hidden: false, autoExplored: false, items: []
+    };
+    const levelSnapshot = {
+      schemaVersion: 1, depth: 1, width: 32, height: 32, branch: 0,
+      entrancePos: 0, exitPos: 1023, seed: 123456, locked: false, feeling: "NONE",
+      levelClass: "com.shatteredpixel.shatteredpixeldungeon.levels.RegularLevel",
+      heroStateJson: "", nativeLevelMetadataBundle: "phase21-open-chest-native-level",
+      tiles: Array.from({ length: 1024 }, (_, pos) => ({
+        pos, terrain: 1, passable: true, solid: false, pit: false, losBlocking: false,
+        flammable: false, secret: false, avoid: false, water: false,
+        discoverable: false, openSpace: false
+      })),
+      transitions: [], heaps: [chest], traps: [], blobs: [], plants: [], mobs: [{
+        mobId: 73, entityId: "phase21-interact-mob-0073", name: "Gnoll", pos: 12,
+        hp: 20, ht: 20, shielding: 0, state: "Hunting", defenseSkill: 5,
+        baseSpeed: 1, effectiveSpeed: 1, cooldown: 0, targetCell: -1,
+        targetType: "NONE", targetEntityId: "", enemySeen: false, alerted: false,
+        serializedBundle: JSON.stringify({ mob: { __className: "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Gnoll", id: 73, time: 10, HP: 20, HT: 20, pos: 12, buffs: [] } }),
+        buffs: []
+      }],
+      visitedPositions: [], mappedPositions: []
+    };
+    const makeEnvelope = (id, ownerHeroStateJson = heroStateJson, from = 9) => JSON.stringify({
+      protocolVersion: "1.0.0",
+      messageType: "ACTION",
+      requestId: id,
+      payloadJson: JSON.stringify({
+        action: "OPEN_CHEST",
+        data: {
+          depth: 1, from, targetPos: 10, heapId, heapType: "CHEST",
+          engineActionCost: 1
+        },
+        heroStateJson: ownerHeroStateJson
+      })
+    });
+    await runInDurableObject(stub, async (instance, state) => {
+      const sql = state.storage.sql;
+      instance.gameMode = "COOP_DUNGEON";
+      instance.gameStatus = "PLAYING";
+      instance.currentDepth = 1;
+      instance.currentSequence = 0;
+      instance.worldTime = 0;
+      instance.matchSeed = 123456;
+      sql.exec(
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
+        playerId, sessionToken, 9, 20, 20, "ALIVE", 1
+      );
+      sql.exec(
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
+        challengerId, challengerSessionToken, 11, 20, 20, "ALIVE", 1
+      );
+      sql.exec(
+        "INSERT INTO levels (depth,width,height,entrance_pos,exit_pos,seed) VALUES (?,?,?,?,?,?) ON CONFLICT(depth) DO UPDATE SET width=excluded.width,height=excluded.height,entrance_pos=excluded.entrance_pos,exit_pos=excluded.exit_pos,seed=excluded.seed",
+        1, 32, 32, 0, 1023, 123456
+      );
+      for (const [key, value] of [
+        ["levelPublisher", playerId],
+        ["levelPublisherTerm", "1"],
+        ["levelPublisherReadyTerm", "1"],
+        ["depth", "1"],
+        ["worldTime", "0"],
+        ["gameMode", "COOP_DUNGEON"],
+        ["gameStatus", "PLAYING"],
+        ["heroState:" + playerId, heroStateJson],
+        ["heroState:" + challengerId, challengerHeroStateJson],
+        ["levelSnapshot:1", JSON.stringify(levelSnapshot)]
+      ]) {
+        sql.exec(
+          "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+          key, value
+        );
+      }
+      sql.exec("DELETE FROM level_tiles WHERE depth=?", 1);
+      for (const tile of levelSnapshot.tiles) {
+        sql.exec(
+          "INSERT INTO level_tiles (depth,pos,terrain,passable,solid,pit,los_blocking) VALUES (?,?,?,?,?,?,?)",
+          1, tile.pos, String(tile.terrain), 1, 0, 0, 0
+        );
+      }
+      await instance.webSocketMessage(socket, makeEnvelope(requestId));
+      expect(sent).toHaveLength(1);
+      const accepted = JSON.parse(sent[0]);
+      expect(accepted).toMatchObject({
+        messageType: "ACTION_ACCEPTED", requestId, sequence: 1
+      });
+      const acceptedPayload = JSON.parse(accepted.payloadJson);
+      expect(acceptedPayload).toMatchObject({
+        status: "ACCEPTED", sequence: 1, eventType: "WORLD_ACTION_RESOLVED",
+        action: {
+          playerId, actionType: "OPEN_CHEST", depth: 1,
+          from: 9, targetPos: 10, heapId, heapType: "CHEST"
+        }
+      });
+      expect(sql.exec(
+        "SELECT depth,heap_id,claimed_by,request_id FROM claimed_chest_instances WHERE depth=? AND heap_id=?",
+        1, heapId
+      ).toArray()).toEqual([{
+        depth: 1, heap_id: heapId, claimed_by: playerId, request_id: requestId
+      }]);
+      const lock = sql.exec(
+        "SELECT value FROM room_meta WHERE key=?",
+        "nativeMutationPending:" + playerId
+      ).toArray()[0];
+      expect(JSON.parse(lock.value)).toMatchObject({
+        playerId, requestId, actionType: "OPEN_CHEST", depth: 1
+      });
+      const roomLock = sql.exec(
+        "SELECT value FROM room_meta WHERE key=?",
+        "nativeRoomMutationPending"
+      ).toArray()[0];
+      expect(JSON.parse(roomLock.value)).toMatchObject({
+        playerId, requestId, actionType: "OPEN_CHEST", depth: 1
+      });
+      expect(sql.exec(
+        "SELECT sequence,event_type FROM events WHERE sequence=1"
+      ).toArray()).toEqual([{ sequence: 1, event_type: "WORLD_ACTION_RESOLVED" }]);
+      expect(instance.currentSequence).toBe(1);
+      // Even the current publisher cannot replace the full Level while a native mutation awaits its post-state.
+      const publisherSnapshotRequestId = "phase21-room-lock-publisher-snapshot-001";
+      const ordinarySnapshot = {
+        ...levelSnapshot,
+        nativeWorldMutation: undefined,
+        nativeMutationAction: undefined,
+        nativeMutationRequestId: undefined,
+        nativeMutationFrom: undefined,
+        nativeMutationTargetPos: undefined
+      };
+      sent.length = 0;
+      await instance.webSocketMessage(socket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "LEVEL_DATA",
+        requestId: publisherSnapshotRequestId,
+        payloadJson: JSON.stringify(ordinarySnapshot)
+      }));
+      expect(sent).toHaveLength(1);
+      const blockedPublisherSnapshot = JSON.parse(sent[0]);
+      expect(blockedPublisherSnapshot).toMatchObject({
+        messageType: "ERROR", requestId: publisherSnapshotRequestId, sequence: 1
+      });
+      expect(JSON.parse(blockedPublisherSnapshot.payloadJson)).toEqual({ error: "NATIVE_MUTATION_PENDING" });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(1);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(1);
+      sent.length = 0;
+      await instance.webSocketMessage(socket, makeEnvelope(replayRequestId));
+      expect(sent).toHaveLength(1);
+      const replay = JSON.parse(sent[0]);
+      expect(replay).toMatchObject({
+        messageType: "ACTION_ACCEPTED", requestId: replayRequestId, sequence: 1
+      });
+      expect(JSON.parse(replay.payloadJson)).toEqual(acceptedPayload);
+      expect(sql.exec("SELECT sequence FROM events").toArray()).toEqual([{ sequence: 1 }]);
+      expect(sql.exec(
+        "SELECT request_id FROM claimed_chest_instances WHERE depth=? AND heap_id=?",
+        1, heapId
+      ).toArray()).toEqual([{ request_id: requestId }]);
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, makeEnvelope(conflictingRequestId, challengerHeroStateJson, 11));
+      expect(sent).toHaveLength(1);
+      const conflict = JSON.parse(sent[0]);
+      expect(conflict).toMatchObject({
+        messageType: "ERROR", requestId: conflictingRequestId, sequence: 1
+      });
+      expect(JSON.parse(conflict.payloadJson)).toEqual({
+        error: "NATIVE_MUTATION_PENDING"
+      });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(1);
+      expect(sql.exec(
+        "SELECT request_id FROM processed_actions WHERE request_id=?",
+        conflictingRequestId
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT request_id FROM claimed_chest_instances WHERE depth=? AND heap_id=?",
+        1, heapId
+      ).toArray()).toEqual([{ request_id: requestId }]);
+      expect(instance.currentSequence).toBe(1);
+      // Reset only this fixture reservation to isolate the following INTERACT lock scenario.
+      sql.exec("DELETE FROM room_meta WHERE key=?", "nativeRoomMutationPending");
+      sql.exec("DELETE FROM room_meta WHERE key=?", "nativeMutationPending:"+playerId);
+      const interactRequestId = "phase21-interact-pending-request-001";
+      const interactEnvelope = JSON.stringify({ protocolVersion:"1.0.0", messageType:"ACTION", requestId:interactRequestId, payloadJson:JSON.stringify({ action:"INTERACT", data:{depth:1,from:11,targetPos:12,engineActionCost:1}, heroStateJson:challengerHeroStateJson }) });
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, interactEnvelope);
+      expect(sent).toHaveLength(1);
+      const interactAccepted = JSON.parse(sent[0]);
+      expect(interactAccepted).toMatchObject({messageType:"ACTION_ACCEPTED",requestId:interactRequestId,sequence:2});
+      const interactLock = sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeMutationPending:"+challengerId).toArray()[0];
+      expect(JSON.parse(interactLock.value)).toMatchObject({playerId:challengerId,requestId:interactRequestId,actionType:"INTERACT",depth:1});
+      const interactRoomLock = sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()[0];
+      expect(JSON.parse(interactRoomLock.value)).toMatchObject({playerId:challengerId,requestId:interactRequestId,actionType:"INTERACT",depth:1});
+      expect(instance.currentSequence).toBe(2);
+      const blockedRequestId = "phase21-interact-followup-request-002";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({protocolVersion:"1.0.0",messageType:"ACTION",requestId:blockedRequestId,payloadJson:JSON.stringify({action:"WAIT",data:{engineActionCost:1},heroStateJson:challengerHeroStateJson})}));
+      expect(sent).toHaveLength(1);
+      const blocked = JSON.parse(sent[0]);
+      expect(blocked).toMatchObject({messageType:"ERROR",requestId:blockedRequestId,sequence:2});
+      expect(JSON.parse(blocked.payloadJson)).toEqual({error:"NATIVE_MUTATION_PENDING"});
+      expect(sql.exec("SELECT COUNT(*) AS count FROM events").toArray()[0].count).toBe(2);
+      expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id=?",blockedRequestId).toArray()).toHaveLength(0);
+      expect(instance.currentSequence).toBe(2);
+      // The exact accepted INTERACT post-state commits once, then releases both reservations.
+      const afterInteractHero = { ...challengerHeroState, cooldown: 2 };
+      const beforeInteractMob = levelSnapshot.mobs[0];
+      const beforeInteractMobBundle = JSON.parse(beforeInteractMob.serializedBundle);
+      const afterInteractMob = {
+        ...beforeInteractMob,
+        serializedBundle: JSON.stringify({
+          mob: { ...beforeInteractMobBundle.mob, time: Number(beforeInteractMobBundle.mob.time) + 1 }
+        })
+      };
+      const interactPostSnapshot = {
+        ...levelSnapshot,
+        nativeWorldMutation: true,
+        nativeMutationAction: "INTERACT",
+        nativeMutationRequestId: interactRequestId,
+        nativeMutationFrom: 11,
+        nativeMutationTargetPos: 12,
+        heroStateJson: JSON.stringify(afterInteractHero),
+        mobs: [afterInteractMob]
+      };
+      const interactSnapshotRequestId = "phase21-interact-post-snapshot-001";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "LEVEL_DATA",
+        requestId: interactSnapshotRequestId,
+        payloadJson: JSON.stringify(interactPostSnapshot)
+      }));
+      expect(sent.map(value => JSON.parse(value))).toEqual(expect.arrayContaining([expect.objectContaining({ messageType: "ACK", requestId: interactSnapshotRequestId })]));
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeMutationPending:"+challengerId).toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT sequence,event_type FROM events ORDER BY sequence").toArray()).toEqual([
+        { sequence: 1, event_type: "WORLD_ACTION_RESOLVED" },
+        { sequence: 2, event_type: "WORLD_ACTION_RESOLVED" },
+        { sequence: 3, event_type: "NATIVE_WORLD_MUTATION" }
+      ]);
+      expect(instance.currentSequence).toBe(3);
+      const committedInteractSnapshot = JSON.parse(
+        sql.exec("SELECT value FROM room_meta WHERE key=?", "levelSnapshot:1").toArray()[0].value
+      );
+      expect(committedInteractSnapshot.mobs[0].serializedBundle).toBe(afterInteractMob.serializedBundle);
+      const afterInteractHeroJson = JSON.stringify(afterInteractHero);
+      const afterCommitWaitRequestId = "phase21-interact-wait-after-commit-003";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "ACTION",
+        requestId: afterCommitWaitRequestId,
+        payloadJson: JSON.stringify({
+          action: "WAIT",
+          data: { engineActionCost: 1 },
+          heroStateJson: afterInteractHeroJson
+        })
+      }));
+      expect(sent.some(value => {
+        const message = JSON.parse(value);
+        return message.messageType === "ACTION_ACCEPTED" && message.requestId === afterCommitWaitRequestId;
+      })).toBe(true);
+      expect(instance.currentSequence).toBe(4);
+      // A matching room reservation must still be released when the per-player lock row is missing.
+      const missingPlayerLockRequestId = "phase21-interact-missing-player-lock-004";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "ACTION",
+        requestId: missingPlayerLockRequestId,
+        payloadJson: JSON.stringify({
+          action: "INTERACT",
+          data: { depth: 1, from: 11, targetPos: 12, engineActionCost: 1 },
+          heroStateJson: afterInteractHeroJson
+        })
+      }));
+      expect(sent.some(value => {
+        const message = JSON.parse(value);
+        return message.messageType === "ACTION_ACCEPTED" && message.requestId === missingPlayerLockRequestId;
+      })).toBe(true);
+      expect(instance.currentSequence).toBe(5);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(1);
+      sql.exec("DELETE FROM room_meta WHERE key=?", "nativeMutationPending:" + challengerId);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeMutationPending:" + challengerId).toArray()).toHaveLength(0);
+
+      const missingPlayerLockSnapshot = {
+        ...JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key=?", "levelSnapshot:1").toArray()[0].value),
+        nativeWorldMutation: true,
+        nativeMutationAction: "INTERACT",
+        nativeMutationRequestId: missingPlayerLockRequestId,
+        nativeMutationFrom: 11,
+        nativeMutationTargetPos: 12,
+        heroStateJson: afterInteractHeroJson
+      };
+      const missingPlayerLockSnapshotRequestId = "phase21-interact-missing-player-lock-snapshot-005";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "LEVEL_DATA",
+        requestId: missingPlayerLockSnapshotRequestId,
+        payloadJson: JSON.stringify(missingPlayerLockSnapshot)
+      }));
+      expect(sent.map(value => JSON.parse(value))).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          messageType: "ERROR",
+          requestId: missingPlayerLockSnapshotRequestId
+        })
+      ]));
+      const missingLockError = sent.map(value => JSON.parse(value)).find(
+        message => message.requestId === missingPlayerLockSnapshotRequestId
+      );
+      expect(JSON.parse(missingLockError.payloadJson)).toEqual({ error: "INVALID_NATIVE_WORLD_MUTATION" });
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeMutationPending:" + challengerId).toArray()).toHaveLength(0);
+      expect(instance.currentSequence).toBe(5);
+
+      const afterMissingLockWaitRequestId = "phase21-interact-after-missing-player-lock-006";
+      sent.length = 0;
+      await instance.webSocketMessage(challengerSocket, JSON.stringify({
+        protocolVersion: "1.0.0",
+        messageType: "ACTION",
+        requestId: afterMissingLockWaitRequestId,
+        payloadJson: JSON.stringify({
+          action: "WAIT",
+          data: { engineActionCost: 1 },
+          heroStateJson: afterInteractHeroJson
+        })
+      }));
+      expect(sent.some(value => {
+        const message = JSON.parse(value);
+        return message.messageType === "ACTION_ACCEPTED" && message.requestId === afterMissingLockWaitRequestId;
+      })).toBe(true);
+      expect(instance.currentSequence).toBe(6);
+    });
+  });
+
 
   it("awards one Survival mob kill and score once across rollback, replay and DO eviction", async () => {
     const playerId = "phase19b-survival-score-owner-001";
@@ -185,7 +560,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
     const beforeHero = {
       hp: 9, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       cooldown: 1,
       combatBundle: JSON.stringify({
@@ -370,7 +745,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     const stub = env.MATCH_ROOM.get(roomId);
     const beforeHero = {
       hp: 5, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0,
       cooldown: 0,
@@ -446,13 +821,14 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       instance.currentSequence = 0;
       instance.worldTime = 0;
       state.getWebSockets = () => [socket, survivorSocket];
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold").toArray()).toHaveLength(0);
 
       sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         playerId, session.sessionToken, 9, 5, 20, "ALIVE", 1
       );
       sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         survivorId, "phase18-native-move-survivor-session", 40, 20, 20, "ALIVE", 1
       );
       sql.exec(
@@ -469,6 +845,8 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         ["levelPublisherTerm", "1"],
         ["levelPublisherReadyTerm", "1"],
         ["heroState:" + playerId, JSON.stringify(beforeHero)],
+        ["nativeMutationPending:" + playerId, JSON.stringify({ playerId, requestId, actionType: "MOVE", depth: 1, createdAt: Date.now() })],
+        ["nativeRoomMutationPending", JSON.stringify({ playerId, requestId, actionType: "MOVE", depth: 1, createdAt: Date.now() })],
         ["heroState:" + survivorId, JSON.stringify({ ...beforeHero, hp: 20, pos: 40 })],
         ["levelSnapshot:1", JSON.stringify({ ...levelSnapshot, nativeWorldMutation: undefined,
           nativeMutationAction: undefined, nativeMutationRequestId: undefined,
@@ -496,6 +874,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(JSON.parse(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelSnapshot:1").toArray()[0].value).heroStateJson)
         .toBe(JSON.stringify(beforeHero));
       expect(instance.currentSequence).toBe(0);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(1);
       expect(instance.gameStatus).toBe("PLAYING");
 
       sql.exec("DROP TRIGGER phase18_fail_lethal_level_data");
@@ -522,6 +901,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(committedEvents).toEqual([{ sequence: 1, event_type: "NATIVE_WORLD_MUTATION" }]);
       expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(1);
       expect(instance.currentSequence).toBe(1);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(0);
       expect(instance.gameStatus).toBe("PLAYING");
 
       const messages = sent.map((value) => JSON.parse(value));
@@ -538,6 +918,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(JSON.stringify(survivorMessages)).not.toContain(respawn.respawnId);
     });
   });
+
   it("accepts and atomically consumes a Deathmatch REVIVE grant through an actual WebSocketPair client", async () => {
     const playerId = "phase18-real-do-revive-player";
     const requestId = "phase18-real-do-revive-request-001";
@@ -673,7 +1054,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         sql.exec("INSERT INTO level_tiles (depth,pos,terrain,passable,solid,pit,los_blocking) VALUES (?,?,?,?,?,?,?)",
           1, pos, "1", 1, 0, 0, 0);
       }
-      sql.exec("INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+      sql.exec("INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         playerId, session.sessionToken, 9, 0, 20, "RESPAWNING", 1);
       const pendingGrant = JSON.stringify({ respawnId, depth: 1, issuedAtSequence: 1, createdAt: Date.now() });
       const meta = [
@@ -789,7 +1170,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     const stub = env.MATCH_ROOM.get(roomId);
     const beforeHero = {
       hp: 5, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0,
       cooldown: 0,
@@ -865,13 +1246,14 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       instance.currentSequence = 0;
       instance.worldTime = 0;
       state.getWebSockets = () => [socket, survivorSocket];
+      expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold").toArray()).toHaveLength(0);
 
       sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         playerId, session.sessionToken, 9, 5, 20, "ALIVE", 1
       );
       sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         survivorId, "phase18-native-move-pvp-survivor-session", 40, 20, 20, "ALIVE", 1
       );
       sql.exec(
@@ -888,6 +1270,8 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         ["levelPublisherTerm", "1"],
         ["levelPublisherReadyTerm", "1"],
         ["heroState:" + playerId, JSON.stringify(beforeHero)],
+        ["nativeMutationPending:" + playerId, JSON.stringify({ playerId, requestId, actionType: "MOVE", depth: 1, createdAt: Date.now() })],
+        ["nativeRoomMutationPending", JSON.stringify({ playerId, requestId, actionType: "MOVE", depth: 1, createdAt: Date.now() })],
         ["heroState:" + survivorId, JSON.stringify({ ...beforeHero, hp: 20, pos: 40 })],
         ["levelSnapshot:1", JSON.stringify({ ...levelSnapshot, nativeWorldMutation: undefined,
           nativeMutationAction: undefined, nativeMutationRequestId: undefined,
@@ -927,6 +1311,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       ]);
       expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ?", requestId).toArray()).toHaveLength(1);
       expect(instance.currentSequence).toBe(2);
+      expect(sql.exec("SELECT value FROM room_meta WHERE key=?", "nativeRoomMutationPending").toArray()).toHaveLength(0);
       expect(instance.gameStatus).toBe("ENDED");
 
       const messages = sent.map((value) => JSON.parse(value));
@@ -941,6 +1326,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         && JSON.parse(message.payloadJson).some((event) => event.eventType === "MATCH_END"))).toBe(true);
     });
   });
+
   it("transfers publisher authority in real DO SQLite only after a persisted snapshot and closes pending combat", async () => {
     const oldPublisher = "phase9-real-handoff-old-publisher";
     const nextPublisher = "phase9-real-handoff-next-publisher";
@@ -952,7 +1338,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
     const heroState = {
       hp: 9, ht: 20, pos: 9, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       cooldown: 1,
       combatBundle: JSON.stringify({
@@ -1228,7 +1614,8 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       try { reconnectClient.socket.close(1000, "test complete"); } catch (_) {}
     }
   });
-  it("hands publisher authority to a replacement over real WebSocketPair clients and rejects stale former-publisher results after successor recovery", async () => {
+
+  it("hands publisher authority to a replacement and preserves cancelled Native request replay across Durable Object eviction", async () => {
     const roomName = "phase18b-real-websocket-publisher-handoff";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
     const baseUrl = "https://match.test/room/" + roomName + "/websocket";
@@ -1238,6 +1625,8 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       attacker: "phase18b-handoff-b-attacker"
     };
     const requestId = "phase18b-handoff-pending-mob-combat-001";
+    const nativeMutationRequestId = "phase21c1i-native-mutation-handoff";
+    const nativeMutationPayloadJson = JSON.stringify({ action: "INTERACT", data: { from: 12, targetPos: 13 } });
     const entityId = "phase18b-handoff-rat-entity-0001";
     const ratClass = "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat";
 
@@ -1315,10 +1704,11 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     connections.push(nextPublisher);
     const attacker = await connectPlayer(ids.attacker);
     connections.push(attacker);
+    let mutationOwnerConnection = attacker;
 
     const heroFor = (pos, actorId) => ({
       hp: 9, ht: 20, pos, shielding: 0, gold: 0, alchemyEnergy: 5,
-      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", quickslotsJson: "[]",
+      inventoryBundle: "native-inventory", inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
       notesBundle: "notes", questStateBundle: "quests", ankhCount: 0, blessedAnkhCount: 0,
       cooldown: 1,
       combatBundle: JSON.stringify({
@@ -1365,7 +1755,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         instance.gameMode = "COOP_DUNGEON";
         instance.gameStatus = "PLAYING";
         instance.currentDepth = 1;
-        instance.currentSequence = 0;
+        instance.currentSequence = 1;
         instance.worldTime = 0;
         instance.matchSeed = 123456;
 
@@ -1400,7 +1790,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         );
         const metadata = [
           ["roomLifecycleVersion", "1"], ["roomCreated", "1"], ["roomClosed", "0"],
-          ["roomLifecycleState", "PLAYING"], ["roomOwnerId", ids.attacker],
+          ["roomLifecycleState", "PLAYING"], ["gameStatus", "PLAYING"], ["roomOwnerId", ids.attacker],
           ["roomCapacity", "6"], ["gameMode", "COOP_DUNGEON"],
           ["levelPublisher", ids.oldPublisher], ["levelPublisherTerm", "4"],
           ["levelPublisherReadyTerm", "4"], ["worldTime", "0"], ["depth", "1"],
@@ -1423,15 +1813,338 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
             key, value
           );
         }
+        const nativeMutationLock = {
+          playerId: ids.attacker, requestId: nativeMutationRequestId,
+          actionType: "INTERACT", depth: 1, createdAt: Date.now()
+        };
+        for (const [key, value] of [
+          ["nativeMutationPending:" + ids.attacker, JSON.stringify(nativeMutationLock)],
+          ["nativeRoomMutationPending", JSON.stringify(nativeMutationLock)],
+          ["currentSequence", "1"], ["worldTime", "1"]
+        ]) {
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            key, value
+          );
+        }
+        const nativeMutationResult = {
+          status: "ACCEPTED", sequence: 1, eventType: "WORLD_ACTION_RESOLVED",
+          action: { playerId: ids.attacker, actionType: "INTERACT", from: 12, targetPos: 13 }, actionCost: 1
+        };
+        sql.exec(
+          "INSERT INTO processed_actions (request_id,player_id,sequence,result_json,request_fingerprint) VALUES (?,?,?,?,?)",
+          nativeMutationRequestId, ids.attacker, 1, JSON.stringify(nativeMutationResult), nativeMutationPayloadJson
+        );
+        sql.exec(
+          "INSERT INTO events (sequence,sender_id,event_type,payload) VALUES (?,?,?,?)",
+          1, ids.attacker, "WORLD_ACTION_RESOLVED", JSON.stringify(nativeMutationResult.action)
+        );
       });
 
+      const ownerDisconnectNotice = oldPublisher.inbox.waitFor(message =>
+        message.messageType === "ROOM_STATE" && JSON.parse(message.payloadJson).reason === "PLAYER_DISCONNECTED",
+        "non-publisher mutation owner disconnect notification");
+      attacker.socket.close(1000, "native mutation owner disconnected");
+      await ownerDisconnectNotice;
+      await runInDurableObject(stub, async (_instance, state) => {
+        const sql = state.storage.sql;
+        expect(sql.exec("SELECT connected FROM players WHERE player_id = ?", ids.attacker).toArray()[0].connected).toBe(0);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.attacker).toArray()).toHaveLength(1);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending").toArray()).toHaveLength(1);
+        expect(JSON.parse(sql.exec("SELECT result_json FROM processed_actions WHERE request_id = ?", nativeMutationRequestId).toArray()[0].result_json).status).toBe("ACCEPTED");
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray()[0].value)
+          .toBe(ids.oldPublisher);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value).toBe("4");
+      });
+      const ownerReconnected = await connectPlayer(ids.attacker, attacker.session.sessionToken);
+      connections.push(ownerReconnected);
+      mutationOwnerConnection = ownerReconnected;// Keep concrete item/chest claim evidence so a failed receipt validation cannot silently
+      // release claims during an invalid publisher handoff.
+      await runInDurableObject(stub, async (_instance, state) => {
+        const sql = state.storage.sql;
+        sql.exec("DELETE FROM claimed_item_instances WHERE depth = ? AND branch = ? AND heap_id = ? AND item_id = ?",
+          1, 0, "phase21c1k-receipt-guard-heap", "phase21c1k-receipt-guard-item");
+        sql.exec(
+          "INSERT INTO claimed_item_instances (depth,branch,heap_id,item_id,claimed_by,request_id) VALUES (?,?,?,?,?,?)",
+          1, 0, "phase21c1k-receipt-guard-heap", "phase21c1k-receipt-guard-item", ids.attacker, nativeMutationRequestId
+        );
+        sql.exec("DELETE FROM claimed_chest_instances WHERE depth = ? AND heap_id = ?",
+          1, "phase21c1k-receipt-guard-chest");
+        sql.exec(
+          "INSERT INTO claimed_chest_instances (depth,heap_id,claimed_by,request_id) VALUES (?,?,?,?)",
+          1, "phase21c1k-receipt-guard-chest", ids.attacker, nativeMutationRequestId
+        );
+      });
+
+      const acceptedReceipt = {
+        status: "ACCEPTED", sequence: 1, eventType: "WORLD_ACTION_RESOLVED",
+        action: { playerId: ids.attacker, actionType: "INTERACT", from: 12, targetPos: 13 },
+        actionCost: 1
+      };
+      const restoreAcceptedReceipt = sql => sql.exec(
+        "INSERT INTO processed_actions (request_id,player_id,sequence,result_json,request_fingerprint) VALUES (?,?,?,?,?) " +
+        "ON CONFLICT(request_id) DO UPDATE SET player_id=excluded.player_id,sequence=excluded.sequence," +
+        "result_json=excluded.result_json,request_fingerprint=excluded.request_fingerprint",
+        nativeMutationRequestId, ids.attacker, 1, JSON.stringify(acceptedReceipt), nativeMutationPayloadJson
+      );
+      const receiptCorruptionCases = [
+        {
+          name: "missing processed_actions row",
+          corrupt: sql => sql.exec("DELETE FROM processed_actions WHERE request_id = ?", nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        },
+        {
+          name: "wrong receipt player",
+          corrupt: sql => sql.exec("UPDATE processed_actions SET player_id = ? WHERE request_id = ?", ids.nextPublisher, nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        },
+        {
+          name: "wrong receipt sequence",
+          corrupt: sql => sql.exec("UPDATE processed_actions SET sequence = ? WHERE request_id = ?", 99, nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        },
+        {
+          name: "wrong receipt event type",
+          corrupt: sql => sql.exec("UPDATE processed_actions SET result_json = ? WHERE request_id = ?",
+            JSON.stringify({ ...acceptedReceipt, eventType: "ITEM_PICKUP_INTENT_ACCEPTED" }), nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        },
+        {
+          name: "wrong event sender",
+          corrupt: sql => sql.exec("UPDATE events SET sender_id = ? WHERE sequence = ?", ids.nextPublisher, 1),
+          restore: sql => sql.exec("UPDATE events SET sender_id = ? WHERE sequence = ?", ids.attacker, 1)
+        },
+        {
+          name: "wrong event type",
+          corrupt: sql => sql.exec("UPDATE events SET event_type = ? WHERE sequence = ?", "UNEXPECTED_EVENT", 1),
+          restore: sql => sql.exec("UPDATE events SET event_type = ? WHERE sequence = ?", "WORLD_ACTION_RESOLVED", 1)
+        },
+        {
+          name: "non-ACCEPTED receipt status",
+          corrupt: sql => sql.exec("UPDATE processed_actions SET result_json = ? WHERE request_id = ?",
+            JSON.stringify({ ...acceptedReceipt, status: "CANCELLED" }), nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        },
+        {
+          name: "malformed receipt JSON",
+          corrupt: sql => sql.exec("UPDATE processed_actions SET result_json = ? WHERE request_id = ?",
+            "{not-valid-json", nativeMutationRequestId),
+          restore: restoreAcceptedReceipt
+        }
+      ];
+
+      for (const corruption of receiptCorruptionCases) {
+        const nextMessageStart = nextPublisher.inbox.messages.length;
+        const ownerMessageStart = mutationOwnerConnection.inbox.messages.length;
+        await runInDurableObject(stub, async (instance, state) => {
+          const sql = state.storage.sql;
+          corruption.corrupt(sql);
+          const beforeFailure = {
+            receipt: sql.exec(
+              "SELECT player_id,sequence,result_json,request_fingerprint FROM processed_actions WHERE request_id = ?",
+              nativeMutationRequestId
+            ).toArray(),
+            events: sql.exec("SELECT sequence,sender_id,event_type,payload FROM events ORDER BY sequence").toArray(),
+            itemClaims: sql.exec(
+              "SELECT depth,branch,heap_id,item_id,claimed_by,request_id FROM claimed_item_instances WHERE request_id = ?",
+              nativeMutationRequestId
+            ).toArray(),
+            chestClaims: sql.exec(
+              "SELECT depth,heap_id,claimed_by,request_id FROM claimed_chest_instances WHERE request_id = ?",
+              nativeMutationRequestId
+            ).toArray(),
+            nativeOwnerLock: sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.attacker).toArray(),
+            nativeRoomLock: sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending").toArray(),
+            legacyPublisherLock: sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.oldPublisher).toArray()
+          };
+
+          const activePublisher = sql.exec(
+            "SELECT session_token FROM players WHERE player_id = ?", ids.oldPublisher
+          ).toArray()[0];
+          const closeSocket = {
+            deserializeAttachment: () => ({
+              playerId: ids.oldPublisher, sessionToken: String(activePublisher.session_token)
+            })
+          };
+          const originalGetWebSockets = state.getWebSockets.bind(state);
+          state.getWebSockets = () => [nextPublisher.socket, mutationOwnerConnection.socket];
+          try {
+            await instance.webSocketClose(closeSocket, 1006,
+              "publisher receipt integrity test: " + corruption.name, false);
+          } finally {
+            state.getWebSockets = originalGetWebSockets;
+          }
+
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray()[0].value)
+            .toBe(ids.oldPublisher);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value).toBe("4");
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherReadyTerm").toArray())
+            .toHaveLength(0);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value)
+            .toBe("SUSPENDED");
+          const integrityHold = JSON.parse(sql.exec(
+            "SELECT value FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold"
+          ).toArray()[0].value);
+          expect(integrityHold).toMatchObject({
+            schemaVersion: 1,
+            reason: "NATIVE_MUTATION_RESERVATION_RECEIPT_MISMATCH",
+            publisherId: ids.oldPublisher,
+            publisherTerm: 4,
+            mutationOwnerId: ids.attacker,
+            requestId: nativeMutationRequestId,
+            actionType: "INTERACT",
+            depth: 1
+          });
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomOwnerId").toArray()[0].value)
+            .toBe(ids.attacker);
+          expect(sql.exec("SELECT connected,ready FROM players WHERE player_id = ?", ids.oldPublisher).toArray()[0])
+            .toMatchObject({ connected: 0, ready: 0 });
+          expect(sql.exec("SELECT connected FROM players WHERE player_id = ?", ids.nextPublisher).toArray()[0].connected).toBe(1);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.attacker).toArray()[0].value)
+            .toBe(beforeFailure.nativeOwnerLock[0].value);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending").toArray()[0].value)
+            .toBe(beforeFailure.nativeRoomLock[0].value);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.oldPublisher).toArray())
+            .toEqual(beforeFailure.legacyPublisherLock);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingCombat:" + requestId).toArray()).toHaveLength(1);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingCombatAttacker:" + ids.attacker).toArray()).toHaveLength(1);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "pendingCombatTarget:MOB:" + entityId).toArray()).toHaveLength(1);
+          expect(sql.exec(
+            "SELECT player_id,sequence,result_json,request_fingerprint FROM processed_actions WHERE request_id = ?",
+            nativeMutationRequestId
+          ).toArray()).toEqual(beforeFailure.receipt);
+          expect(sql.exec("SELECT sequence,sender_id,event_type,payload FROM events ORDER BY sequence").toArray())
+            .toEqual(beforeFailure.events);
+          expect(sql.exec(
+            "SELECT depth,branch,heap_id,item_id,claimed_by,request_id FROM claimed_item_instances WHERE request_id = ?",
+            nativeMutationRequestId
+          ).toArray()).toEqual(beforeFailure.itemClaims);
+          expect(sql.exec(
+            "SELECT depth,heap_id,claimed_by,request_id FROM claimed_chest_instances WHERE request_id = ?",
+            nativeMutationRequestId
+          ).toArray()).toEqual(beforeFailure.chestClaims);
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "currentSequence").toArray()[0].value).toBe("1");
+          expect(instance.currentSequence).toBe(1);
+          expect(sql.exec("SELECT hp FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()[0].hp).toBe(20);
+        });
+
+        await new Promise(resolve => setTimeout(resolve, 0));
+        const nextMessages = nextPublisher.inbox.messages.slice(nextMessageStart);
+        expect(nextMessages.some(message => message.messageType === "SNAPSHOT")).toBe(false);
+        expect(nextMessages.some(message => message.messageType === "LEVEL_PUBLISHER_CHANGED")).toBe(false);
+        expect(nextMessages.some(message => message.messageType === "ROOM_STATE"
+          && ["PUBLISHER_RECOVERY_REQUIRED", "PUBLISHER_UNAVAILABLE"].includes(JSON.parse(message.payloadJson).reason))).toBe(false);
+        const ownerMessages = mutationOwnerConnection.inbox.messages.slice(ownerMessageStart);
+        expect(ownerMessages.some(message => message.messageType === "ERROR" && message.requestId === nativeMutationRequestId)).toBe(false);
+
+        if (corruption.name === "missing processed_actions row") {
+          const heldActionId = "phase21c1l-held-action-after-receipt-corruption";
+          const heldLevelDataId = "phase21c1l-held-level-data-after-receipt-corruption";
+          const heldRebaseId = "phase21c1l-held-rebase-after-do-eviction";
+          nextPublisher.socket.send(JSON.stringify({
+            protocolVersion: "1.0.0", messageType: "ACTION", requestId: heldActionId,
+            payloadJson: JSON.stringify({ action: "WAIT", data: {} })
+          }));
+          const heldActionError = await nextPublisher.inbox.waitFor(message =>
+            message.messageType === "ERROR" && message.requestId === heldActionId,
+          "ACTION denial while publisher handoff integrity hold is active");
+          expect(JSON.parse(heldActionError.payloadJson).error).toBe("PUBLISHER_HANDOFF_INTEGRITY_HOLD");
+
+          mutationOwnerConnection.socket.send(JSON.stringify({
+            protocolVersion: "1.0.0", messageType: "LEVEL_DATA", requestId: heldLevelDataId,
+            payloadJson: JSON.stringify({
+              nativeWorldMutation: true, nativeMutationAction: "INTERACT",
+              nativeMutationRequestId, depth: 1
+            })
+          }));
+          const heldLevelDataError = await mutationOwnerConnection.inbox.waitFor(message =>
+            message.messageType === "ERROR" && message.requestId === heldLevelDataId,
+          "Native post-state denial while publisher handoff integrity hold is active");
+          expect(JSON.parse(heldLevelDataError.payloadJson).error).toBe("PUBLISHER_HANDOFF_INTEGRITY_HOLD");
+
+          // Remove only the publisher pointer in the test fixture. The durable integrity marker
+          // must independently block auto-promotion when the DO is reconstructed.
+          await runInDurableObject(stub, async (_instance, state) => {
+            state.storage.sql.exec("DELETE FROM room_meta WHERE key = ?", "levelPublisher");
+          });
+          await evictDurableObject(stub);
+          const originalPublisherSocket = oldPublisher.socket;
+          const heldReconnect = await connectPlayer(ids.oldPublisher, oldPublisher.session.sessionToken);
+          originalPublisherSocket.close(1000, "publisher session rotated after integrity-hold reconnect");
+          oldPublisher.socket = heldReconnect.socket;
+          oldPublisher.session = heldReconnect.session;
+          oldPublisher.inbox = heldReconnect.inbox;
+
+          oldPublisher.socket.send(JSON.stringify({
+            protocolVersion: "1.0.0", messageType: "LEVEL_DATA", requestId: heldRebaseId,
+            payloadJson: JSON.stringify({ publisherRebase: true, publisherRebaseTerm: 4, depth: 1 })
+          }));
+          const heldRebaseError = await oldPublisher.inbox.waitFor(message =>
+            message.messageType === "ERROR" && message.requestId === heldRebaseId,
+          "former publisher rebase denial after DO eviction");
+          expect(JSON.parse(heldRebaseError.payloadJson).error).toBe("PUBLISHER_HANDOFF_INTEGRITY_HOLD");
+
+          const heldReconnectActionId = "phase21c1l-held-reconnected-publisher-action";
+          oldPublisher.socket.send(JSON.stringify({
+            protocolVersion: "1.0.0", messageType: "ACTION", requestId: heldReconnectActionId,
+            payloadJson: JSON.stringify({ action: "WAIT", data: {} })
+          }));
+          const heldReconnectActionError = await oldPublisher.inbox.waitFor(message =>
+            message.messageType === "ERROR" && message.requestId === heldReconnectActionId,
+          "former publisher ACTION denial after DO eviction");
+          expect(JSON.parse(heldReconnectActionError.payloadJson).error).toBe("PUBLISHER_HANDOFF_INTEGRITY_HOLD");
+
+          await runInDurableObject(stub, async (_instance, state) => {
+            const sql = state.storage.sql;
+            const persistedHold = JSON.parse(sql.exec(
+              "SELECT value FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold"
+            ).toArray()[0].value);
+            expect(persistedHold).toMatchObject({
+              reason: "NATIVE_MUTATION_RESERVATION_RECEIPT_MISMATCH",
+              publisherId: ids.oldPublisher, publisherTerm: 4,
+              mutationOwnerId: ids.attacker, requestId: nativeMutationRequestId
+            });
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisher").toArray())
+              .toHaveLength(0);
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm").toArray()[0].value).toBe("4");
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "levelPublisherReadyTerm").toArray()).toHaveLength(0);
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value).toBe("SUSPENDED");
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending").toArray()).toHaveLength(1);
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeMutationPending:" + ids.attacker).toArray()).toHaveLength(1);
+            expect(sql.exec("SELECT sequence,sender_id,event_type FROM events ORDER BY sequence").toArray())
+              .toEqual([{ sequence: 1, sender_id: ids.attacker, event_type: "WORLD_ACTION_RESOLVED" }]);
+            expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "currentSequence").toArray()[0].value).toBe("1");
+          });
+        }
+
+        // Test-only fixture reset; there is intentionally no production/API unquarantine path.
+        await runInDurableObject(stub, async (_instance, state) => {
+          const sql = state.storage.sql;
+          sql.exec("DELETE FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold");
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "levelPublisher", ids.oldPublisher
+          );
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "levelPublisherReadyTerm", "4"
+          );
+          sql.exec(
+            "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            "roomLifecycleState", "PLAYING"
+          );
+          corruption.restore(sql);
+        });
+      }
       oldPublisher.socket.close(1000, "publisher disconnected");
-      const [replacementSnapshot, authorityChange, attackerError] = await Promise.all([
+      const [replacementSnapshot, authorityChange, attackerError, nativeMutationError] = await Promise.all([
         nextPublisher.inbox.waitFor(message => message.messageType === "SNAPSHOT", "replacement publisher snapshot"),
         nextPublisher.inbox.waitFor(message => message.messageType === "LEVEL_PUBLISHER_CHANGED"
           && JSON.parse(message.payloadJson).term === 5, "publisher term 5 notification"),
-        attacker.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === requestId,
-          "cancelled pending combat error")
+        mutationOwnerConnection.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === requestId,
+          "cancelled pending combat error"),
+        mutationOwnerConnection.inbox.waitFor(message => message.messageType === "ERROR" && message.requestId === nativeMutationRequestId,
+          "cancelled native mutation error")
       ]);
       expect(JSON.parse(replacementSnapshot.payloadJson).level.mobs[0]).toMatchObject({
         entityId, mobId: 7, hp: 20
@@ -1440,6 +2153,13 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         publisherId: ids.nextPublisher, term: 5, reason: "PUBLISHER_DISCONNECTED"
       });
       expect(JSON.parse(attackerError.payloadJson).error).toBe("NATIVE_COMBAT_AUTHORITY_CHANGED");
+      expect(JSON.parse(nativeMutationError.payloadJson).error).toBe("NATIVE_MUTATION_PUBLISHER_CHANGED");
+      const attackerMessages = mutationOwnerConnection.inbox.messages;
+      const attackerSnapshotIndex = attackerMessages.findIndex(message => message.messageType === "SNAPSHOT");
+      const nativeMutationErrorIndex = attackerMessages.findIndex(message =>
+        message.messageType === "ERROR" && message.requestId === nativeMutationRequestId);
+      expect(attackerSnapshotIndex).toBeGreaterThanOrEqual(0);
+      expect(nativeMutationErrorIndex).toBeGreaterThan(attackerSnapshotIndex);
       const nextMessages = nextPublisher.inbox.messages;
       expect(nextMessages.findIndex(message => message.messageType === "SNAPSHOT"))
         .toBeLessThan(nextMessages.findIndex(message => message.messageType === "LEVEL_PUBLISHER_CHANGED"));
@@ -1503,11 +2223,73 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
         expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "roomLifecycleState").toArray()[0].value).toBe("PLAYING");
         for (const key of [
           "pendingCombat:" + requestId, "pendingCombatAttacker:" + ids.attacker,
-          "pendingCombatTarget:MOB:" + entityId, "nativeMutationPending:" + ids.oldPublisher
+          "pendingCombatTarget:MOB:" + entityId, "nativeMutationPending:" + ids.oldPublisher,
+          "nativeMutationPending:" + ids.attacker, "nativeRoomMutationPending"
         ]) expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray()).toHaveLength(0);
         expect(sql.exec("SELECT hp FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()[0].hp).toBe(20);
-        expect(sql.exec("SELECT sequence FROM events").toArray()).toHaveLength(0);
-        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "currentSequence").toArray()[0].value).toBe("0");
+        const cancelledNativeAction = JSON.parse(sql.exec(
+          "SELECT result_json FROM processed_actions WHERE request_id = ?", nativeMutationRequestId
+        ).toArray()[0].result_json);
+        expect(cancelledNativeAction).toMatchObject({
+          status: "CANCELLED", sequence: 1, error: "NATIVE_MUTATION_PUBLISHER_CHANGED", actionType: "INTERACT"
+        });
+        expect(sql.exec("SELECT sequence,sender_id,event_type FROM events").toArray()).toEqual([
+          { sequence: 1, sender_id: ids.attacker, event_type: "WORLD_ACTION_RESOLVED" }
+        ]);
+        expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", "currentSequence").toArray()[0].value).toBe("1");
+      });
+
+      // A cancelled receipt remains authoritative after Durable Object reconstruction.
+      await evictDurableObject(stub);
+      const restoredOwner = await connectPlayer(ids.attacker, ownerReconnected.session.sessionToken);
+      connections.push(restoredOwner);
+      const conflictingNativePayloadJson = JSON.stringify({
+        action: "INTERACT", data: { from: 12, targetPos: 14 }
+      });
+      restoredOwner.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "ACTION", requestId: nativeMutationRequestId,
+        payloadJson: conflictingNativePayloadJson
+      }));
+      const conflictingReplay = await restoredOwner.inbox.waitFor(message =>
+        message.messageType === "ERROR" && message.requestId === nativeMutationRequestId
+          && JSON.parse(message.payloadJson).error === "REQUEST_ID_CONFLICT",
+        "conflicting native requestId after DO eviction");
+      expect(JSON.parse(conflictingReplay.payloadJson).error).toBe("REQUEST_ID_CONFLICT");
+
+      restoredOwner.socket.send(JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "ACTION", requestId: nativeMutationRequestId,
+        payloadJson: nativeMutationPayloadJson
+      }));
+      const cancelledReplay = await restoredOwner.inbox.waitFor(message =>
+        message.messageType === "ERROR" && message.requestId === nativeMutationRequestId
+          && JSON.parse(message.payloadJson).error === "NATIVE_MUTATION_PUBLISHER_CHANGED",
+        "durable cancelled native request replay after DO eviction");
+      expect(cancelledReplay).toMatchObject({ messageType: "ERROR", requestId: nativeMutationRequestId, sequence: 1 });
+      expect(JSON.parse(cancelledReplay.payloadJson).error).toBe("NATIVE_MUTATION_PUBLISHER_CHANGED");
+      expect(restoredOwner.inbox.messages.some(message =>
+        message.messageType === "ACTION_ACCEPTED" && message.requestId === nativeMutationRequestId)).toBe(false);
+
+      await runInDurableObject(stub, async (instance, state) => {
+        const sql = state.storage.sql;
+        expect(instance.currentSequence).toBe(1);
+        expect(sql.exec("SELECT request_id,player_id,sequence FROM processed_actions WHERE request_id = ?",
+          nativeMutationRequestId).toArray()).toEqual([{
+          request_id: nativeMutationRequestId, player_id: ids.attacker, sequence: 1
+        }]);
+        const durableCancelled = JSON.parse(sql.exec(
+          "SELECT result_json FROM processed_actions WHERE request_id = ?", nativeMutationRequestId
+        ).toArray()[0].result_json);
+        expect(durableCancelled).toMatchObject({
+          status: "CANCELLED", sequence: 1, error: "NATIVE_MUTATION_PUBLISHER_CHANGED", actionType: "INTERACT"
+        });
+        expect(sql.exec("SELECT request_id FROM processed_actions WHERE request_id = ? AND request_fingerprint = ?",
+          nativeMutationRequestId, nativeMutationPayloadJson).toArray()).toHaveLength(1);
+        expect(sql.exec("SELECT sequence,sender_id,event_type FROM events").toArray()).toEqual([
+          { sequence: 1, sender_id: ids.attacker, event_type: "WORLD_ACTION_RESOLVED" }
+        ]);
+        for (const key of ["nativeMutationPending:" + ids.attacker, "nativeRoomMutationPending"])
+          expect(sql.exec("SELECT value FROM room_meta WHERE key = ?", key).toArray()).toHaveLength(0);
+        expect(sql.exec("SELECT hp FROM mobs WHERE mob_id = ? AND depth = ?", 7, 1).toArray()[0].hp).toBe(20);
       });
     } finally {
       for (const connection of connections) {
@@ -1515,6 +2297,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       }
     }
   });
+
   it("revokes a disconnected publisher without electing or broadcasting from a missing native snapshot", async () => {
     const playerId = "phase12-missing-snapshot-publisher";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName("phase12-missing-publisher-snapshot"));
@@ -1764,7 +2547,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
           talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
         }),
         inventoryBundle: "native-inventory",
-        inventoryItemsJson: "[]", quickslotsJson: "[]",
+        inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
         notesBundle: "notes", questStateBundle: "quests",
         ankhCount: 0, blessedAnkhCount: 0, gold: 0, alchemyEnergy: 5,
         ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
@@ -1937,6 +2720,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       }
     }
   });
+
   it("serializes simultaneous lethal PvP authority results from four real WebSocketPair clients into one MATCH_END", async () => {
     const roomName = "phase18b-real-websocket-lethal-result-race";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));
@@ -2033,7 +2817,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
           talents_tier_1: {}, talents_tier_2: {}, talents_tier_3: {}, talents_tier_4: {}
         }),
         inventoryBundle: "native-inventory",
-        inventoryItemsJson: "[]", quickslotsJson: "[]",
+        inventoryItemsJson: "[]", nativeItemEconomyJson: "[]", quickslotsJson: "[]",
         notesBundle: "notes", questStateBundle: "quests",
         ironKeyCount: 0, crystalKeyCount: 0, wornKeyCount: 0, goldenKeyCount: 0
       });
@@ -2321,6 +3105,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       }
     }
   });
+
   it("binds a reconnect socket to the authenticated token owner and rejects identity takeover", async () => {
     const roomId = env.MATCH_ROOM.idFromName("phase12a-session-token-owner-binding");
     const stub = env.MATCH_ROOM.get(roomId);
@@ -2678,6 +3463,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     await expect(runInDurableObject(stub, async () => undefined))
       .rejects.toThrow("ROOM_RECOVERY_MISSING_GAME_MODE");
   });
+
   it("refuses to regenerate a missing level while non-default room_meta state remains", async () => {
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName("phase12b-orphaned-room-meta-state-fail-closed"));
     await runInDurableObject(stub, async (_instance, state) => {
@@ -2702,12 +3488,13 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     await expect(runInDurableObject(stub, async () => undefined))
       .rejects.toThrow("ROOM_RECOVERY_INCOMPLETE");
   });
+
   it("fails closed instead of regenerating a missing level when durable player data remains", async () => {
     const roomId = env.MATCH_ROOM.idFromName("phase12b-missing-level-fail-closed");
     const stub = env.MATCH_ROOM.get(roomId);
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec(
-        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         "phase12b-orphaned-player-001", "phase12b-orphaned-session-001", 17, 12, 20, "ALIVE", 0
       );
       state.storage.sql.exec(
@@ -2763,6 +3550,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       ).toArray()[0].value).toBe("PLAYING");
     });
   });
+
   it("derives legacy ended-room status from MATCH_END before compacting the old event log", async () => {
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName("phase12b-legacy-match-end-recovery"));
     await runInDurableObject(stub, async (_instance, state) => {
@@ -2830,7 +3618,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
     await runInDurableObject(stub, async (instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DELETE FROM mobs WHERE depth = ?", 1);
-      sql.exec("INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?)",
+      sql.exec("INSERT INTO players (player_id,session_token,pos,hp,ht,state,connected) VALUES (?,?,?,?,?,?,?) ON CONFLICT(player_id) DO UPDATE SET session_token=excluded.session_token,pos=excluded.pos,hp=excluded.hp,ht=excluded.ht,state=excluded.state,connected=excluded.connected",
         playerId, sessionToken, 9, 9, 20, "ALIVE", 1);
       for (const [key, value] of [
         ["levelPublisher", playerId], ["levelPublisherTerm", "1"],
@@ -3283,6 +4071,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       )).toBe(true);
     });
   });
+
   it("persists Co-op Ankh revival eligibility and exactly one terminal match event across eviction", async () => {
     const firstPlayer = "phase17b-do-dead-ankh";
     const secondPlayer = "phase17b-do-spectator";
@@ -3640,6 +4429,7 @@ describe("MatchRoom real Durable Object SQLite lifecycle", () => {
       expect(memberCount()).toBe(6);
     });
   });
+
   it("creates versioned Survival rooms and keeps legacy rooms fail-closed with safe exit", async () => {
     const roomName = "phase19b-survival-versioned-admission-and-legacy-exit";
     const stub = env.MATCH_ROOM.get(env.MATCH_ROOM.idFromName(roomName));

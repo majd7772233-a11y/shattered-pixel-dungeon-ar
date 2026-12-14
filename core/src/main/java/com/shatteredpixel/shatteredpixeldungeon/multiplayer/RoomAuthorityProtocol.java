@@ -15,6 +15,11 @@ public final class RoomAuthorityProtocol {
                 || type == MessageType.MATCH_START || type == MessageType.LEAVE;
     }
 
+    /** Narrow signed-frame allowlist; MOVE remains outside the room lifecycle handler. */
+    public static boolean isAuthenticatedClientFrameCommand(MessageType type) {
+        return isClientCommand(type) || type == MessageType.NATIVE_MOVE_REQUEST;
+    }
+
     public static boolean requiresMembership(MessageType type) {
         return type == MessageType.HERO_SELECT || type == MessageType.READY
                 || type == MessageType.MATCH_START || type == MessageType.LEAVE;

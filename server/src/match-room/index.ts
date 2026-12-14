@@ -2,6 +2,7 @@ import type { Env, NetworkMessage, SessionData } from "../protocol/types";
 import { hasCompleteNativeLevelSnapshot } from "../validators/world-state";
 import { isValidNativeHeroStateJson } from "../validators/combat-state";
 import { MatchRoomMessages } from "./messages";
+import { isNativeMutationLockForRequest } from "../validators/inventory-claims";
 
 export class MatchRoom extends MatchRoomMessages {
   constructor(state: DurableObjectState, env: Env) {
@@ -106,6 +107,7 @@ export class MatchRoom extends MatchRoomMessages {
     let roomOwnerTransferred = false;
     let roomLifecycleChanged = false;
     const failedCombatRequests: Array<{ attackerId: string; requestId: string }> = [];
+    const failedNativeMutationRequests: Array<{ playerId: string; requestId: string }> = [];
     try {
       storage.transactionSync(() => {
         const currentOwner = this.sql.exec(
@@ -228,12 +230,110 @@ export class MatchRoom extends MatchRoomMessages {
           }
           this.clearPendingCombat(pending);
         }
+        const roomMutationLockRow = this.sql.exec("SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending").toArray()[0];
+        let roomMutationLock: any = null;
+        try { roomMutationLock = roomMutationLockRow && typeof roomMutationLockRow.value === "string"
+          ? JSON.parse(String(roomMutationLockRow.value)) : null; } catch (_) {}
+        const mutationOwnerId = String(roomMutationLock?.playerId || "");
+        const mutationRequestId = String(roomMutationLock?.requestId || "");
+        const mutationActionType = String(roomMutationLock?.actionType || "");
+        if (isNativeMutationLockForRequest(roomMutationLock, mutationOwnerId, mutationRequestId, mutationActionType)) {
+          // Abort the unresolved intent against the last committed snapshot. Only release a
+          // reservation whose exact accepted ACTION receipt and event are durable.
+          const acceptedRow = this.sql.exec(
+            "SELECT player_id,sequence,result_json FROM processed_actions WHERE request_id = ?",
+            mutationRequestId
+          ).toArray()[0];
+          let acceptedResult: any = null;
+          try { acceptedResult = acceptedRow ? JSON.parse(String(acceptedRow.result_json)) : null; } catch (_) {}
+          const expectedEventType = mutationActionType === "MOVE" ? "MOVE_INTENT_ACCEPTED"
+            : mutationActionType === "PICKUP" ? "ITEM_PICKUP_INTENT_ACCEPTED" : "WORLD_ACTION_RESOLVED";
+          const acceptedEvent = acceptedRow ? this.sql.exec(
+            "SELECT sender_id,event_type FROM events WHERE sequence = ?", Number(acceptedRow.sequence)
+          ).toArray()[0] : null;
+          if (!acceptedRow || String(acceptedRow.player_id) !== mutationOwnerId || !acceptedResult
+              || acceptedResult.status !== "ACCEPTED" || acceptedResult.eventType !== expectedEventType
+              || Number(acceptedResult.sequence) !== Number(acceptedRow.sequence) || !acceptedEvent
+              || String(acceptedEvent.sender_id) !== mutationOwnerId
+              || String(acceptedEvent.event_type) !== expectedEventType) {
+            throw new Error("NATIVE_MUTATION_RESERVATION_RECEIPT_MISMATCH");
+          }
+          const ownerMutationKey = "nativeMutationPending:" + mutationOwnerId;
+          const ownerMutationRow = this.sql.exec("SELECT value FROM room_meta WHERE key = ?", ownerMutationKey).toArray()[0];
+          if (isNativeMutationLockForRequest(ownerMutationRow?.value, mutationOwnerId, mutationRequestId, mutationActionType)) {
+            this.sql.exec("DELETE FROM room_meta WHERE key = ?", ownerMutationKey);
+          }
+          this.sql.exec("DELETE FROM claimed_item_instances WHERE claimed_by = ? AND request_id = ?", mutationOwnerId, mutationRequestId);
+          this.sql.exec("DELETE FROM claimed_chest_instances WHERE claimed_by = ? AND request_id = ?", mutationOwnerId, mutationRequestId);
+          const cancelledResult = {
+            status: "CANCELLED", sequence: Number(acceptedRow.sequence),
+            error: "NATIVE_MUTATION_PUBLISHER_CHANGED", actionType: mutationActionType,
+            action: acceptedResult.action, actionCost: acceptedResult.actionCost
+          };
+          this.sql.exec("UPDATE processed_actions SET result_json = ? WHERE request_id = ? AND player_id = ?",
+            JSON.stringify(cancelledResult), mutationRequestId, mutationOwnerId);
+          failedNativeMutationRequests.push({ playerId: mutationOwnerId, requestId: mutationRequestId });
+          this.sql.exec("DELETE FROM room_meta WHERE key = ?", "nativeRoomMutationPending");
+        }
+        // Also clean any legacy/orphaned reservation owned by the disconnected publisher.
         this.sql.exec("DELETE FROM room_meta WHERE key = ?", "nativeMutationPending:" + session.playerId);
         handoffCommitted = true;
       });
-    } catch (_) {
-      // Failed SQL transactions leave the former publisher key untouched; every other player
-      // remains unable to publish, so the room fails closed instead of splitting authority.
+    } catch (error) {
+      // The handoff transaction is already rolled back. Persist a separate integrity hold so a
+      // reconnect cannot make the former publisher READY under the old generation. Never clear
+      // the reservation, rewrite its receipt, or elect a successor from an untrusted journal.
+      if (error instanceof Error && error.message === "NATIVE_MUTATION_RESERVATION_RECEIPT_MISMATCH") {
+        let integrityHoldPersisted = false;
+        try {
+          storage.transactionSync(() => {
+            const owner = this.sql.exec(
+              "SELECT value FROM room_meta WHERE key = ?", "levelPublisher"
+            ).toArray()[0];
+            const reservation = this.sql.exec(
+              "SELECT value FROM room_meta WHERE key = ?", "nativeRoomMutationPending"
+            ).toArray()[0];
+            if (String(owner?.value || "") !== session.playerId || !reservation) return;
+            let pending: any = null;
+            try { pending = typeof reservation.value === "string" ? JSON.parse(String(reservation.value)) : null; } catch (_) {}
+            const termRow = this.sql.exec(
+              "SELECT value FROM room_meta WHERE key = ?", "levelPublisherTerm"
+            ).toArray()[0];
+            const hold = {
+              schemaVersion: 1,
+              reason: "NATIVE_MUTATION_RESERVATION_RECEIPT_MISMATCH",
+              publisherId: session.playerId,
+              publisherTerm: Number(termRow?.value),
+              mutationOwnerId: String(pending?.playerId || ""),
+              requestId: String(pending?.requestId || ""),
+              actionType: String(pending?.actionType || ""),
+              depth: Number(pending?.depth),
+              recordedAt: Date.now()
+            };
+            this.sql.exec(
+              "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              "publisherHandoffIntegrityHold", JSON.stringify(hold)
+            );
+            this.sql.exec("DELETE FROM room_meta WHERE key = ?", "levelPublisherReadyTerm");
+            if (this.isRoomLifecycleEnabled()
+                && (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL")
+                && this.gameStatus === "PLAYING") {
+              this.sql.exec(
+                "INSERT INTO room_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                "roomLifecycleState", "SUSPENDED"
+              );
+            }
+          });
+          integrityHoldPersisted = true;
+        } catch (_) {
+          // The reservation still fences ACTION/LEVEL_DATA. The post-state receipt validator
+          // independently rejects mismatches without deleting that reservation.
+        }
+        if (integrityHoldPersisted) {
+          try { this.broadcastRoomState("PUBLISHER_HANDOFF_INTEGRITY_HOLD"); } catch (_) {}
+        }
+      }
+      // Failed SQL transactions leave the former publisher key and mutation evidence intact.
       return;
     }
 
@@ -258,6 +358,19 @@ export class MatchRoom extends MatchRoomMessages {
     // This full snapshot is generated from committed server rows/bundles. Authority is announced
     // only after snapshot delivery has been attempted.
     if (preservedSnapshotAvailable) this.broadcastCurrentSnapshot(null);
+    for (const failed of failedNativeMutationRequests) {
+      const errorMessage = JSON.stringify({
+        protocolVersion: "1.0.0", messageType: "ERROR", requestId: failed.requestId,
+        sequence: this.currentSequence,
+        payloadJson: JSON.stringify({ error: "NATIVE_MUTATION_PUBLISHER_CHANGED" })
+      });
+      for (const peer of this.state.getWebSockets()) {
+        try {
+          const peerSession = peer.deserializeAttachment() as SessionData | null;
+          if (peerSession?.playerId === failed.playerId) peer.send(errorMessage);
+        } catch (_) {}
+      }
+    }
     this.broadcast(this.levelPublisherStateMessage(preservedSnapshotAvailable
       ? "PUBLISHER_DISCONNECTED" : "PUBLISHER_DISCONNECTED_SNAPSHOT_UNAVAILABLE"));
     if (roomLifecycleChanged) {
@@ -420,7 +533,7 @@ export class MatchRoom extends MatchRoomMessages {
         const canPromoteCoopRoomMember = lifecycleEnabled && (this.gameMode === "COOP_DUNGEON" || this.gameMode === "SURVIVAL")
           && this.isRoomMember(playerId)
           && (this.gameStatus === "PLAYING" || String(roomOwnerRow?.value || "") === playerId);
-        if (!publisherRow && (!lifecycleEnabled || canPromoteCoopRoomMember)) {
+        if (!publisherRow && !this.hasPublisherHandoffIntegrityHold() && (!lifecycleEnabled || canPromoteCoopRoomMember)) {
           const existingPlayer = this.sql.exec(
             "SELECT pos,hp,ht,state FROM players WHERE player_id = ?", playerId
           ).toArray()[0];

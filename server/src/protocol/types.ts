@@ -1,5 +1,11 @@
 export interface Env {
   MATCH_ROOM: DurableObjectNamespace;
+  /** Public ES256 JWKS used only by the private Integrity Hold operator plane. */
+  INTEGRITY_OPERATOR_JWKS?: string;
+  INTEGRITY_OPERATOR_ISSUER?: string;
+  INTEGRITY_OPERATOR_AUDIENCE?: string;
+  /** Shared Worker-to-Durable-Object MAC key; configure as a Cloudflare secret. */
+  INTEGRITY_INTERNAL_HMAC_KEY?: string;
 }
 
 export interface NetworkMessage {

@@ -7,13 +7,16 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Host-side LAN adapter that binds each socket connection to one authenticated authority Session.
  *
  * LANTransport invokes PeerListener callbacks on worker threads. This adapter serializes all
  * authority lifecycle and command operations through GameThreadDispatcher before touching
- * LocalRoomAuthority.handle() or disconnect(). It rejects all non-authentication frames before
+ * LocalRoomAuthority.handle() or disconnectAsync(). Disconnect effects can complete later, after
+ * an in-flight Native Actor transaction has rolled back and released its room-wide lease. It
+ * rejects all non-authentication frames before
  * a Session exists, and rejects all raw gameplay frames after authentication.
  *
  * Authority deliveries are routed on the game thread by the authority-assigned recipient ID.
@@ -33,8 +36,36 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
     }
 
     public interface EventHandler {
+        /** Completion is published on the game/render thread after the Native mailbox finalizer. */
+        interface NativeMoveRequestCompletion {
+            void onCompleted(LocalRoomAuthority.Result result);
+        }
+
         void onPeerAuthenticated(String connectionId, String transportPlayerId,
                                  LocalRoomAuthority.Session session);
+        /**
+         * Called on the game/render thread after a signed Native MOVE has passed room admission.
+         * Returning true transfers lease ownership to the handler, which must release it only
+         * from the Actor transaction final Render finalizer. False leaves release to this adapter.
+         */
+        default boolean onNativeMoveRequest(String connectionId, String transportPlayerId,
+                                             LocalRoomAuthority.Session session, NetworkMessage request,
+                                             LocalRoomAuthority.NativeMoveAdmission admission) {
+            return false;
+        }
+        /**
+         * Async form used by production execution. Returning true transfers lease ownership to the
+         * handler. Completion must be invoked once, from its final Render finalizer, after the room
+         * result is finalized; the adapter posts publication so lease release/deferred disconnect
+         * processing completes first. The default preserves older handlers and remains fail-closed.
+         */
+        default boolean onNativeMoveRequest(String connectionId, String transportPlayerId,
+                                             LocalRoomAuthority.Session session, NetworkMessage request,
+                                             LocalRoomAuthority.NativeMoveAdmission admission,
+                                             NativeMoveRequestCompletion completion) {
+            return onNativeMoveRequest(connectionId, transportPlayerId, session, request, admission);
+        }
+
         void onAuthorityResult(String connectionId, String transportPlayerId,
                                LocalRoomAuthority.Session session, LocalRoomAuthority.Result result);
         void onPeerDisconnected(String connectionId, String transportPlayerId,
@@ -268,13 +299,27 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
             rejectPeer(connectionId, "LOCAL_ROOM_PEER_FRAME_AUTHENTICATION_FAILED");
             return;
         }
-        LocalRoomAuthority.Result result = authority.handle(state.session, command);
-        try {
-            eventHandler.onAuthorityResult(connectionId, state.transportPlayerId, state.session, result);
-        } catch (RuntimeException observerFailure) {
-            // Observability must not suppress committed, recipient-bound authority deliveries.
+        if (command.messageType == MessageType.NATIVE_MOVE_REQUEST) {
+            handleNativeMoveRequest(connectionId, state, command);
+            return;
         }
-        dispatchAuthorityDeliveries(result);
+
+        authority.handleAsync(state.session, command, task -> {
+            if (!dispatcher.post(task)) {
+                throw new IllegalStateException("LOCAL_ROOM_AUTHORITY_DISPATCH_FAILED");
+            }
+        }).whenComplete((result, failure) -> dispatch(connectionId, () -> {
+            if (failure != null || result == null) {
+                rejectPeer(connectionId, "LOCAL_ROOM_AUTHORITY_ASYNC_FAILURE");
+                return;
+            }
+            try {
+                eventHandler.onAuthorityResult(connectionId, state.transportPlayerId, state.session, result);
+            } catch (RuntimeException observerFailure) {
+                // Observability must not suppress committed, recipient-bound authority deliveries.
+            }
+            dispatchAuthorityDeliveries(result);
+        }));
     }
 
 
@@ -288,6 +333,90 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
      * Entry point for LocalRoomAuthorityCommandPort.DeliveryHandler. Host-local commands and
      * peer-originated commands therefore use the same exact-recipient delivery path.
      */
+    private void handleNativeMoveRequest(String connectionId, PeerState state, NetworkMessage request) {
+        if (!dispatcher.isOnGameThread() || state == null || state.session == null) {
+            rejectPeer(connectionId, "NATIVE_MOVE_AUTHORITY_WRONG_THREAD_OR_SESSION");
+            return;
+        }
+        LocalRoomAuthority.Result replay = authority.replayProcessedNativeMoveRequest(state.session, request);
+        if (replay != null) {
+            publishNativeMoveResult(connectionId, state, replay);
+            return;
+        }
+        LocalRoomAuthority.NativeMoveAdmission admission =
+                authority.admitRemoteNativeMoveRequest(state.session, request);
+        if (admission == null || !admission.isAdmitted()) {
+            String reason = admission == null ? "NATIVE_MOVE_ADMISSION_UNAVAILABLE" : admission.getErrorCode();
+            publishNativeMoveResult(connectionId, state,
+                    authority.rejectNativeMoveRequest(state.session, request, reason));
+            return;
+        }
+
+        boolean leaseTransferred = false;
+        String rejection = "NATIVE_MOVE_EXECUTOR_NOT_CONNECTED";
+        final LocalRoomAuthority.Session admittedSession = state.session;
+        final AtomicBoolean completionPosted = new AtomicBoolean(false);
+        EventHandler.NativeMoveRequestCompletion completion = result -> {
+            if (!completionPosted.compareAndSet(false, true)) return;
+            boolean posted = false;
+            try {
+                // Always enqueue, even when called from Render: mailbox lease release and any
+                // deferred disconnect effects must finish before this recipient is revalidated.
+                posted = dispatcher.post(() -> {
+                    if (!dispatcher.isOnGameThread()) {
+                        connections.disconnectPeerConnectionId(connectionId);
+                        return;
+                    }
+                    if (closed || peersByConnection.get(connectionId) != state
+                            || state.session != admittedSession
+                            || !authority.isCurrentSession(admittedSession)) {
+                        return;
+                    }
+                    publishNativeMoveResult(connectionId, state, result);
+                });
+            } catch (RuntimeException unavailable) {
+                posted = false;
+            }
+            if (!posted) connections.disconnectPeerConnectionId(connectionId);
+        };
+        try {
+            leaseTransferred = eventHandler.onNativeMoveRequest(
+                    connectionId, state.transportPlayerId, state.session, request, admission, completion);
+        } catch (RuntimeException handlerFailure) {
+            rejection = "NATIVE_MOVE_HANDLER_FAILED";
+        }
+        if (leaseTransferred) return;
+
+        LocalRoomAuthority.NativeMutationLease lease = admission.getLease();
+        if (lease.isQuarantined()) {
+            rejectPeer(connectionId, "NATIVE_MOVE_ROOM_LEASE_QUARANTINED");
+            return;
+        }
+        if (!lease.isReleased() && !lease.release()) {
+            rejectPeer(connectionId, "NATIVE_MOVE_ROOM_LEASE_RELEASE_FAILED");
+            return;
+        }
+        publishNativeMoveResult(connectionId, state,
+                authority.rejectNativeMoveRequest(state.session, request, rejection));
+    }
+
+    private void publishNativeMoveResult(String connectionId, PeerState state,
+                                         LocalRoomAuthority.Result result) {
+        if (!dispatcher.isOnGameThread()) {
+            rejectPeer(connectionId, "NATIVE_MOVE_RESULT_WRONG_THREAD");
+            return;
+        }
+        if (result == null) {
+            rejectPeer(connectionId, "NATIVE_MOVE_RESULT_UNAVAILABLE");
+            return;
+        }
+        try {
+            eventHandler.onAuthorityResult(connectionId, state.transportPlayerId, state.session, result);
+        } catch (RuntimeException observerFailure) {
+            // The recipient-bound ERROR still must be delivered even if observation fails.
+        }
+        dispatchAuthorityDeliveries(result);
+    }
     public void routeAuthorityDelivery(LocalRoomAuthority.Delivery delivery) {
         if (!dispatcher.isOnGameThread()) {
             throw new IllegalStateException("LOCAL_ROOM_DELIVERY_WRONG_THREAD");
@@ -295,6 +424,17 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
         List<String> failedConnections = new ArrayList<>();
         dispatchAuthorityDelivery(delivery, failedConnections);
         rejectFailedDeliveryPeers(failedConnections);
+    }
+
+    /** Routes a committed local-host result through the same exact-recipient authenticated fanout. */
+    public void routeAuthorityResult(LocalRoomAuthority.Result result) {
+        if (!dispatcher.isOnGameThread()) {
+            throw new IllegalStateException("LOCAL_ROOM_RESULT_WRONG_THREAD");
+        }
+        if (result == null) {
+            throw new IllegalArgumentException("LOCAL_ROOM_RESULT_REQUIRED");
+        }
+        dispatchAuthorityDeliveries(result);
     }
 
     private void dispatchAuthorityDeliveries(LocalRoomAuthority.Result result) {
@@ -383,21 +523,25 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
             eventHandler.onPeerDisconnected(connectionId, state.transportPlayerId, null, null);
             return;
         }
-        LocalRoomAuthority.Result result = authority.disconnect(state.session);
-        dispatchAuthorityDeliveries(result);
-        eventHandler.onPeerDisconnected(connectionId, state.transportPlayerId, state.session, result);
+        completePeerDisconnect(connectionId, state);
     }
 
+    private void completePeerDisconnect(String connectionId, PeerState state) {
+        authority.disconnectAsync(state.session).whenComplete((result, failure) ->
+                dispatch(connectionId, () -> {
+                    LocalRoomAuthority.Result completed = failure == null ? result : null;
+                    if (completed != null) dispatchAuthorityDeliveries(completed);
+                    eventHandler.onPeerDisconnected(
+                            connectionId, state.transportPlayerId, state.session, completed);
+                }));
+    }
     private void rejectPeer(String connectionId, String reason) {
         PeerState state = peersByConnection.remove(connectionId);
         if (state != null) {
             if (state.session == null) {
                 authority.cancelPeerAuthentication(state.challenge);
             } else {
-                LocalRoomAuthority.Result result = authority.disconnect(state.session);
-                dispatchAuthorityDeliveries(result);
-                eventHandler.onPeerDisconnected(
-                        connectionId, state.transportPlayerId, state.session, result);
+                completePeerDisconnect(connectionId, state);
             }
             notifyRejected(connectionId, state.transportPlayerId, reason);
         } else {

@@ -149,7 +149,14 @@ export class MatchRoomBase {
     return Number.isSafeInteger(term) && term >= 0 ? term : -1;
   }
 
+  protected hasPublisherHandoffIntegrityHold(): boolean {
+    return this.sql.exec(
+      "SELECT value FROM room_meta WHERE key = ?", "publisherHandoffIntegrityHold"
+    ).toArray().length > 0;
+  }
+
   protected isLevelPublisherReady(): boolean {
+    if (this.hasPublisherHandoffIntegrityHold()) return false;
     const owner = this.sql.exec(
       "SELECT value FROM room_meta WHERE key = 'levelPublisher'").toArray()[0];
     if (!owner || typeof owner.value !== "string" || !owner.value) return false;

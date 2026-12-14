@@ -28,3 +28,6 @@ shattered-pixel-dungeon-ar.zip
 
 # Deferred Android runtime smoke output
 android-network-lifecycle.log
+
+# Local Unlazy verification state
+.unlazy/

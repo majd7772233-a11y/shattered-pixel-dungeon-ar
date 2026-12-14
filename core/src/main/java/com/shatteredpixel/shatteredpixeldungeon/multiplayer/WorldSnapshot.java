@@ -1357,7 +1357,10 @@ public class WorldSnapshot {
                             Dungeon.hero.pos = pos;
                             if (snapshot.playerHp.containsKey(pId)) Dungeon.hero.HP = Math.max(0, snapshot.playerHp.get(pId));
                             if (snapshot.playerHt.containsKey(pId)) Dungeon.hero.HT = Math.max(1, snapshot.playerHt.get(pId));
-                            if (Dungeon.hero.sprite != null) Dungeon.hero.sprite.place(pos);
+                            if (Dungeon.hero.sprite != null
+                                    && !manager.shouldPreserveLocalLanNativeMoveTween(snapshot.sequence, pos)) {
+                                Dungeon.hero.sprite.place(pos);
+                            }
                         }
                         continue;
                     }

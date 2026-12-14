@@ -70,6 +70,28 @@ public class MultiplayerManagerLocalLanHostBootstrapTest {
     }
 
     @Test
+    public void nativeMoveCompletionProofRequiresTheExactOriginalActionAndDestination() {
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero hero =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero();
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move original =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(73);
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move replacement =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(73);
+        hero.curAction = original;
+        hero.pos = 73;
+
+        Assert.assertTrue(MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                hero, original, original, 73));
+        Assert.assertFalse(MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                hero, replacement, original, 73));
+        Assert.assertFalse(MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                hero, original, original, 72));
+        hero.pos = 72;
+        Assert.assertFalse(MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                hero, original, original, 73));
+    }
+
+    @Test
     public void lanHostPreparationResetsAnEarlierInternetModeToSupportedCoop() {
         manager.setGameMode(new PvPMode());
         Assert.assertEquals("PVP_ARENA", manager.getGameMode().getModeName());

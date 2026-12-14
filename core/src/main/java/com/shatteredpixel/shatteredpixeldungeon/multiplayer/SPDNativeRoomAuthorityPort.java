@@ -86,6 +86,13 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
     }
 
     @Override
+    public Long currentLevelSeed() {
+        if (!isOnGameThread() || Dungeon.level == null || Dungeon.depth < 1 || Dungeon.branch != 0) return null;
+        try { return Long.valueOf(Dungeon.seedCurDepth()); }
+        catch (RuntimeException unavailable) { return null; }
+    }
+
+    @Override
     public LocalRoomAuthority.WorldState currentWorld() {
         if (!isOnGameThread()) return null;
         try {
@@ -189,6 +196,41 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
     }
 
     @Override
+    public RemoteHero resolveAuthenticatedRemoteHero(String playerId) {
+        if (!isOnGameThread() || playerId == null || playerId.trim().isEmpty()) return null;
+        RemotePlayer remote = MultiplayerManager.getInstance().getRemotePlayer(playerId);
+        if (remote == null || !remote.nativeBootstrapVerified || !(remote.heroInstance instanceof RemoteHero)) return null;
+        RemoteHero actor = (RemoteHero) remote.heroInstance;
+        return isBoundToAuthenticatedActor(playerId, actor) ? actor : null;
+    }
+
+    @Override
+    public boolean isBoundToAuthenticatedActor(String playerId, RemoteHero actor) {
+        if (!isOnGameThread() || playerId == null || playerId.trim().isEmpty() || actor == null
+                || !actor.isAlive() || Actor.findById(actor.id()) != actor) return false;
+        RemotePlayer remote = MultiplayerManager.getInstance().getRemotePlayer(playerId);
+        return remote != null && playerId.equals(remote.playerId)
+                && remote.nativeBootstrapVerified && remote.heroInstance == actor;
+    }
+
+    @Override
+    public Hero resolveAuthenticatedLocalHero(String playerId) {
+        if (!isOnGameThread() || playerId == null || playerId.trim().isEmpty()) return null;
+        Hero actor = Dungeon.hero;
+        return isBoundToAuthenticatedLocalHero(playerId, actor) ? actor : null;
+    }
+
+    @Override
+    public boolean isBoundToAuthenticatedLocalHero(String playerId, Hero actor) {
+        if (!isOnGameThread() || playerId == null || playerId.trim().isEmpty()
+                || actor == null || !actor.isAlive() || Actor.findById(actor.id()) != actor) return false;
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        return manager.isLocalLanHost()
+                && playerId.equals(manager.getLocalPlayerId())
+                && Dungeon.hero == actor;
+    }
+
+    @Override
     public boolean canStartMatch(String gameMode, long seed, long sequence,
                                  List<LocalRoomAuthority.MemberView> roster) {
         RoomAuthorityRules.ModeRules rules = RoomAuthorityRules.forMode(gameMode);
@@ -223,12 +265,19 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
 
     @Override
     public NetworkMessage buildCurrentSnapshotMessage() {
+        return buildCurrentSnapshotMessageForSequence(-1L);
+    }
+
+    NetworkMessage buildCurrentSnapshotMessageForSequence(long requestedSequence) {
         if (!isOnGameThread()) return null;
         try {
             MultiplayerManager manager = MultiplayerManager.getInstance();
             LocalRoomAuthority.WorldState world = currentWorld();
             if (world == null || !world.completeSnapshot || world.depth < 1
                     || world.transitionPending || Dungeon.level == null) return null;
+            long snapshotSequence = requestedSequence < 0L ? world.sequence : requestedSequence;
+            if (snapshotSequence != world.sequence
+                    && (world.sequence >= MAX_SAFE_SEQUENCE || snapshotSequence != world.sequence + 1L)) return null;
             String levelJson = SPDLevelSnapshot.currentLevelJson();
             if (!isCompleteNativeLevelSnapshot(levelJson, Dungeon.depth, Dungeon.seedCurDepth())) return null;
 
@@ -263,7 +312,7 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
 
             GameMode mode = manager.getGameMode();
             if (mode == null || !supportsGameMode(mode.getModeName())) return null;
-            String payload = "{\"sequence\":" + world.sequence
+            String payload = "{\"sequence\":" + snapshotSequence
                     + ",\"depth\":" + world.depth
                     + ",\"seed\":" + world.seed
                     + ",\"gameMode\":" + json(mode.getModeName())
@@ -274,7 +323,7 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
                     || root.get("players") == null || !root.get("players").isArray()) return null;
             NetworkMessage snapshot = new NetworkMessage(MessageType.SNAPSHOT, payload);
             snapshot.senderId = "SERVER";
-            snapshot.sequence = world.sequence;
+            snapshot.sequence = snapshotSequence;
             snapshot.requestId = UUID.randomUUID().toString();
             return snapshot;
         } catch (RuntimeException unavailable) {
@@ -283,6 +332,113 @@ public final class SPDNativeRoomAuthorityPort implements LocalRoomAuthority.Nati
     }
 
     @Override
+    public NativeMoveTransaction.Commit commitMove(NativeMoveTransaction.Request request,
+                                                    NativeMoveStepMailboxTransaction.PreparedResult prepared) {
+        if (!isOnGameThread() || request == null || !request.isValid()
+                || prepared == null || !prepared.matches(request)) return null;
+        try {
+            LocalRoomAuthority.WorldState before = currentWorld();
+            Long floorSeed = currentLevelSeed();
+            if (before == null || floorSeed == null || !before.completeSnapshot
+                    || before.transitionPending || !before.publisherReady
+                    || before.seed != request.expectedSeed || before.sequence != request.expectedSequence
+                    || before.depth != request.expectedDepth || before.branch != request.expectedBranch
+                    || floorSeed.longValue() != request.expectedLevelSeed
+                    || !request.expectedPublisherId.equals(before.publisherPlayerId)
+                    || before.publisherTerm != request.expectedPublisherTerm
+                    || before.sequence >= MAX_SAFE_SEQUENCE) return null;
+
+            MultiplayerManager manager = MultiplayerManager.getInstance();
+            Hero actor;
+            if (manager.isLocalLanHost() && request.playerId.equals(manager.getLocalPlayerId())) {
+                actor = resolveAuthenticatedLocalHero(request.playerId);
+                if (actor == null || actor instanceof RemoteHero || actor != Dungeon.hero
+                        || !isBoundToAuthenticatedLocalHero(request.playerId, actor)) return null;
+            } else {
+                if (request.playerId.equals(manager.getLocalPlayerId())) return null;
+                RemoteHero remoteActor = resolveAuthenticatedRemoteHero(request.playerId);
+                if (remoteActor == null || !isBoundToAuthenticatedActor(request.playerId, remoteActor)) return null;
+                actor = remoteActor;
+            }
+            if (actor.pos != request.targetPosition
+                    || prepared.source() != request.fromPosition
+                    || prepared.target() != request.targetPosition) return null;
+
+            long committedSequence = before.sequence + 1L;
+            LocalRoomAuthority.WorldState after = new LocalRoomAuthority.WorldState(
+                    before.seed, committedSequence, before.depth, before.branch,
+                    true, before.publisherPlayerId, before.publisherTerm, true, false);
+
+            String action = "{\"playerId\":" + json(request.playerId)
+                    + ",\"fromPos\":" + request.fromPosition
+                    + ",\"pos\":" + request.targetPosition + "}";
+            NetworkMessage accepted = new NetworkMessage(MessageType.ACTION_ACCEPTED,
+                    "{\"status\":\"ACCEPTED\",\"sequence\":" + committedSequence
+                            + ",\"eventType\":\"PLAYER_MOVED\",\"action\":" + action + "}");
+            accepted.senderId = "SERVER";
+            accepted.requestId = request.requestId;
+            accepted.sequence = committedSequence;
+
+            NetworkMessage eventBatch = new NetworkMessage(MessageType.EVENT_BATCH,
+                    "[{\"sequence\":" + committedSequence
+                            + ",\"eventType\":\"PLAYER_MOVED\",\"depth\":" + request.expectedDepth
+                            + ",\"action\":" + action + "}]");
+            eventBatch.senderId = "SERVER";
+            eventBatch.sequence = committedSequence;
+
+            NetworkMessage snapshot = buildCurrentSnapshotMessageForSequence(committedSequence);
+            NativeMoveTransaction.Commit commit = new NativeMoveTransaction.Commit(
+                    after, accepted, eventBatch, snapshot);
+            return commit.isValidFor(request) ? commit : null;
+        } catch (RuntimeException unavailableOrInvalid) {
+            return null;
+        }
+    }
+    @Override
+    public boolean commitLocalNativeMoveSequence(long expectedSequence, long committedSequence) {
+        if (!isOnGameThread() || expectedSequence < 0L
+                || expectedSequence >= MAX_SAFE_SEQUENCE
+                || committedSequence != expectedSequence + 1L
+                || committedSequence > MAX_SAFE_SEQUENCE) return false;
+
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        LocalRoomAuthority.WorldState before = currentWorld();
+        if (before == null || !before.completeSnapshot || before.transitionPending
+                || before.sequence != expectedSequence
+                || manager.getLastSequence() != expectedSequence) return false;
+
+        // Capture AFTER Actor.commit(): if sequence advancement fails, the rollback checkpoint
+        // retains the authoritative moved RemoteHero and restores the previous sequence image.
+        WorldSnapshot postMoveBaseline = WorldSnapshot.captureLocalRollbackBaseline();
+        if (postMoveBaseline == null || postMoveBaseline.sequence != expectedSequence) return false;
+        if (!WorldSnapshot.markCurrentWorldApplied(committedSequence)) return false;
+
+        if (!manager.commitAppliedSequence(committedSequence)) {
+            if (!WorldSnapshot.rollbackToLocalBaseline(postMoveBaseline)
+                    || manager.getLastSequence() != expectedSequence) {
+                throw new IllegalStateException("NATIVE_MOVE_LOCAL_SEQUENCE_ROLLBACK_FAILED");
+            }
+            return false;
+        }
+
+        LocalRoomAuthority.WorldState after = currentWorld();
+        if (after != null && after.sequence == committedSequence
+                && after.seed == before.seed && after.depth == before.depth
+                && after.branch == before.branch
+                && after.publisherTerm == before.publisherTerm
+                && java.util.Objects.equals(after.publisherPlayerId, before.publisherPlayerId)) {
+            return true;
+        }
+
+        boolean sequenceRestored = manager.rollbackAppliedSequence(committedSequence, expectedSequence);
+        boolean worldRestored = WorldSnapshot.rollbackToLocalBaseline(postMoveBaseline);
+        if (!sequenceRestored || !worldRestored
+                || manager.getLastSequence() != expectedSequence) {
+            throw new IllegalStateException("NATIVE_MOVE_LOCAL_SEQUENCE_ROLLBACK_FAILED");
+        }
+        return false;
+    }
+
     public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
             String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
         if (!isOnGameThread() || inMatch || playerId == null || playerId.trim().isEmpty()) return null;

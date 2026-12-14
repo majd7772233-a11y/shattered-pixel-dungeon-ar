@@ -48,6 +48,7 @@ import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.Wandmaker;
 import com.shatteredpixel.shatteredpixeldungeon.actors.mobs.npcs.Blacksmith;
 import com.shatteredpixel.shatteredpixeldungeon.journal.Notes;
 import com.shatteredpixel.shatteredpixeldungeon.items.artifacts.SandalsOfNature;
+import com.shatteredpixel.shatteredpixeldungeon.items.artifacts.TalismanOfForesight;
 import com.shatteredpixel.shatteredpixeldungeon.items.Ankh;
 import com.shatteredpixel.shatteredpixeldungeon.items.Heap;
 import com.shatteredpixel.shatteredpixeldungeon.items.Item;
@@ -94,8 +95,15 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class NativeCombatRuntimeIntegrationTest {
 
@@ -134,11 +142,119 @@ public class NativeCombatRuntimeIntegrationTest {
                 new HeadlessPlatformSupport());
     }
 
-    private static void attachPreflightSprite(RemoteHero remote) {
+    private static void attachPreflightSprite(Hero actor) {
         CharSprite sprite = new CharSprite();
-        sprite.ch = remote;
-        remote.sprite = sprite;
+        sprite.ch = actor;
+        actor.sprite = sprite;
         new Group().add(sprite);
+    }
+
+    private static void refreshPreflightFieldOfView(Hero actor, Level level) {
+        boolean[] fieldOfView = new boolean[level.length()];
+        level.updateFieldOfView(actor, fieldOfView);
+        actor.fieldOfView = fieldOfView;
+    }
+
+    private RemoteHero createWitnessReadyRemote() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, remote.pos + 1);
+        refreshPreflightFieldOfView(remote, level);
+        attachPreflightSprite(remote);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, remote.pos + 1));
+        return remote;
+    }
+
+    private RemoteHero createNativeMoveReadyRemote() {
+        return createNativeMoveReadyRemote(false);
+    }
+
+    private RemoteHero createNativeMoveReadyRemote(boolean crippled) {
+        seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
+        seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+        com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+        try {
+            RemoteHero remote = new RemoteHero();
+            remote.heroClass = HeroClass.WARRIOR;
+            remote.HP = remote.HT = 20;
+            remote.pos = 12 * level.width() + 12;
+            if (crippled) {
+                Buff.affect(remote,
+                        com.shatteredpixel.shatteredpixeldungeon.actors.buffs.Cripple.class);
+            }
+            Actor.add(remote);
+            level.setTestTerrain(Terrain.EMPTY, remote.pos, remote.pos + 1);
+            refreshPreflightFieldOfView(remote, level);
+            HeroSprite sprite = new HeroSprite(remote);
+            new Group().add(sprite);
+            Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                    NativeMoveStepPreflight.evaluate(remote, level, remote.pos + 1));
+            return remote;
+        } finally {
+            com.watabou.noosa.Camera.main = previousCamera;
+        }
+    }
+
+    @Test
+    public void remoteHeroAttackReachUsesItsOwnWeaponRatherThanTheLocalHeroWeapon() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int targetPos = remote.pos + 2;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, remote.pos + 1, targetPos);
+        Rat target = addRat(targetPos, 20);
+
+        hero.belongings.weapon = new Dagger() {
+            @Override
+            public int reachFactor(Char owner) {
+                return 3;
+            }
+        };
+        remote.belongings.weapon = new Dagger() {
+            @Override
+            public int reachFactor(Char owner) {
+                return 1;
+            }
+        };
+
+        Assert.assertFalse("A remote Hero must not inherit the local Hero's ranged weapon reach",
+                remote.canAttack(target));
+
+        hero.belongings.weapon = null;
+        remote.belongings.weapon = new Dagger() {
+            @Override
+            public int reachFactor(Char owner) {
+                return 3;
+            }
+        };
+        Assert.assertTrue("A remote Hero must use the reach of its own equipped weapon",
+                remote.canAttack(target));
+    }
+
+    @Test
+    public void remoteHeroNativeCombatCostCaptureSpendsTheExactAttackDelayOnce() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.belongings.weapon = new Dagger();
+
+        float cooldownBefore = remote.cooldown();
+        remote.beginNativeCombatActionCostCapture();
+        float nativeDelay = remote.attackDelay();
+        float capturedDelay = remote.finishNativeCombatActionCostCapture();
+
+        Assert.assertEquals("The captured action cost must match SPD's exact attackDelay",
+                nativeDelay, capturedDelay, 0.0001f);
+        Assert.assertEquals("RemoteHero's actor clock must spend the captured cost once",
+                nativeDelay, remote.cooldown() - cooldownBefore, 0.0001f);
     }
 
     @Test
@@ -189,6 +305,7 @@ public class NativeCombatRuntimeIntegrationTest {
 
         int target = remote.pos + 1;
         level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        refreshPreflightFieldOfView(remote, level);
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.NOT_ADJACENT,
@@ -197,6 +314,2829 @@ public class NativeCombatRuntimeIntegrationTest {
         remote.rooted = true;
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_ROOTED,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+
+    @Test
+    public void authoritativeGuestMoveCompletionReleasesThePausedHeroActorTurn() throws Exception {
+        java.lang.reflect.Field current = Actor.class.getDeclaredField("current");
+        current.setAccessible(true);
+        Object previousCurrent = current.get(null);
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move pendingMove =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(hero.pos + 1);
+        hero.curAction = pendingMove;
+        try {
+            current.set(null, hero);
+            Assert.assertTrue("The Actor scheduler must expose the held Hero turn",
+                    Actor.processing());
+            hero.next();
+            Assert.assertFalse("Accepted guest reconciliation must clear Actor.current so GameScene can wake it",
+                    Actor.processing());
+            Assert.assertSame("The original click destination must remain pending for native SPD",
+                    pendingMove, hero.curAction);
+        } finally {
+            current.set(null, previousCurrent);
+        }
+    }
+
+    @Test
+    public void localLanNativeMoveCompletionRequiresTheExactOriginalActionInstance() {
+        int previousPosition = hero.pos;
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction previousAction = hero.curAction;
+        int destination = previousPosition + 1;
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move original =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(destination);
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move sameDestinationReplacement =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(destination);
+        try {
+            hero.pos = destination;
+            hero.curAction = original;
+            Assert.assertTrue(MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                    hero, original, original, destination));
+            Assert.assertFalse("A different Move object must not consume the old completion proof",
+                    MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                            hero, sameDestinationReplacement, original, destination));
+            hero.curAction = sameDestinationReplacement;
+            Assert.assertFalse("Changing Hero.curAction invalidates the original completion proof",
+                    MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                            hero, original, original, destination));
+            Assert.assertFalse("A changed Hero position must not consume the completion proof",
+                    MultiplayerManager.matchesLocalLanNativeMoveCompletionAction(
+                            hero, original, original, destination + 1));
+        } finally {
+            hero.pos = previousPosition;
+            hero.curAction = previousAction;
+        }
+    }
+
+    @Test
+    public void localLanMoveStepResolverReturnsOnlyFirstAdjacentPathCellWithoutMutatingHero() {
+        hero.pos = 12 * level.width() + 12;
+        Arrays.fill(level.visited, true);
+        Arrays.fill(level.mapped, true);
+        level.setTestTerrain(Terrain.EMPTY, hero.pos, hero.pos + 1,
+                hero.pos + 2, hero.pos + 3, hero.pos + 4);
+        refreshPreflightFieldOfView(hero, level);
+        attachPreflightSprite(hero);
+
+        int source = hero.pos;
+        int destination = source + 4;
+        boolean[] originalFieldOfView = hero.fieldOfView;
+        boolean[] fieldOfViewBefore = originalFieldOfView.clone();
+        int next = LocalLanNativeMoveStep.resolveNextStep(hero, level, destination);
+
+        Assert.assertTrue("A resolved step must exist on a visible plain-floor path", next >= 0);
+        Assert.assertTrue("The authority protocol accepts one adjacent cell at a time",
+                level.adjacent(source, next));
+        Assert.assertNotEquals("A distant click target must not be sent as a single MOVE",
+                destination, next);
+        Assert.assertEquals("Path selection must not move the local Hero", source, hero.pos);
+        Assert.assertSame("Path selection must not replace the local FOV array",
+                originalFieldOfView, hero.fieldOfView);
+        Assert.assertArrayEquals("Path selection must not mutate the local FOV contents",
+                fieldOfViewBefore, hero.fieldOfView);
+    }
+
+    @Test
+    public void localLanMoveStepResolverAcceptsAnAdjacentTargetAndRejectsInvalidDestinations() {
+        hero.pos = 12 * level.width() + 12;
+        Arrays.fill(level.visited, true);
+        Arrays.fill(level.mapped, true);
+        int target = hero.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, hero.pos, target);
+        refreshPreflightFieldOfView(hero, level);
+
+        Assert.assertEquals(target, LocalLanNativeMoveStep.resolveNextStep(hero, level, target));
+        Assert.assertEquals(-1, LocalLanNativeMoveStep.resolveNextStep(hero, level, hero.pos));
+        Assert.assertEquals(-1, LocalLanNativeMoveStep.resolveNextStep(hero, level, -1));
+        Assert.assertEquals("Resolving an invalid destination must not move the local Hero",
+                12 * level.width() + 12, hero.pos);
+    }
+
+    @Test
+    public void localHeroNativeMovePreflightUsesTheSameFailClosedRulesAsRemoteHero() {
+        hero.pos = 12 * level.width() + 12;
+        int target = hero.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, hero.pos, target);
+        refreshPreflightFieldOfView(hero, level);
+        attachPreflightSprite(hero);
+
+        boolean[] originalFieldOfView = hero.fieldOfView;
+        boolean[] fieldOfViewBefore = originalFieldOfView.clone();
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(hero, level, target));
+        Assert.assertSame(originalFieldOfView, hero.fieldOfView);
+        Assert.assertArrayEquals(fieldOfViewBefore, hero.fieldOfView);
+
+        hero.rooted = true;
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_ROOTED,
+                NativeMoveStepPreflight.evaluate(hero, level, target));
+    }
+
+    @Test
+    public void nativeLocalHeroPreparedMoveUsesExactActorTurnAndRollsBackWithoutConsumingWorldRandom()
+            throws Exception {
+        final int source = 12 * level.width() + 12;
+        final int target = source + 1;
+        final long worldSeed = 0x484f53544d4f5645L;
+        final Game previousActorSchedulerGame = Game.instance;
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final CountDownLatch startScheduler = new CountDownLatch(1);
+        final CountDownLatch operationStaged = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch renderFinalizerFinished = new CountDownLatch(1);
+        final AtomicReference<Thread> operationThread = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMutation.State> preparedStateAfterPreparation = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMutation.State> preparedStateAfterRollback = new AtomicReference<>();
+        final AtomicReference<Throwable> continuationFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> finalizerFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final AtomicReference<Float> cooldownAfterRollback = new AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicInteger localHeroActCount = new java.util.concurrent.atomic.AtomicInteger();
+
+        Random.resetGenerators();
+        Random.pushGenerator(worldSeed);
+        float expectedNextWorldValue = Random.Float();
+        Random.popGenerator();
+
+        Actor.clear();
+        Actor.resetNextID();
+        Actor.resetNativeActorSchedulerFailure();
+        Actor.keepActorThreadAlive = true;
+        Dungeon.hero = null;
+
+        Hero localHero = new Hero() {
+            private boolean commandSubmitted;
+
+            @Override
+            public boolean act() {
+                localHeroActCount.incrementAndGet();
+                if (commandSubmitted) {
+                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_ACT_REENTERED");
+                }
+                commandSubmitted = true;
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move moveAction =
+                        (com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move) curAction;
+                boolean submitted = Actor.submitNativeLocalHeroCommandAsync(
+                        this, moveAction,
+                        () -> {
+                            operationThread.set(Thread.currentThread());
+                            NativeMoveStepMutation.Prepared prepared =
+                                    NativeMoveStepMutation.prepareLocal(this, level, target);
+                            preparedStateAfterPreparation.set(prepared.state());
+                            operationStaged.countDown();
+                            return prepared;
+                        },
+                        (prepared, failure) -> {
+                            // Render must not dereference the actor-thread Prepared handle.
+                            if (failure != null) return CompletableFuture.failedFuture(failure);
+                            return CompletableFuture.completedFuture("render-preflight-ok");
+                        },
+                        (prepared, failure) -> {
+                            try {
+                                if (failure != null) throw new IllegalStateException(
+                                        "LOCAL_NATIVE_MOVE_RENDER_COMPLETION_FAILED", failure);
+                                if (prepared == null || prepared.state() != NativeMoveStepMutation.State.PREPARED) {
+                                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_NOT_PREPARED");
+                                }
+                                if (!prepared.isReadyForAuthorityValidation()) {
+                                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_STAGED_STATE_NOT_READY");
+                                }
+                                prepared.rollback();
+                                if (prepared.state() != NativeMoveStepMutation.State.ROLLED_BACK) {
+                                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_ROLLBACK_STATE_MISMATCH");
+                                }
+                                preparedStateAfterRollback.set(prepared.state());
+                                if (pos != source || Actor.findChar(source) != this
+                                        || Actor.findChar(target) != null) {
+                                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_ROLLBACK_POSITION_MISMATCH");
+                                }
+                                cooldownAfterRollback.set(cooldown());
+                            } catch (Throwable problem) {
+                                continuationFailure.set(problem);
+                            } finally {
+                                Actor.keepActorThreadAlive = false;
+                                actorContinuationFinished.countDown();
+                            }
+                        },
+                        failure -> {
+                            finalizerFailure.set(failure);
+                            renderFinalizerFinished.countDown();
+                        });
+                if (!submitted) {
+                    throw new IllegalStateException("LOCAL_NATIVE_MOVE_MAILBOX_SUBMISSION_REJECTED");
+                }
+                return false;
+            }
+        };
+        localHero.heroClass = HeroClass.WARRIOR;
+        localHero.HP = localHero.HT = 20;
+        localHero.pos = source;
+        localHero.damageInterrupt = false;
+        localHero.curAction =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(target);
+        Dungeon.hero = localHero;
+        Talent.initClassTalents(localHero);
+        Actor.add(localHero);
+        level.setTestTerrain(Terrain.EMPTY, source, target);
+        Arrays.fill(level.visited, true);
+        Arrays.fill(level.mapped, true);
+        refreshPreflightFieldOfView(localHero, level);
+
+        seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+        com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+        Thread scheduler = null;
+        NativeActorCommandMailbox mailbox = null;
+        try {
+            seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
+            HeroSprite sprite = new HeroSprite(localHero);
+            new Group().add(sprite);
+            Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                    NativeMoveStepPreflight.evaluate(localHero, level, target));
+            final float localCooldownBefore = localHero.cooldown();
+
+            scheduler = new Thread(() -> {
+                try {
+                    startScheduler.await();
+                    Actor.process();
+                } catch (Throwable failure) {
+                    schedulerFailure.set(failure);
+                }
+            }, "NativeLocalHeroMove-Actor");
+            mailbox = new NativeActorCommandMailbox(scheduler, renderQueue::add);
+            Actor.bindNativeActorCommandMailbox(mailbox);
+            // The headless Game instance has never rendered its initial WelcomeScene;
+            // clear only this test instance's pending scene switch so Actor.process can run.
+            new Game(com.shatteredpixel.shatteredpixeldungeon.scenes.WelcomeScene.class, Game.platform) {{
+                requestedReset = false;
+            }};
+
+            Random.resetGenerators();
+            Random.pushGenerator(worldSeed);
+            try {
+                scheduler.start();
+                startScheduler.countDown();
+
+                boolean staged = operationStaged.await(3, TimeUnit.SECONDS);
+                Assert.assertTrue("local hero operation not staged; actCount=" + localHeroActCount.get()
+                        + ", schedulerFailure=" + schedulerFailure.get()
+                        + ", switchingScene=" + Game.switchingScene()
+                        + ", dungeonHeroMatches=" + (Dungeon.hero == localHero)
+                        + ", heroRegistered=" + Actor.chars().contains(localHero)
+                        + ", pending=" + mailbox.pendingCount()
+                        + ", inFlight=" + mailbox.inFlightCount(), staged);
+                Assert.assertSame("The mutation must execute on Actor.process thread",
+                        scheduler, operationThread.get());
+                Assert.assertEquals(NativeMoveStepMutation.State.PREPARED, preparedStateAfterPreparation.get());
+                Assert.assertEquals(target, localHero.pos);
+                Assert.assertTrue(localHero.cooldown() > localCooldownBefore);
+                Assert.assertFalse("The local Hero sprite tween must wait for authority acceptance",
+                        sprite.isMoving);
+                Assert.assertSame(localHero, Actor.findChar(target));
+                Assert.assertNull(Actor.findChar(source));
+                Assert.assertEquals(Terrain.EMPTY, level.map[target]);
+                Assert.assertTrue("The Actor scheduler must remain parked during Render validation",
+                        scheduler.isAlive());
+                Assert.assertEquals(1, mailbox.inFlightCount());
+
+                Runnable renderCompletion = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("The immutable Render completion must be queued", renderCompletion);
+                renderCompletion.run();
+                Runnable asyncCompletion = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("async CompletionStage callback missing", asyncCompletion);
+                asyncCompletion.run();
+
+                Assert.assertTrue("The Actor continuation must revalidate and roll back",
+                        actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Runnable renderFinalizer = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("The final Render callback must run after Actor continuation",
+                        renderFinalizer);
+                renderFinalizer.run();
+
+                Assert.assertTrue(renderFinalizerFinished.await(3, TimeUnit.SECONDS));
+                scheduler.join(3000);
+                Assert.assertFalse("The Actor scheduler must exit after finalization", scheduler.isAlive());
+                Assert.assertNull("Actor scheduler failure", schedulerFailure.get());
+                Assert.assertNull("Actor continuation failure", continuationFailure.get());
+                Assert.assertNull("Render finalizer failure", finalizerFailure.get());
+                Assert.assertEquals(NativeMoveStepMutation.State.ROLLED_BACK, preparedStateAfterRollback.get());
+                Assert.assertEquals(source, localHero.pos);
+                Assert.assertEquals(localCooldownBefore, cooldownAfterRollback.get(), 0.0001f);
+                Assert.assertFalse(sprite.isMoving);
+                Assert.assertSame(localHero, Actor.findChar(source));
+                Assert.assertNull(Actor.findChar(target));
+                Assert.assertEquals("Neutral-floor movement must not mutate terrain",
+                        Terrain.EMPTY, level.map[target]);
+
+                float actualNextWorldValue = Random.Float();
+                Assert.assertEquals("The local Hero footstep draw must not advance shared dungeon RNG",
+                        expectedNextWorldValue, actualNextWorldValue, 0f);
+            } finally {
+                Random.popGenerator();
+            }
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            if (mailbox != null) {
+                mailbox.invalidateContext();
+                Actor.bindNativeActorCommandMailbox(null);
+            }
+            if (scheduler != null) {
+                scheduler.interrupt();
+                scheduler.join(2000);
+            }
+            Actor.resetNativeActorSchedulerFailure();
+            com.watabou.noosa.Camera.main = previousCamera;
+            Game.instance = previousActorSchedulerGame;
+            Actor.clear();
+            Dungeon.hero = hero;
+        }
+    }
+
+    @Test
+    public void remoteHeroPlainFloorMoveDoesNotAdvanceSharedDungeonRandom() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        final long worldSeed = 0x4d504c41594552L;
+
+        Random.resetGenerators();
+        Random.pushGenerator(worldSeed);
+        float expectedNextWorldValue = Random.Float();
+        Random.popGenerator();
+
+        Random.resetGenerators();
+        Random.pushGenerator(worldSeed);
+        try {
+            remote.move(target, true);
+            float actualNextWorldValue = Random.Float();
+            Assert.assertEquals("A RemoteHero footstep must not consume the shared dungeon RNG",
+                    expectedNextWorldValue, actualNextWorldValue, 0f);
+        } finally {
+            Random.popGenerator();
+        }
+
+        Assert.assertEquals("The native plain-floor movement still updates the RemoteHero position",
+                target, remote.pos);
+    }
+
+    @Test
+    public void nativeLocalHostDispatcherRequiresTheRealAuthorityMatchBeforeMutation() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        final Game previousActorSchedulerGame = Game.instance;
+        manager.endSession();
+
+        final int source = 12 * level.width() + 12;
+        final int target = source + 1;
+        final float cooldownBefore;
+        final com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        final java.lang.reflect.Field renderThreadField = Game.class.getDeclaredField("renderThread");
+        renderThreadField.setAccessible(true);
+        final Thread previousRenderThread = (Thread) renderThreadField.get(null);
+
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final CountDownLatch intercepted = new CountDownLatch(1);
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final boolean previousKeepActorThreadAlive = Actor.keepActorThreadAlive;
+        Thread actorThread = null;
+        NativeActorCommandMailbox mailbox = null;
+
+        try {
+            Actor.clear();
+            Actor.resetNextID();
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.keepActorThreadAlive = true;
+            Dungeon.depth = 1;
+            Dungeon.branch = 0;
+            Dungeon.level = level;
+
+            Hero localHero = new Hero() {
+                private boolean submitted;
+
+                @Override
+                public boolean act() {
+                    if (submitted) throw new IllegalStateException("HOST_DISPATCH_ACT_REENTERED");
+                    submitted = true;
+                    boolean continueNativeAction = MultiplayerActionDispatcher.onHeroPerformAction(
+                            curAction, cooldown(), SPDLevelSnapshot.currentHeroStateJson(this));
+                    if (continueNativeAction) {
+                        throw new IllegalStateException("HOST_MOVE_BYPASSED_NATIVE_AUTHORITY");
+                    }
+                    intercepted.countDown();
+                    return false;
+                }
+
+                @Override
+                public void rejectUnsupportedMultiplayerWorldAction() {
+                    // Keep this authority test independent from the graphical HUD/GL resources.
+                    discardPendingNativeWorldMutation();
+                    curAction = null;
+                    ready = true;
+                }
+            };
+            localHero.heroClass = HeroClass.WARRIOR;
+            localHero.HP = localHero.HT = 20;
+            localHero.pos = source;
+            localHero.damageInterrupt = false;
+            Talent.initClassTalents(localHero);
+            localHero.curAction = new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(target);
+            Dungeon.hero = localHero;
+            level.setTestTerrain(Terrain.EMPTY, source, target);
+            Arrays.fill(level.visited, true);
+            Arrays.fill(level.mapped, true);
+            refreshPreflightFieldOfView(localHero, level);
+
+            seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
+            seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+            com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+            new Group().add(new HeroSprite(localHero));
+            cooldownBefore = localHero.cooldown();
+            Actor.add(localHero);
+
+            // This transport deliberately does not connect or receive peers. The test makes
+            // only the Manager projection look PLAYING; the real authority remains in its lobby.
+            ConnectedLanHostTransport transport = new ConnectedLanHostTransport();
+            manager.configureLocalLanHost(transport, "local-host-player");
+            manager.startSession(LANTransport.LOCAL_HOST_ENDPOINT, "local-host-player", transport, true);
+            setPrivateField(manager, "roomLifecycleSession", true);
+            setPrivateField(manager, "roomMembership", true);
+            setPrivateField(manager, "roomSnapshotReady", true);
+            setPrivateField(manager, "roomStatus", "PLAYING");
+            setPrivateField(manager, "roomLifecycleVersion", 1);
+            setPrivateField(manager, "roomOwnerId", "local-host-player");
+            setPrivateField(manager, "roomSequence", manager.getLastSequence());
+
+            Assert.assertTrue("the production Dispatcher must select its Host branch",
+                    manager.isLocalLanHost() && manager.isLocalLanSession());
+            Assert.assertFalse("LAN match start must remain gated", manager.requestRoomMatchStart());
+
+            // Execute Render callbacks through the controlled test thread so the production
+            // SPDNativeRoomAuthorityPort game-thread checks remain active and deterministic.
+            renderThreadField.set(null, Thread.currentThread());
+            actorThread = new Thread(() -> {
+                try {
+                    Actor.process();
+                } catch (Throwable failure) {
+                    schedulerFailure.set(failure);
+                }
+            }, "NativeLocalHostDispatcher-Actor");
+            mailbox = new NativeActorCommandMailbox(actorThread, renderQueue::add);
+            Actor.bindNativeActorCommandMailbox(mailbox);
+            // Actor.process must run against a headless Game with no pending scene reset.
+            new Game(com.shatteredpixel.shatteredpixeldungeon.scenes.WelcomeScene.class, Game.platform) {{
+                requestedReset = false;
+            }};
+
+            actorThread.start();
+
+            Assert.assertTrue("The exact Host Move must enter MultiplayerActionDispatcher",
+                    intercepted.await(3, TimeUnit.SECONDS));
+            Runnable renderAdmission = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Manager must dispatch Host admission to Render", renderAdmission);
+            renderAdmission.run();
+
+            Runnable renderFinalizer = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Authority rejection must return through the Render finalizer", renderFinalizer);
+            renderFinalizer.run();
+
+            Actor.keepActorThreadAlive = false;
+            synchronized (actorThread) {
+                actorThread.notifyAll();
+            }
+            actorThread.join(3000);
+
+            Assert.assertFalse("Actor scheduler must leave the rejected Host turn", actorThread.isAlive());
+            Assert.assertNull("Expected authority rejection is not a scheduler failure", schedulerFailure.get());
+            Assert.assertFalse(Actor.hasNativeActorSchedulerFailure());
+            Assert.assertEquals("LOCAL_NATIVE_HOST_MOVE_ROOM_MATCH_NOT_PLAYING",
+                    manager.getRoomLifecycleError());
+            Assert.assertEquals("Authority rejection must happen before Native preparation",
+                    source, localHero.pos);
+            Assert.assertEquals("Authority rejection must not charge movement time",
+                    cooldownBefore, localHero.cooldown(), 0.0001f);
+            Assert.assertNull("Rejected Host movement must clear the original pending action",
+                    localHero.curAction);
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            if (actorThread != null) {
+                synchronized (actorThread) {
+                    actorThread.notifyAll();
+                }
+                actorThread.interrupt();
+                actorThread.join(2000);
+            }
+            if (mailbox != null) {
+                mailbox.invalidateContext();
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            } else {
+                Actor.bindNativeActorCommandMailbox(null);
+            }
+            manager.endSession();
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.keepActorThreadAlive = previousKeepActorThreadAlive;
+            Game.instance = previousActorSchedulerGame;
+            Actor.clear();
+            com.watabou.noosa.Camera.main = previousCamera;
+            renderThreadField.set(null, previousRenderThread);
+        }
+    }
+    @Test
+    public void localLanHostMoveDispatcherCommitsThroughAuthenticatedAuthorityAndHostSnapshot() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        final Game previousActorSchedulerGame = Game.instance;
+        final com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        final java.lang.reflect.Field renderThreadField = Game.class.getDeclaredField("renderThread");
+        renderThreadField.setAccessible(true);
+        final Thread previousRenderThread = (Thread) renderThreadField.get(null);
+        final boolean previousKeepActorThreadAlive = Actor.keepActorThreadAlive;
+        final com.badlogic.gdx.Application previousApplication = com.badlogic.gdx.Gdx.app;
+
+        final int hostSource = 5 * level.width() + 5;
+        final int hostTarget = hostSource + 1;
+        final int guestSource = 12 * level.width() + 12;
+        final String hostPlayerId = "native-host-e2e-host";
+        final String guestTransportId = "native-host-e2e-guest-device";
+        final String connectionId = "native-host-e2e-guest-connection";
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final CountDownLatch hostActionResumedAfterSnapshot = new CountDownLatch(1);
+        final AtomicReference<com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction> expectedAction = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+
+        RecordingConnectedLanHostTransport transport = null;
+        LocalRoomPeerClientSession guestClient = null;
+        Thread actorThread = null;
+        NativeActorCommandMailbox mailbox = null;
+        Hero localHero = null;
+
+        try {
+            com.badlogic.gdx.Gdx.app = createSynchronousRenderQueue();
+            manager.endSession();
+            RoomLobbyState.clear();
+            Actor.clear();
+            Actor.resetNextID();
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.keepActorThreadAlive = true;
+            renderThreadField.set(null, Thread.currentThread());
+
+            Dungeon.depth = 1;
+            Dungeon.branch = 0;
+            Dungeon.seed = 1234L;
+            Dungeon.level = level;
+            level.setTestTerrain(Terrain.EMPTY, hostSource, hostTarget, guestSource, guestSource + 1);
+            Arrays.fill(level.visited, true);
+            Arrays.fill(level.mapped, true);
+
+            seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
+            seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+            com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+            com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion.initColors();
+            com.shatteredpixel.shatteredpixeldungeon.items.scrolls.Scroll.initLabels();
+
+            localHero = new Hero() {
+                @Override
+                public boolean act() {
+                    com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction expected = expectedAction.get();
+                    if (expected != null && curAction == expected && pos == hostTarget) {
+                        hostActionResumedAfterSnapshot.countDown();
+                    }
+                    return super.act();
+                }
+            };
+            localHero.heroClass = HeroClass.WARRIOR;
+            localHero.HP = localHero.HT = 20;
+            localHero.pos = hostSource;
+            localHero.damageInterrupt = false;
+            Talent.initClassTalents(localHero);
+            Dungeon.hero = localHero;
+            refreshPreflightFieldOfView(localHero, level);
+            new Group().add(new HeroSprite(localHero));
+            Actor.add(localHero);
+
+            manager.updateLastSequence(0L);
+            transport = new RecordingConnectedLanHostTransport();
+            manager.configureLocalLanHost(transport, hostPlayerId);
+            manager.startSession(LANTransport.LOCAL_HOST_ENDPOINT, hostPlayerId, transport, true);
+
+            Assert.assertTrue("The production Manager must activate its prepared Host transport",
+                    manager.isLocalLanHost() && manager.isLocalLanSession());
+            SPDNativeRoomAuthorityPort hostNativePort =
+                    (SPDNativeRoomAuthorityPort) readPrivateField(manager, "localLanHostNativePort");
+            LocalRoomAuthority.WorldState hostWorld = hostNativePort.currentWorld();
+            NetworkMessage hostSnapshot = hostNativePort.buildCurrentSnapshotMessage();
+            String hostWorldDiagnostic = hostWorld == null ? "null"
+                    : "complete=" + hostWorld.completeSnapshot + ", transition=" + hostWorld.transitionPending
+                    + ", seed=" + hostWorld.seed + ", seq=" + hostWorld.sequence
+                    + ", depth=" + hostWorld.depth + ", branch=" + hostWorld.branch
+                    + ", publisher=" + hostWorld.publisherPlayerId + "/" + hostWorld.publisherTerm
+                    + ", publisherReady=" + hostWorld.publisherReady;
+            Assert.assertTrue("The Host CREATE_ROOM must establish a verified local world projection; "
+                    + "snapshotReady=" + manager.isRoomSnapshotReady()
+                    + ", managerSeq=" + manager.getLastSequence()
+                    + ", session=" + manager.getSessionState()
+                    + ", roomStatus=" + manager.getRoomStatus()
+                    + ", lifecycleError=" + manager.getRoomLifecycleError()
+                    + ", roomLobbyError=" + RoomLobbyState.getError()
+                    + ", roomLobbySnapshot=" + RoomLobbyState.isSnapshotAvailable()
+                    + ", pinnedSeed=" + manager.getAuthoritativeSeed()
+                    + ", dungeonSeed=" + Dungeon.seed
+                    + ", levelSeed=" + Dungeon.seedCurDepth()
+                    + ", roomWorld={" + hostWorldDiagnostic + "}"
+                    + ", buildSnapshot=" + (hostSnapshot == null ? "null"
+                        : hostSnapshot.messageType + "/" + hostSnapshot.sequence)
+                    + ", isHost=" + manager.isLocalLanHost()
+                    + ", isLanSession=" + manager.isLocalLanSession()
+                    + ", localId=" + manager.getLocalPlayerId()
+                    + ", ownerId=" + manager.getRoomOwnerId()
+                    + ", isOwner=" + java.util.Objects.equals(manager.getLocalPlayerId(), manager.getRoomOwnerId())
+                    + ", roomMembership=" + readPrivateField(manager, "roomMembership")
+                    + ", lifecycleVersion=" + readPrivateField(manager, "roomLifecycleVersion")
+                    + ", roomSeed=" + readPrivateField(manager, "roomSeed")
+                    + ", roomSequence=" + readPrivateField(manager, "roomSequence")
+                    + ", levelPublisher=" + manager.getLevelPublisherId() + "/" + manager.getLevelPublisherTerm(),
+                    manager.isRoomSnapshotReady());
+            Assert.assertEquals("The real authority roster must contain the Host",
+                    1, manager.getRoomMemberCount());
+            Assert.assertEquals(0L, manager.getLastSequence());
+            Assert.assertNull(manager.getRoomLifecycleError());
+
+            LocalRoomAuthority authority =
+                    (LocalRoomAuthority) readPrivateField(manager, "localLanHostAuthority");
+            LANLocalRoomAuthorityPeerListener peerListener =
+                    (LANLocalRoomAuthorityPeerListener) readPrivateField(manager, "localLanHostPeerListener");
+            Assert.assertNotNull(authority);
+            Assert.assertNotNull(peerListener);
+
+            String invitationTicket = manager.createLocalLanHostInvitationTicket();
+            guestClient = new LocalRoomPeerClientSession(
+                    hostPlayerId, guestTransportId, invitationTicket);
+            transport.connectPeer(connectionId, guestTransportId);
+            NetworkMessage challenge = transport.lastSent(connectionId);
+            Assert.assertNotNull("The real peer listener must issue the invitation challenge", challenge);
+            Assert.assertEquals(MessageType.ROOM_AUTH_CHALLENGE, challenge.messageType);
+
+            NetworkMessage proof = guestClient.respondToChallenge(challenge);
+            Assert.assertNotNull("The Guest must produce a challenge-bound invitation proof", proof);
+            transport.sendPeerMessage(connectionId, guestTransportId, proof);
+            NetworkMessage acceptedAuthentication = transport.lastSent(connectionId);
+            Assert.assertNotNull(acceptedAuthentication);
+            Assert.assertEquals(MessageType.ROOM_AUTH_ACCEPTED, acceptedAuthentication.messageType);
+            Assert.assertTrue("The Guest must verify the Host acceptance MAC",
+                    guestClient.acceptAcceptance(acceptedAuthentication));
+            String guestPlayerId = guestClient.getAssignedPlayerId();
+            Assert.assertNotNull(guestPlayerId);
+
+            NetworkMessage join = new NetworkMessage(MessageType.JOIN_ROOM, "{}");
+            join.requestId = "native-host-e2e-join";
+            transport.sendPeerMessage(connectionId, guestTransportId, guestClient.wrapCommand(join));
+            RemotePlayer guestMember = manager.getRemotePlayer(guestPlayerId);
+            Assert.assertNotNull("JOIN_ROOM must add the authenticated Guest to the real roster", guestMember);
+
+            NetworkMessage heroSelect = new NetworkMessage(
+                    MessageType.HERO_SELECT, "{\"className\":\"WARRIOR\"}");
+            heroSelect.requestId = "native-host-e2e-hero-select";
+            transport.sendPeerMessage(connectionId, guestTransportId, guestClient.wrapCommand(heroSelect));
+            Assert.assertEquals("WARRIOR", guestMember.heroClass);
+
+            RemoteHero guestWitness = createNativeMoveReadyRemote();
+            guestWitness.pos = guestSource;
+            Talent.initClassTalents(guestWitness);
+            level.setTestTerrain(Terrain.EMPTY, hostSource, hostTarget, guestSource, guestSource + 1);
+            refreshPreflightFieldOfView(guestWitness, level);
+            String guestHeroStateJson = SPDLevelSnapshot.currentHeroStateJson(guestWitness);
+            Assert.assertNotNull("The Guest READY command must use a real Native Hero proof",
+                    guestHeroStateJson);
+            Actor.remove(guestWitness);
+            if (guestWitness.sprite != null) {
+                guestWitness.sprite.remove();
+                guestWitness.sprite = null;
+            }
+
+            String guestReadyPayload = MultiplayerManager.buildRoomReadyPayload(
+                    true, 1234L, 0L, "WARRIOR", guestHeroStateJson);
+            NetworkMessage guestReady = new NetworkMessage(MessageType.READY, guestReadyPayload);
+            guestReady.requestId = "native-host-e2e-guest-ready";
+            transport.sendPeerMessage(connectionId, guestTransportId, guestClient.wrapCommand(guestReady));
+            Assert.assertTrue("The Guest READY proof must bootstrap its exact RemoteHero",
+                    guestMember.nativeBootstrapVerified
+                            && guestMember.heroInstance instanceof RemoteHero);
+
+            Assert.assertTrue("The local Host READY operation must be accepted by the real authority",
+                    manager.setRoomReady(true));
+            Assert.assertTrue("Both authenticated room members must be ready",
+                    manager.areAllRoomMembersReady());
+
+            Assert.assertFalse("The production LAN match-start gate must remain closed",
+                    manager.requestRoomMatchStart());
+            NetworkMessage start = new NetworkMessage(MessageType.MATCH_START,
+                    "{\"operation\":\"START\",\"seed\":1234,\"sequence\":0}");
+            start.requestId = "native-host-e2e-authority-start";
+            LocalRoomAuthority.Result started =
+                    authority.handle(authority.getHostSession(), start);
+            Assert.assertTrue("The actual authority must verify both Native READY proofs: "
+                    + started.getErrorCode(), started.isAccepted());
+            peerListener.routeAuthorityResult(started);
+
+            Assert.assertEquals("PLAYING", manager.getRoomStatus());
+            Assert.assertTrue(manager.isRoomSnapshotReady());
+            Assert.assertEquals(0L, manager.getLastSequence());
+            Assert.assertSame("The Host must retain its local Hero after start Snapshot restore",
+                    localHero, Dungeon.hero);
+
+            transport.clearSentMessages(connectionId);
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move moveAction =
+                    new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(hostTarget);
+            expectedAction.set(moveAction);
+            localHero.curAction = moveAction;
+            float cooldownBefore = localHero.cooldown();
+
+            actorThread = new Thread(() -> {
+                try {
+                    Actor.process();
+                } catch (Throwable failure) {
+                    schedulerFailure.set(failure);
+                }
+            }, "NativeLocalLanHost-Authenticated-E2E");
+            mailbox = new NativeActorCommandMailbox(actorThread, renderQueue::add);
+            Actor.bindNativeActorCommandMailbox(mailbox);
+            new Game(com.shatteredpixel.shatteredpixeldungeon.scenes.WelcomeScene.class, Game.platform) {{
+                requestedReset = false;
+            }};
+            actorThread.start();
+
+            Runnable renderAdmission = renderQueue.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull(
+                    "Hero.act must enter the production Host Dispatcher and queue Render admission",
+                    renderAdmission);
+            renderAdmission.run();
+
+            Runnable renderAuthorityCommit = renderQueue.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull(
+                    "The admitted Host movement must reach the production Native authority commit",
+                    renderAuthorityCommit);
+            renderAuthorityCommit.run();
+
+            Runnable renderFinalizer = renderQueue.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull(
+                    "Actor commit must return to the mandatory Host Render finalizer",
+                    renderFinalizer);
+            renderFinalizer.run();
+
+            // GameScene.update() wakes Actor.process() periodically after Hero.next().
+            // The headless test has no render loop, so provide the same scheduler pulse.
+            long resumeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (hostActionResumedAfterSnapshot.getCount() > 0L
+                    && System.nanoTime() < resumeDeadline) {
+                synchronized (actorThread) {
+                    actorThread.notify();
+                }
+                hostActionResumedAfterSnapshot.await(16L, TimeUnit.MILLISECONDS);
+            }
+            Assert.assertEquals("Hero.act must resume only after the Host authoritative Snapshot is reconciled"
+                    + "; sequence=" + manager.getLastSequence()
+                    + "; lifecycleError=" + manager.getRoomLifecycleError()
+                    + "; heroPosition=" + localHero.pos
+                    + "; pendingHostMove=" + readPrivateField(manager, "pendingLocalLanHostNativeMove")
+                    + "; mailboxPending=" + mailbox.pendingCount()
+                    + "; mailboxInFlight=" + mailbox.inFlightCount()
+                    + "; schedulerFailure=" + schedulerFailure.get()
+                    + "; actorThreadState=" + actorThread.getState(),
+                    0L, hostActionResumedAfterSnapshot.getCount());
+            Actor.keepActorThreadAlive = false;
+            synchronized (actorThread) {
+                actorThread.notifyAll();
+            }
+            actorThread.join(3000L);
+
+            Assert.assertFalse("The Host Actor scheduler must finish its completed Move turn",
+                    actorThread.isAlive());
+            Assert.assertNull("The production Host transaction must not fail the Actor scheduler",
+                    schedulerFailure.get());
+            Assert.assertFalse(Actor.hasNativeActorSchedulerFailure());
+            Assert.assertSame("The exact Host Hero must survive its committed Snapshot",
+                    localHero, Dungeon.hero);
+            Assert.assertEquals("The local Dungeon.hero must reach its authoritative destination",
+                    hostTarget, localHero.pos);
+            Assert.assertTrue("Native Host MOVE must charge the genuine Hero cooldown",
+                    localHero.cooldown() > cooldownBefore);
+            Assert.assertEquals("The authoritative Host Snapshot must advance sequence exactly once",
+                    1L, manager.getLastSequence());
+            Assert.assertFalse("The one-use Host completion proof must already have been consumed",
+                    manager.consumeLocalLanNativeHostMoveCompletion(localHero, moveAction));
+            Assert.assertNull(manager.getRoomLifecycleError());
+            Assert.assertNull("The completed Host movement must clear its pending transaction",
+                    readPrivateField(manager, "pendingLocalLanHostNativeMove"));
+            Assert.assertEquals(0, mailbox.pendingCount());
+            Assert.assertEquals(0, mailbox.inFlightCount());
+
+            java.util.EnumMap<MessageType, Integer> guestDeliveryCounts =
+                    new java.util.EnumMap<>(MessageType.class);
+            for (NetworkMessage frame : transport.sentMessages(connectionId)) {
+                if (frame.messageType != MessageType.ROOM_AUTHENTICATED_FRAME) continue;
+                NetworkMessage delivered = guestClient.unwrapDelivery(frame);
+                Assert.assertNotNull(
+                        "Every Guest result must remain authenticated and recipient-bound", delivered);
+                MessageType type = delivered.messageType;
+                guestDeliveryCounts.put(type, guestDeliveryCounts.containsKey(type)
+                        ? guestDeliveryCounts.get(type) + 1 : 1);
+                Assert.assertEquals("Guest delivery must carry the committed room sequence",
+                        1L, delivered.sequence);
+            }
+            Assert.assertEquals("The Guest must receive one committed EventBatch",
+                    Integer.valueOf(1), guestDeliveryCounts.get(MessageType.EVENT_BATCH));
+            Assert.assertEquals("The Guest must receive one full post-action Snapshot",
+                    Integer.valueOf(1), guestDeliveryCounts.get(MessageType.SNAPSHOT));
+            Assert.assertEquals("The Guest must receive one authoritative RoomState",
+                    Integer.valueOf(1), guestDeliveryCounts.get(MessageType.ROOM_STATE));
+            Assert.assertNull("A Host-originated move must not fabricate guest ACTION_ACCEPTED",
+                    guestDeliveryCounts.get(MessageType.ACTION_ACCEPTED));
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            if (actorThread != null) {
+                synchronized (actorThread) {
+                    actorThread.notifyAll();
+                }
+                actorThread.interrupt();
+                actorThread.join(2000L);
+            }
+            if (mailbox != null) {
+                mailbox.invalidateContext();
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            } else {
+                Actor.bindNativeActorCommandMailbox(null);
+            }
+            if (guestClient != null) guestClient.close();
+            manager.endSession();
+            com.badlogic.gdx.Gdx.app = previousApplication;
+            RoomLobbyState.clear();
+            Actor.resetNativeActorSchedulerFailure();
+            Actor.keepActorThreadAlive = previousKeepActorThreadAlive;
+            Game.instance = previousActorSchedulerGame;
+            Actor.clear();
+            TargetHealthIndicator.instance = null;
+            Dungeon.hero = null;
+            Dungeon.level = null;
+            com.watabou.noosa.Camera.main = previousCamera;
+            renderThreadField.set(null, previousRenderThread);
+        }
+    }
+    private static com.badlogic.gdx.Application createSynchronousRenderQueue() {
+        return (com.badlogic.gdx.Application) java.lang.reflect.Proxy.newProxyInstance(
+                com.badlogic.gdx.Application.class.getClassLoader(),
+                new Class<?>[]{com.badlogic.gdx.Application.class}, (proxy, method, args) -> {
+                    if ("postRunnable".equals(method.getName())) {
+                        ((Runnable) args[0]).run();
+                        return null;
+                    }
+                    if ("toString".equals(method.getName())) return "SynchronousRenderQueue";
+                    if ("hashCode".equals(method.getName())) return System.identityHashCode(proxy);
+                    if ("equals".equals(method.getName())) return proxy == args[0];
+                    Class<?> result = method.getReturnType();
+                    if (!result.isPrimitive() || result == void.class) return null;
+                    if (result == boolean.class) return false;
+                    if (result == char.class) return (char) 0;
+                    if (result == long.class) return 0L;
+                    if (result == float.class) return 0F;
+                    if (result == double.class) return 0D;
+                    return 0;
+                });
+    }
+    @Test
+    public void localHostNativeMoveSnapshotTimeoutHoldsPendingAndIgnoresLateSnapshot() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.endSession();
+
+        long generation = manager.getSessionGeneration();
+        Hero hero = new Hero();
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move action =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(73);
+        hero.curAction = action;
+        hero.pos = 72;
+
+        MultiplayerManager.PendingLocalLanHostNativeMove pending =
+                new MultiplayerManager.PendingLocalLanHostNativeMove(
+                        "host-timeout-request", generation, "local-host-player",
+                        71, 72, 73, action, hero, null);
+        setPrivateField(manager, "pendingLocalLanHostNativeMove", pending);
+        setPrivateField(manager, "completedLocalLanHostNativeMoveGeneration", generation);
+        setPrivateField(manager, "completedLocalLanHostNativeMoveDestination", 73);
+        setPrivateField(manager, "completedLocalLanHostNativeMoveAction", action);
+
+        try {
+            manager.armLocalLanNativeHostMoveResponseTimeout(pending, 25L);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (!pending.stalled && System.nanoTime() < deadline) {
+                Thread.sleep(5L);
+            }
+
+            Assert.assertTrue("Host response watchdog must expire the outstanding snapshot wait",
+                    pending.stalled);
+            Assert.assertEquals("LOCAL_NATIVE_HOST_MOVE_SNAPSHOT_TIMEOUT",
+                    manager.getRoomLifecycleError());
+            Assert.assertNull("The fired watchdog must release its timer handle", pending.timeoutTask);
+            setPrivateField(manager, "roomLifecycleError", null);
+            Assert.assertEquals("A later ROOM_STATE must not erase the active Host timeout diagnostic",
+                    "LOCAL_NATIVE_HOST_MOVE_SNAPSHOT_TIMEOUT", manager.getRoomLifecycleError());
+            Assert.assertEquals("Timeout must revoke any previously minted one-use completion proof",
+                    -1L, readPrivateLongField(manager, "completedLocalLanHostNativeMoveGeneration"));
+
+            manager.onLocalLanNativeMoveSnapshotApplied(8L);
+            Assert.assertSame("A late Snapshot cannot clear an integrity-held Host move",
+                    pending, readPrivateField(manager, "pendingLocalLanHostNativeMove"));
+            Assert.assertFalse("A timed-out movement cannot mint a completion proof",
+                    manager.consumeLocalLanNativeHostMoveCompletion(hero, action));
+        } finally {
+            manager.endSession();
+        }
+
+        Assert.assertNull("Ending the session clears the quarantined pending marker",
+                readPrivateField(manager, "pendingLocalLanHostNativeMove"));
+    }
+    @Test
+    public void nativeLocalHostMoveTransactionFinalizesOnlyAfterActorCommitAndReleasesLease() throws Exception {
+        NativeLocalHostMoveRun run = runNativeLocalHostMoveTransaction(true, false);
+
+        Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.COMMITTED, run.outcome);
+        Assert.assertNull(run.actorFailure);
+        Assert.assertNull(run.schedulerFailure);
+        Assert.assertNull(run.renderFinalizerFailure);
+        Assert.assertTrue(run.authorityCommitCalled);
+        Assert.assertEquals(Thread.currentThread(), run.authorityCommitThread);
+        Assert.assertTrue(run.authorityFinalized);
+        Assert.assertTrue(run.authorityResultAccepted);
+        Assert.assertTrue("The finalized Host result must include recipient-bound deliveries",
+                run.authorityDeliveryCount >= 2);
+        Assert.assertEquals(8L, run.roomSequence);
+        Assert.assertEquals(run.target, run.finalPosition);
+        Assert.assertTrue(run.finalCooldown > run.cooldownBefore);
+        Assert.assertTrue(run.leaseReleased);
+        Assert.assertFalse(run.leaseQuarantined);
+        Assert.assertFalse(run.actorSchedulerFailed);
+    }
+
+    @Test
+    public void nativeLocalHostMoveAuthorityRejectionRollsBackAndReleasesLease() throws Exception {
+        NativeLocalHostMoveRun run = runNativeLocalHostMoveTransaction(false, false);
+
+        Assert.assertEquals(
+                NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_REJECTION,
+                run.outcome);
+        Assert.assertNotNull(run.actorFailure);
+        Assert.assertEquals("HOST_TEST_AUTHORITY_REJECTION", run.actorFailure.getMessage());
+        Assert.assertNull(run.schedulerFailure);
+        Assert.assertTrue(run.authorityCommitCalled);
+        Assert.assertFalse(run.authorityFinalized);
+        Assert.assertEquals(7L, run.roomSequence);
+        Assert.assertEquals(run.source, run.finalPosition);
+        Assert.assertEquals(run.cooldownBefore, run.finalCooldown, 0.0001f);
+        Assert.assertTrue(run.leaseReleased);
+        Assert.assertFalse(run.leaseQuarantined);
+        Assert.assertFalse(run.actorSchedulerFailed);
+    }
+
+    @Test
+    public void nativeLocalHostMoveRollbackFailureQuarantinesTheRoomLease() throws Exception {
+        NativeLocalHostMoveRun run = runNativeLocalHostMoveTransaction(false, true);
+
+        Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.ROLLBACK_FAILED, run.outcome);
+        Assert.assertNotNull(run.actorFailure);
+        Assert.assertTrue("Rollback failure must remain visible to the Actor continuation",
+                hasCauseMessage(run.actorFailure, "NATIVE_MOVE_ROLLBACK_FAILED"));
+        Assert.assertTrue(run.authorityCommitCalled);
+        Assert.assertFalse(run.authorityFinalized);
+        Assert.assertEquals(7L, run.roomSequence);
+        Assert.assertEquals(run.source, run.finalPosition);
+        Assert.assertTrue(run.leaseQuarantined);
+        Assert.assertFalse(run.leaseReleased);
+        Assert.assertTrue(run.leaseReleaseRejected);
+        Assert.assertTrue(run.followupAdmissionBlocked);
+        Assert.assertTrue("The scheduler must enter its terminal fail-closed state",
+                run.actorSchedulerFailed);
+        Assert.assertEquals(Terrain.HIGH_GRASS, run.targetTerrainAfterRun);
+    }
+
+    private NativeLocalHostMoveRun runNativeLocalHostMoveTransaction(
+            boolean acceptAuthority, boolean driftWitnessBeforeAuthorityReply) throws Exception {
+        final int source = 12 * level.width() + 12;
+        final int target = source + 1;
+        final String requestId = "host-local-transaction-" + source
+                + (acceptAuthority ? "-accept" : driftWitnessBeforeAuthorityReply ? "-rollback-fail" : "-reject");
+        final Game previousActorSchedulerGame = Game.instance;
+        final com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final CountDownLatch startScheduler = new CountDownLatch(1);
+        final CountDownLatch commandIntercepted = new CountDownLatch(1);
+        final CountDownLatch authorityCommitCalled = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch renderFinalizerFinished = new CountDownLatch(1);
+        final CompletableFuture<NativeMoveStepMailboxTransaction.AuthorityResult> authorityReply =
+                new CompletableFuture<>();
+        final AtomicReference<NativeMoveTransaction.Request> requestRef = new AtomicReference<>();
+        final AtomicReference<LocalRoomAuthority.NativeMutationLease> leaseRef = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.Outcome> actorOutcome = new AtomicReference<>();
+        final AtomicReference<Throwable> actorFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> renderFinalizerFailure = new AtomicReference<>();
+        final AtomicReference<Thread> authorityCommitThread = new AtomicReference<>();
+        final AtomicBoolean authorityCommitWasCalled = new AtomicBoolean(false);
+        final AtomicBoolean authorityFinalized = new AtomicBoolean(false);
+        final AtomicBoolean authorityResultAccepted = new AtomicBoolean(false);
+        final AtomicInteger authorityDeliveryCount = new AtomicInteger();
+
+        Actor.clear();
+        Actor.resetNativeActorSchedulerFailure();
+        Actor.keepActorThreadAlive = true;
+        final NativeLocalHostMoveFixture room =
+                new NativeLocalHostMoveFixture(requestId, source, target);
+
+        Hero localHero = new Hero() {
+            private boolean commandSubmitted;
+
+            @Override
+            public boolean act() {
+                if (commandSubmitted) {
+                    throw new IllegalStateException("HOST_NATIVE_MOVE_ACT_REENTERED");
+                }
+                commandSubmitted = true;
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move moveAction =
+                        (com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move) curAction;
+                boolean submitted = NativeMoveStepMailboxTransaction.submitAuthoritativeLocal(
+                        this, moveAction, level, target, "host-player",
+                        requestRef, leaseRef,
+                        () -> {
+                            LocalRoomAuthority.NativeMoveAdmission admission =
+                                    room.admit(requestId, source, target);
+                            if (!admission.isAdmitted()) {
+                                throw new IllegalStateException(admission.getErrorCode());
+                            }
+                            requestRef.set(admission.getRequest());
+                            leaseRef.set(admission.getLease());
+                            return CompletableFuture.completedFuture(null);
+                        },
+                        () -> Dungeon.hero == this && Dungeon.level == level && curAction == moveAction,
+                        (request, prepared) -> {
+                            authorityCommitWasCalled.set(true);
+                            authorityCommitThread.set(Thread.currentThread());
+                            authorityCommitCalled.countDown();
+                            return authorityReply;
+                        },
+                        (outcome, failure) -> {
+                            actorOutcome.set(outcome);
+                            actorFailure.set(failure);
+                            Actor.keepActorThreadAlive = false;
+                            actorContinuationFinished.countDown();
+                        },
+                        (outcome, failure) -> {
+                            renderFinalizerFailure.set(failure);
+                            if (outcome == NativeMoveStepMailboxTransaction.Outcome.COMMITTED
+                                    && failure == null) {
+                                NativeMoveTransaction.Request request = requestRef.get();
+                                NativeMoveTransaction.Commit commit =
+                                        NativeMoveTransactionTest.validCommitFor(request);
+                                LocalRoomAuthority.Result finalized =
+                                        room.authority.finalizeLocalHostNativeMoveCommit(
+                                                leaseRef.get(), request, commit);
+                                authorityFinalized.set(true);
+                                authorityResultAccepted.set(finalized.isAccepted());
+                                authorityDeliveryCount.set(finalized.getDeliveries().size());
+                            }
+                            renderFinalizerFinished.countDown();
+                        });
+                if (!submitted) {
+                    throw new IllegalStateException("HOST_NATIVE_MOVE_TRANSACTION_SUBMISSION_REJECTED");
+                }
+                commandIntercepted.countDown();
+                return false;
+            }
+        };
+
+        localHero.heroClass = HeroClass.WARRIOR;
+        localHero.HP = localHero.HT = 20;
+        localHero.pos = source;
+        localHero.damageInterrupt = false;
+        localHero.curAction = new com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move(target);
+        Dungeon.hero = localHero;
+        Talent.initClassTalents(localHero);
+        Actor.add(localHero);
+        room.bindLocalHero(localHero);
+        level.setTestTerrain(Terrain.EMPTY, source, target);
+        Arrays.fill(level.visited, true);
+        Arrays.fill(level.mapped, true);
+        refreshPreflightFieldOfView(localHero, level);
+
+        seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+        com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+        Thread scheduler = null;
+        NativeActorCommandMailbox mailbox = null;
+        try {
+            seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
+            HeroSprite sprite = new HeroSprite(localHero);
+            new Group().add(sprite);
+            Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                    NativeMoveStepPreflight.evaluate(localHero, level, target));
+            final float cooldownBefore = localHero.cooldown();
+
+            scheduler = new Thread(() -> {
+                try {
+                    startScheduler.await();
+                    Actor.process();
+                } catch (Throwable failure) {
+                    schedulerFailure.set(failure);
+                }
+            }, "NativeLocalHostMove-Actor");
+            mailbox = new NativeActorCommandMailbox(scheduler, renderQueue::add);
+            Actor.bindNativeActorCommandMailbox(mailbox);
+            new Game(com.shatteredpixel.shatteredpixeldungeon.scenes.WelcomeScene.class, Game.platform) {{
+                requestedReset = false;
+            }};
+
+            scheduler.start();
+            startScheduler.countDown();
+            Assert.assertTrue("Host Hero action must be intercepted by the mailbox",
+                    commandIntercepted.await(3, TimeUnit.SECONDS));
+
+            Runnable renderAdmission = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Initial Host admission must be dispatched to Render", renderAdmission);
+            renderAdmission.run();
+            Runnable admissionCompletion = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Initial Host admission completion must return through Render",
+                    admissionCompletion);
+            admissionCompletion.run();
+
+            Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Prepared Host Hero step must dispatch authority work on Render",
+                    authorityDispatch);
+            authorityDispatch.run();
+            Assert.assertTrue("Render authority callback must receive the immutable prepared result",
+                    authorityCommitCalled.await(3, TimeUnit.SECONDS));
+            Assert.assertTrue("The Actor scheduler remains parked while Host authority is pending",
+                    scheduler.isAlive());
+
+            NativeMoveTransaction.Request admittedRequest = requestRef.get();
+            LocalRoomAuthority.NativeMutationLease admittedLease = leaseRef.get();
+            Assert.assertNotNull(admittedRequest);
+            Assert.assertNotNull(admittedLease);
+            Assert.assertEquals(source, admittedRequest.fromPosition);
+            Assert.assertEquals(target, admittedRequest.targetPosition);
+            Assert.assertTrue(admittedLease.isOpenForActorContinuation());
+            Assert.assertEquals(target, localHero.pos);
+            Assert.assertTrue(localHero.cooldown() > cooldownBefore);
+            Assert.assertFalse("Host movement must not animate before authority acceptance", sprite.isMoving);
+
+            if (driftWitnessBeforeAuthorityReply) {
+                // Simulate an out-of-band Native world mutation while the prepared journal owns
+                // the Actor turn. Rollback must refuse to claim recovery over this changed cell.
+                level.map[target] = Terrain.HIGH_GRASS;
+            }
+
+            authorityReply.complete(acceptAuthority
+                    ? NativeMoveStepMailboxTransaction.AuthorityResult.accepted(
+                            NativeMoveTransactionTest.validCommitFor(admittedRequest))
+                    : NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                            "HOST_TEST_AUTHORITY_REJECTION"));
+
+            Runnable authorityCompletion = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Authority result must return through Render before Actor continuation",
+                    authorityCompletion);
+            authorityCompletion.run();
+
+            Assert.assertTrue("The owner Actor continuation must finish after the authority verdict",
+                    actorContinuationFinished.await(3, TimeUnit.SECONDS));
+            Runnable renderFinalizer = renderQueue.poll(3, TimeUnit.SECONDS);
+            Assert.assertNotNull("Host lease finalizer must run on Render after Actor continuation",
+                    renderFinalizer);
+            renderFinalizer.run();
+            Assert.assertTrue("Host Render finalizer callback must complete",
+                    renderFinalizerFinished.await(3, TimeUnit.SECONDS));
+
+            scheduler.join(3000);
+            Assert.assertFalse("Actor scheduler must leave the Host turn after transaction finalization",
+                    scheduler.isAlive());
+
+            NativeLocalHostMoveRun run = new NativeLocalHostMoveRun();
+            run.source = source;
+            run.target = target;
+            run.outcome = actorOutcome.get();
+            run.actorFailure = actorFailure.get();
+            run.schedulerFailure = schedulerFailure.get();
+            run.authorityCommitCalled = authorityCommitWasCalled.get();
+            run.authorityCommitThread = authorityCommitThread.get();
+            run.authorityFinalized = authorityFinalized.get();
+            run.authorityResultAccepted = authorityResultAccepted.get();
+            run.authorityDeliveryCount = authorityDeliveryCount.get();
+            run.roomSequence = room.port.world.sequence;
+            run.finalPosition = localHero.pos;
+            run.cooldownBefore = cooldownBefore;
+            run.finalCooldown = localHero.cooldown();
+            run.targetTerrainAfterRun = level.map[target];
+            run.leaseReleased = admittedLease.isReleased();
+            run.leaseQuarantined = admittedLease.isQuarantined();
+            if (run.leaseQuarantined) {
+                run.leaseReleaseRejected = !admittedLease.release();
+                LocalRoomAuthority.NativeMoveAdmission retry =
+                        room.admit(requestId + "-followup", source, target);
+                run.followupAdmissionBlocked = !retry.isAdmitted()
+                        && "ROOM_NATIVE_MUTATION_IN_PROGRESS".equals(retry.getErrorCode());
+            }
+            run.actorSchedulerFailed = Actor.hasNativeActorSchedulerFailure();
+            run.renderFinalizerFailure = renderFinalizerFailure.get();
+            return run;
+        } finally {
+            Actor.keepActorThreadAlive = false;
+            if (mailbox != null) {
+                mailbox.invalidateContext();
+                Actor.bindNativeActorCommandMailbox(null);
+            }
+            if (scheduler != null) {
+                scheduler.interrupt();
+                scheduler.join(2000);
+            }
+            Actor.resetNativeActorSchedulerFailure();
+            com.watabou.noosa.Camera.main = previousCamera;
+            Game.instance = previousActorSchedulerGame;
+            Actor.clear();
+            Dungeon.hero = hero;
+        }
+    }
+    @Test
+    public void nativeMoveStepMutationStagesNeutralFloorStepAndRestoresOnRollback() {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        float cooldownBefore = remote.cooldown();
+        boolean spriteVisibleBefore = remote.sprite.visible;
+        boolean[] fovReference = remote.fieldOfView;
+        boolean[] fovBefore = fovReference.clone();
+
+        NativeMoveStepMutation.Prepared prepared =
+                NativeMoveStepMutation.prepare(remote, level, target);
+        Assert.assertEquals(NativeMoveStepMutation.State.PREPARED, prepared.state());
+        Assert.assertTrue("Only the narrowly permitted actor/cooldown delta may remain staged",
+                prepared.isReadyForAuthorityValidation());
+        Assert.assertEquals(target, remote.pos);
+        Assert.assertTrue("A native movement step must spend the SPD movement cost",
+                remote.cooldown() > cooldownBefore);
+        Assert.assertFalse("The asynchronous sprite tween must wait for authoritative acceptance",
+                remote.sprite.isMoving);
+        Assert.assertNull(Actor.findChar(source));
+        Assert.assertSame(remote, Actor.findChar(target));
+        Assert.assertEquals("Level terrain remains untouched", Terrain.EMPTY, level.map[target]);
+
+        prepared.rollback();
+
+        Assert.assertEquals(NativeMoveStepMutation.State.ROLLED_BACK, prepared.state());
+        Assert.assertEquals(source, remote.pos);
+        Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+        Assert.assertSame(fovReference, remote.fieldOfView);
+        Assert.assertArrayEquals(fovBefore, remote.fieldOfView);
+        Assert.assertEquals(spriteVisibleBefore, remote.sprite.visible);
+        Assert.assertFalse(remote.sprite.isMoving);
+        Assert.assertSame(remote, Actor.findChar(source));
+        Assert.assertNull(Actor.findChar(target));
+        Assert.assertEquals(Terrain.EMPTY, level.map[target]);
+    }
+
+    @Test
+    public void nativeMoveStepMutationCommitsOnlyAfterActorRevalidation() {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        float cooldownBefore = remote.cooldown();
+
+        NativeMoveStepMutation.Prepared prepared =
+                NativeMoveStepMutation.prepare(remote, level, target);
+        Assert.assertTrue(prepared.isReadyForAuthorityValidation());
+        float cooldownAfter = remote.cooldown();
+
+        prepared.commit();
+
+        Assert.assertEquals(NativeMoveStepMutation.State.COMMITTED, prepared.state());
+        Assert.assertEquals(target, remote.pos);
+        Assert.assertEquals(cooldownAfter, remote.cooldown(), 0.0001f);
+        Assert.assertTrue(cooldownAfter > cooldownBefore);
+        Assert.assertSame(remote, Actor.findChar(target));
+        Assert.assertNull(Actor.findChar(source));
+
+        try {
+            prepared.rollback();
+            Assert.fail("A committed Native move cannot be rolled back");
+        } catch (IllegalStateException expected) {
+            Assert.assertEquals("NATIVE_MOVE_ALREADY_COMMITTED", expected.getMessage());
+        }
+        prepared.close();
+        Assert.assertEquals(NativeMoveStepMutation.State.COMMITTED, prepared.state());
+        Assert.assertEquals(target, remote.pos);
+    }
+    @Test
+    public void nativeMoveStepMutationUsesActualScaledCooldownDelta() {
+        RemoteHero remote = createNativeMoveReadyRemote(true);
+        int source = remote.pos;
+        float cooldownBefore = remote.cooldown();
+
+        NativeMoveStepMutation.Prepared prepared =
+                NativeMoveStepMutation.prepare(remote, level, source + 1);
+        Assert.assertEquals(NativeMoveStepMutation.State.PREPARED, prepared.state());
+        Assert.assertTrue("Cripple must scale the neutral-floor action cost through Hero.speed()",
+                prepared.cooldownAfter() - cooldownBefore > 1.9f);
+        Assert.assertEquals("Cripple halves movement speed, so one step costs two ticks",
+                2f, prepared.cooldownAfter() - cooldownBefore, 0.0001f);
+        Assert.assertTrue(prepared.isReadyForAuthorityValidation());
+
+        prepared.rollback();
+        Assert.assertEquals(source, remote.pos);
+        Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+    }
+
+    @Test
+    public void nativeMoveStepMutationCloseDefaultsToRollback() {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        float cooldownBefore = remote.cooldown();
+
+        try (NativeMoveStepMutation.Prepared prepared =
+                     NativeMoveStepMutation.prepare(remote, level, source + 1)) {
+            Assert.assertEquals(NativeMoveStepMutation.State.PREPARED, prepared.state());
+            Assert.assertEquals(source + 1, remote.pos);
+        }
+
+        Assert.assertEquals(source, remote.pos);
+        Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+        Assert.assertFalse(remote.sprite.isMoving);
+        Assert.assertSame(remote, Actor.findChar(source));
+        Assert.assertNull(Actor.findChar(source + 1));
+    }
+
+    @Test
+    public void nativeMoveStepMutationFailsClosedWhenOccupancyChangesUnexpectedTerrain() {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        float cooldownBefore = remote.cooldown();
+        level.mutateAfterNextRemoteHeroOccupancy(target);
+
+        IllegalStateException failure = null;
+        try {
+            NativeMoveStepMutation.prepare(remote, level, target);
+        } catch (IllegalStateException expected) {
+            failure = expected;
+        }
+
+        Assert.assertNotNull("An unjournaled Level mutation must reject the prepared step", failure);
+        Assert.assertTrue("The known world mutation must remain visible for diagnosis",
+                level.map[target] == Terrain.DOOR);
+        Assert.assertEquals("The actor-owned position is compensated even when world rollback fails",
+                source, remote.pos);
+        Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+        Assert.assertFalse(remote.sprite.isMoving);
+        Assert.assertSame(remote, Actor.findChar(source));
+        Assert.assertNull(Actor.findChar(target));
+        Assert.assertTrue("The failure must expose a sticky rollback failure",
+                containsNativeMoveRollbackFailure(failure));
+    }
+
+    @Test
+    public void nativeMoveStepMailboxTransactionCompletesActorRenderActorThenRollsBack() throws Exception {
+        runNativeMoveStepMailboxTransaction(true);
+    }
+
+    @Test
+    public void nativeMoveStepMailboxTransactionRollsBackWhenRenderRejects() throws Exception {
+        runNativeMoveStepMailboxTransaction(false);
+    }
+
+    @Test
+    public void nativeMoveStepMailboxTransactionStopsSchedulerWhenPreparationRollbackFails() throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        final int source = remote.pos;
+        final int target = source + 1;
+        final float cooldownBefore = remote.cooldown();
+        level.mutateAfterNextRemoteHeroOccupancy(target);
+
+        final AtomicReference<Runnable> renderCallback = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        final AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final AtomicBoolean renderValidatorInvoked = new AtomicBoolean(false);
+        final CountDownLatch commandConsumed = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, command -> {
+                        if (!renderCallback.compareAndSet(null, command)) {
+                            throw new IllegalStateException("NATIVE_MOVE_TEST_RENDER_CALLBACK_OVERLAP");
+                        }
+                    });
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submit(remote, level, target,
+                        prepared -> {
+                            renderValidatorInvoked.set(true);
+                            return true;
+                        }, (completedOutcome, failure) -> {
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(Terrain.DOOR, level.map[target]);
+
+                Runnable callback = renderCallback.getAndSet(null);
+                Assert.assertNotNull(callback);
+                callback.run();
+
+                Assert.assertTrue(actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertFalse("The Render validator must not run after preparation failed",
+                        renderValidatorInvoked.get());
+                Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.PREPARATION_FAILED,
+                        outcome.get());
+                Assert.assertNotNull(completionFailure.get());
+                Assert.assertTrue("A failed Native rollback must fail the owner Actor scheduler",
+                        schedulerFailure.get() instanceof IllegalStateException);
+                Assert.assertTrue("The mailbox must enter its terminal state after rollback failure",
+                        mailbox.isClosed());
+                Assert.assertEquals("The unexpected world mutation must remain visible for diagnosis",
+                        Terrain.DOOR, level.map[target]);
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+                Assert.assertSame(remote, Actor.findChar(source));
+                Assert.assertNull(Actor.findChar(target));
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+
+    @Test
+    public void nativeMoveAuthorityExplicitRejectionRollsBackWithoutTerminallyClosingMailbox() throws Exception {
+        runNativeMoveAuthorityResult(
+                NativeMoveStepMailboxTransaction.AuthorityResult.rejected("STALE_WORLD_SEQUENCE"),
+                NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_REJECTION,
+                "STALE_WORLD_SEQUENCE", false);
+    }
+
+    @Test
+    public void nativeMoveAuthorityInvalidAcceptedCommitRollsBackAndStopsScheduler() throws Exception {
+        runNativeMoveAuthorityResult(
+                NativeMoveStepMailboxTransaction.AuthorityResult.accepted(
+                        new NativeMoveTransaction.Commit(null, null, null, null)),
+                NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_INVALID_AUTHORITY_COMMIT,
+                "NATIVE_MOVE_AUTHORITY_COMMIT_INVALID", true);
+    }
+
+    @Test
+    public void nativeMoveAuthorityTimeoutRollsBackAndStopsScheduler() throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        final int source = remote.pos;
+        final int target = source + 1;
+        final float cooldownBefore = remote.cooldown();
+        final String playerId = "remote-player";
+        final NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                playerId, "native-move-timeout-" + source, 1L, 2L, 0L,
+                Math.max(1, Dungeon.depth), Math.max(0, Dungeon.branch),
+                "host-player", 1L, source, target);
+
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final CompletableFuture<NativeMoveStepMailboxTransaction.AuthorityResult> authorityReply =
+                new CompletableFuture<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        final AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final CountDownLatch commandConsumed = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, playerId, request, () -> true,
+                        (moveRequest, prepared) -> authorityReply,
+                        (completedOutcome, failure) -> {
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(target, remote.pos);
+                Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull(authorityDispatch);
+                authorityDispatch.run();
+                Assert.assertEquals(1, mailbox.inFlightCount());
+                Assert.assertFalse(actorContinuationFinished.await(100, TimeUnit.MILLISECONDS));
+
+                authorityReply.completeExceptionally(new TimeoutException("authority-timeout"));
+                Runnable timeoutDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Timeout must return through Render before Actor continuation",
+                        timeoutDispatch);
+                timeoutDispatch.run();
+
+                Assert.assertTrue(actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_FAILURE,
+                        outcome.get());
+                Assert.assertTrue(completionFailure.get() instanceof TimeoutException);
+                Assert.assertEquals("authority-timeout", completionFailure.get().getMessage());
+                Assert.assertTrue(schedulerFailure.get() instanceof IllegalStateException);
+                Assert.assertTrue(mailbox.isClosed());
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+                Assert.assertSame(remote, Actor.findChar(source));
+                Assert.assertNull(Actor.findChar(target));
+                Assert.assertFalse(remote.sprite.isMoving);
+                Assert.assertEquals(0, mailbox.pendingCount());
+                Assert.assertEquals(0, mailbox.inFlightCount());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+    @Test
+    public void authoritativeMoveRoomLeaseReleasesOnRenderOnlyAfterActorRollback() throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        float cooldownBefore = remote.cooldown();
+        NativeRoomMoveLeaseFixture room =
+                new NativeRoomMoveLeaseFixture(remote, "lease-authority-reject-" + source, source, target);
+
+        BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        AtomicReference<NativeMoveStepMailboxTransaction.Outcome> renderOutcome = new AtomicReference<>();
+        AtomicBoolean renderFinalizerSawOpenLease = new AtomicBoolean(false);
+        CountDownLatch commandConsumed = new CountDownLatch(1);
+        CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, room.request.playerId, room.request, room.lease,
+                        () -> true,
+                        (moveRequest, prepared) -> CompletableFuture.completedFuture(
+                                NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                        "TEST_AUTHORITATIVE_REJECTION")),
+                        (completedOutcome, failure) -> {
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        }, (renderCompletedOutcome, renderFailure) -> {
+                            renderOutcome.set(renderCompletedOutcome);
+                            renderFinalizerSawOpenLease.set(room.lease.isOpenForActorContinuation());
+                            Assert.assertNotNull("Render finalizer must receive the confirmed rejection cause", renderFailure);
+                            Assert.assertEquals("TEST_AUTHORITATIVE_REJECTION", renderFailure.getMessage());
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(target, remote.pos);
+
+                Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Prepared move must reach the Render authority adapter", authorityDispatch);
+                authorityDispatch.run();
+
+                Runnable authorityReplyDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Authority result must return through Render", authorityReplyDispatch);
+                authorityReplyDispatch.run();
+
+                Assert.assertTrue("Actor must finish rollback before lease release",
+                        actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(
+                        NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_REJECTION,
+                        outcome.get());
+                Assert.assertEquals("TEST_AUTHORITATIVE_REJECTION", completionFailure.get().getMessage());
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+                Assert.assertFalse(remote.sprite.isMoving);
+                Assert.assertFalse("Lease must stay held until the Render finalizer executes",
+                        room.lease.isReleased());
+                Assert.assertEquals(1, mailbox.inFlightCount());
+
+                Runnable releaseDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Actor completion must enqueue exact lease release on Render",
+                        releaseDispatch);
+                releaseDispatch.run();
+
+                Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_REJECTION,
+                        renderOutcome.get());
+                Assert.assertTrue("Render finalizer must run while the exact room lease is still open",
+                        renderFinalizerSawOpenLease.get());
+                Assert.assertTrue(room.lease.isReleased());
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertNull(schedulerFailure.get());
+                Assert.assertEquals(0, mailbox.inFlightCount());
+                Assert.assertFalse(mailbox.isClosed());
+
+                LocalRoomAuthority.NativeMutationLeaseResult next =
+                        room.authority.acquireNativeMutationLease(room.guest,
+                                "lease-after-actor-rollback-" + source,
+                                room.port.world.seed, room.port.world.sequence,
+                                room.port.world.depth, room.port.world.branch,
+                                room.port.world.publisherPlayerId, room.port.world.publisherTerm);
+                Assert.assertTrue("Room-wide slot must reopen only after Render release: " + next.getErrorCode(), next.isAcquired());
+                Assert.assertTrue(next.getLease().release());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+
+    @Test
+    public void authoritativeNativeMoveCommitFinalizesRoomBeforeReleasingGuestLease() throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        level.setTestTerrain(Terrain.EMPTY, source, target);
+        refreshPreflightFieldOfView(remote, level);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        LocalRoomAuthorityTest.FakeNativePort port = new LocalRoomAuthorityTest.FakeNativePort();
+        port.requiredGameThread = Thread.currentThread();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = LocalRoomAuthorityTest.startTwoPlayerCoopMatch(
+                authority, "native-move-success-" + source, source);
+        port.boundRemoteHero = remote;
+        port.boundRemotePlayerId = guest.getPlayerId();
+
+        String requestId = "native-move-success-request-" + source;
+        NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), requestId, port.world.seed, 444L, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm, source, target);
+        Assert.assertTrue("The exact guest MOVE descriptor must be valid", request.isValid());
+
+        String wirePayload = "{\"expectedSeed\":" + request.expectedSeed
+                + ",\"expectedLevelSeed\":" + request.expectedLevelSeed
+                + ",\"expectedSequence\":" + request.expectedSequence
+                + ",\"expectedDepth\":" + request.expectedDepth
+                + ",\"expectedBranch\":" + request.expectedBranch
+                + ",\"expectedPublisherId\":" + new Json().toJson(request.expectedPublisherId)
+                + ",\"expectedPublisherTerm\":" + request.expectedPublisherTerm
+                + ",\"fromPosition\":" + request.fromPosition
+                + ",\"targetPosition\":" + request.targetPosition + "}";        NetworkMessage wireRequest = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST, wirePayload);
+        wireRequest.requestId = request.requestId;
+        wireRequest.senderId = guest.getPlayerId();
+        wireRequest.sequence = request.expectedSequence;
+
+        LocalRoomAuthority.NativeMutationLeaseResult leaseResult = authority.acquireNativeMutationLease(
+                guest, request.requestId, request.expectedSeed, request.expectedSequence,
+                request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        Assert.assertTrue("The exact authenticated guest lease must be acquired: "
+                + leaseResult.getErrorCode(), leaseResult.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = leaseResult.getLease();
+        Assert.assertTrue(lease.isBoundToRemoteHeroOnGameThread(remote));
+
+        try {
+            NativeMoveTransaction.Commit commit = NativeMoveTransactionTest.validCommitFor(request);
+            Assert.assertTrue("The authority receipt must match the exact request", commit.isValidFor(request));
+            LocalRoomAuthority.Result finalized =
+                    authority.finalizeNativeMoveCommit(lease, request, wireRequest, commit);
+            Assert.assertTrue("The room finalizer must accept the exact Native receipt: "
+                    + finalized.getErrorCode(), finalized.isAccepted());
+            Assert.assertFalse("The lease remains held until the mailbox releases it", lease.isReleased());
+            Assert.assertTrue("The mailbox releases the lease after finalization", lease.release());
+            Assert.assertTrue(lease.isReleased());
+            Assert.assertEquals(8L, port.world.sequence);
+            Assert.assertEquals(1, port.localSequenceCommitCalls);
+            Assert.assertEquals(7L, port.lastExpectedLocalSequence);
+            Assert.assertEquals(8L, port.lastCommittedLocalSequence);
+
+            java.util.Map<String, java.util.EnumMap<MessageType, Integer>> countsByRecipient =
+                    new java.util.HashMap<>();
+            for (LocalRoomAuthority.Delivery delivery : finalized.getDeliveries()) {
+                String recipient = delivery.getRecipientPlayerId();
+                Assert.assertTrue(guest.getPlayerId().equals(recipient) || "host-player".equals(recipient));
+                java.util.EnumMap<MessageType, Integer> counts = countsByRecipient.get(recipient);
+                if (counts == null) {
+                    counts = new java.util.EnumMap<>(MessageType.class);
+                    countsByRecipient.put(recipient, counts);
+                }
+                NetworkMessage delivered = delivery.getMessage();
+                Assert.assertEquals(8L, delivered.sequence);
+                MessageType type = delivered.messageType;
+                counts.put(type, counts.containsKey(type) ? counts.get(type) + 1 : 1);
+                if (type == MessageType.ACTION_ACCEPTED) {
+                    Assert.assertEquals(guest.getPlayerId(), recipient);
+                } else if (type == MessageType.ROOM_STATE) {
+                    JsonValue roomState = new JsonReader().parse(delivered.payloadJson);
+                    Assert.assertEquals(8L, roomState.getLong("sequence"));
+                    Assert.assertEquals("NATIVE_MOVE_COMMITTED", roomState.getString("reason"));
+                }
+            }
+            Assert.assertEquals(2, countsByRecipient.size());
+            Assert.assertEquals(Integer.valueOf(1),
+                    countsByRecipient.get(guest.getPlayerId()).get(MessageType.ACTION_ACCEPTED));
+            Assert.assertFalse(countsByRecipient.get("host-player").containsKey(MessageType.ACTION_ACCEPTED));
+            for (String recipient : new String[]{guest.getPlayerId(), "host-player"}) {
+                java.util.EnumMap<MessageType, Integer> counts = countsByRecipient.get(recipient);
+                Assert.assertEquals(Integer.valueOf(1), counts.get(MessageType.EVENT_BATCH));
+                Assert.assertEquals(Integer.valueOf(1), counts.get(MessageType.SNAPSHOT));
+                Assert.assertEquals(Integer.valueOf(1), counts.get(MessageType.ROOM_STATE));
+            }
+
+            LocalRoomAuthority.Result replay = authority.replayProcessedNativeMoveRequest(guest, wireRequest);
+            Assert.assertNotNull(replay);
+            Assert.assertTrue(replay.isAccepted());
+            Assert.assertEquals(2, replay.getDeliveries().size());
+            Assert.assertEquals(MessageType.ACTION_ACCEPTED, replay.getDeliveries().get(0).getMessage().messageType);
+            Assert.assertEquals(MessageType.ROOM_STATE, replay.getDeliveries().get(1).getMessage().messageType);
+            Assert.assertFalse(replay.getDeliveries().stream().anyMatch(
+                    item -> item.getMessage().messageType == MessageType.EVENT_BATCH));
+            Assert.assertFalse(replay.getDeliveries().stream().anyMatch(
+                    item -> item.getMessage().messageType == MessageType.SNAPSHOT));
+            Assert.assertEquals("Replay must not commit a second local sequence",
+                    1, port.localSequenceCommitCalls);
+        } finally {
+            if (!lease.isReleased()) lease.release();
+            RoomLobbyState.clear();
+        }
+    }
+    @Test
+    public void productionNativeMoveAuthorityBuildsNativeReceiptAndAdvancesNativeSequence() throws Exception {
+        MultiplayerManager manager = MultiplayerManager.getInstance();
+        manager.endSession();
+        RoomLobbyState.clear();
+        Dungeon.seed = 1234L;
+        TestTransport transport = new TestTransport();
+        manager.startSession("native-move-production-adapter", "host-player", transport, true);
+        Assert.assertTrue("The connected local host must pin the exact Dungeon seed",
+                manager.setLocalAuthoritySeed(1234L));
+        manager.updateLastSequence(7L);
+        com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion.initColors();
+        com.shatteredpixel.shatteredpixeldungeon.items.scrolls.Scroll.initLabels();
+
+        RemoteHero initialGuest = createNativeMoveReadyRemote();
+        Talent.initClassTalents(initialGuest);
+        int source = initialGuest.pos;
+        int target = source + 1;
+        String heroStateJson = SPDLevelSnapshot.currentHeroStateJson(initialGuest);
+        Assert.assertNotNull("A real Native guest proof must be captured", heroStateJson);
+        Actor.remove(initialGuest);
+        if (initialGuest.sprite != null) {
+            initialGuest.sprite.remove();
+            initialGuest.sprite = null;
+        }
+
+        SPDNativeRoomAuthorityPort nativePort = new SPDNativeRoomAuthorityPort(() -> true);
+        java.util.concurrent.atomic.AtomicBoolean useNativeRoomWorld =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        LocalRoomAuthorityTest.FakeNativePort roomPort = new LocalRoomAuthorityTest.FakeNativePort();
+        roomPort.requiredGameThread = Thread.currentThread();
+
+        LocalRoomAuthority.NativeRoomAuthorityPort adapter =
+                new LocalRoomAuthority.NativeRoomAuthorityPort() {
+            @Override public boolean isOnGameThread() {
+                return roomPort.isOnGameThread();
+            }
+            @Override public LocalRoomAuthority.WorldState currentWorld() {
+                return useNativeRoomWorld.get() ? nativePort.currentWorld() : roomPort.currentWorld();
+            }
+            @Override public Long currentLevelSeed() {
+                return useNativeRoomWorld.get() ? nativePort.currentLevelSeed() : roomPort.currentLevelSeed();
+            }
+            @Override public boolean commitLocalNativeMoveSequence(long expectedSequence, long committedSequence) {
+                if (!useNativeRoomWorld.get()) {
+                    return roomPort.commitLocalNativeMoveSequence(expectedSequence, committedSequence);
+                }
+                roomPort.localSequenceCommitCalls++;
+                roomPort.lastExpectedLocalSequence = expectedSequence;
+                roomPort.lastCommittedLocalSequence = committedSequence;
+                boolean committed = nativePort.commitLocalNativeMoveSequence(expectedSequence, committedSequence);
+                if (committed) roomPort.world = nativePort.currentWorld();
+                return committed;
+            }
+            @Override public boolean supportsGameMode(String gameMode) {
+                return roomPort.supportsGameMode(gameMode);
+            }
+            @Override public RemoteHero resolveAuthenticatedRemoteHero(String playerId) {
+                return roomPort.resolveAuthenticatedRemoteHero(playerId);
+            }
+            @Override public boolean isBoundToAuthenticatedActor(String playerId, RemoteHero actor) {
+                return roomPort.isBoundToAuthenticatedActor(playerId, actor);
+            }
+            @Override public boolean claimInitialPublisher(String playerId, long expectedSeed, long expectedSequence) {
+                return roomPort.claimInitialPublisher(playerId, expectedSeed, expectedSequence);
+            }
+            @Override public LocalRoomAuthority.ValidatedHeroState validateReadyProof(
+                    String playerId, String className, String heroState, long expectedSeed, long expectedSequence) {
+                return roomPort.validateReadyProof(playerId, className, heroState, expectedSeed, expectedSequence);
+            }
+            @Override public boolean canStartMatch(String gameMode, long seed, long sequence,
+                    java.util.List<LocalRoomAuthority.MemberView> roster) {
+                return roomPort.canStartMatch(gameMode, seed, sequence, roster);
+            }
+            @Override public NetworkMessage buildCurrentSnapshotMessage() {
+                return roomPort.buildCurrentSnapshotMessage();
+            }
+            @Override public LocalRoomAuthority.PlayerLeaveCommit commitPlayerLeave(
+                    String playerId, long expectedSeed, long expectedSequence, boolean inMatch) {
+                return roomPort.commitPlayerLeave(playerId, expectedSeed, expectedSequence, inMatch);
+            }
+            @Override public LocalRoomAuthority.PublisherDisconnectCommit commitPublisherDisconnect(
+                    String disconnectedPlayerId, long expectedSeed, long expectedSequence, long expectedPublisherTerm,
+                    boolean ownerDisconnected, boolean lobby, boolean inMatch) {
+                return roomPort.commitPublisherDisconnect(disconnectedPlayerId, expectedSeed, expectedSequence,
+                        expectedPublisherTerm, ownerDisconnected, lobby, inMatch);
+            }
+        };
+
+        LocalRoomAuthority roomAuthority =
+                new LocalRoomAuthority("host-player", "host-connection", adapter);
+        LocalRoomAuthority.Session guest = LocalRoomAuthorityTest.startTwoPlayerCoopMatch(
+                roomAuthority, "native-move-production-adapter-" + source, source);
+        String guestId = guest.getPlayerId();
+        manager.applyLevelPublisherChange("host-player", roomPort.world.publisherTerm);
+        useNativeRoomWorld.set(true);
+        Assert.assertEquals("The room and Native port must share the publisher term",
+                roomPort.world.publisherTerm, nativePort.currentWorld().publisherTerm);
+
+        String roomStatePayload = "{\"lifecycleVersion\":1,\"roomCreated\":true,\"roomClosed\":false,"
+                + "\"roomStatus\":\"PLAYING\",\"gameStatus\":\"PLAYING\",\"ownerId\":\"host-player\","
+                + "\"gameMode\":\"COOP_DUNGEON\",\"survivalRulesVersion\":null,\"survivalMaxDepth\":null,"
+                + "\"seed\":1234,\"depth\":" + Dungeon.depth + ",\"sequence\":7,"
+                + "\"maxPlayers\":" + RoomAuthorityRules.forMode("COOP_DUNGEON").getMaxPlayers()
+                + ",\"memberCount\":2,\"allReady\":true,\"worldSnapshotReady\":true,\"members\":["
+                + "{\"playerId\":\"host-player\",\"className\":\"WARRIOR\",\"state\":\"ALIVE\",\"ready\":true,\"connected\":true},"
+                + "{\"playerId\":" + new Json().toJson(guestId)
+                + ",\"className\":\"WARRIOR\",\"state\":\"ALIVE\",\"ready\":true,\"connected\":true}],"
+                + "\"reason\":\"MATCH_STARTED\"}";        manager.applyRoomState(new NetworkMessage(MessageType.ROOM_STATE, roomStatePayload));
+        Assert.assertNull("The production roster must satisfy room lifecycle validation", RoomLobbyState.getError());
+        com.shatteredpixel.shatteredpixeldungeon.multiplayer.RemotePlayer remotePlayer =
+                manager.getRemotePlayer(guestId);
+        Assert.assertNotNull("The authoritative roster must create the connected remote member", remotePlayer);
+
+        String levelJson = SPDLevelSnapshot.currentLevelJson();
+        JsonValue levelRoot = new JsonReader().parse(levelJson);
+        Assert.assertTrue("The live level snapshot must satisfy the Native schema",
+                SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot(
+                        levelJson, Dungeon.depth, Dungeon.seedCurDepth()));
+        Assert.assertTrue("The live Hero must match its embedded Native proof",
+                SPDNativeRoomAuthorityPort.sameNativeHeroProofProjection(
+                        SPDLevelSnapshot.currentHeroStateJson(Dungeon.hero),
+                        levelRoot.getString("heroStateJson"), true));
+
+        LocalRoomAuthority.WorldState nativeWorld = nativePort.currentWorld();
+        Assert.assertNotNull("The real Dungeon state must produce a Native world view", nativeWorld);
+        Assert.assertTrue("The real Dungeon snapshot must satisfy the full Native schema",
+                nativeWorld.completeSnapshot);
+        Assert.assertTrue("The local host must be the ready level publisher", nativeWorld.publisherReady);
+
+        LocalRoomAuthority.ValidatedHeroState guestProof = nativePort.validateReadyProof(
+                guestId, "WARRIOR", heroStateJson, 1234L, 7L);
+        Assert.assertNotNull("The production Native bootstrap must accept the guest Hero proof", guestProof);
+        Assert.assertTrue(remotePlayer.nativeBootstrapVerified);
+        Assert.assertTrue(remotePlayer.heroInstance instanceof RemoteHero);
+        RemoteHero remote = (RemoteHero) remotePlayer.heroInstance;
+        Assert.assertSame(remote, nativePort.resolveAuthenticatedRemoteHero(guestId));
+
+        if (remote.sprite == null || remote.sprite.parent == null) {
+            com.watabou.noosa.Camera previousCamera = com.watabou.noosa.Camera.main;
+            try {
+                com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
+                if (remote.sprite != null) {
+                    remote.sprite.remove();
+                    remote.sprite = null;
+                }
+                HeroSprite heroSprite = new HeroSprite(remote);
+                new Group().add(heroSprite);
+            } finally {
+                com.watabou.noosa.Camera.main = previousCamera;
+            }
+        }
+        Assert.assertEquals("Guest sprite must be attached before preflight",
+                NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.validateSprite(remote));
+        level.setTestTerrain(Terrain.EMPTY, source, target);
+        refreshPreflightFieldOfView(remote, level);
+        Assert.assertEquals("The production guest MOVE must pass Native preflight",
+                NativeMoveStepPreflight.Rejection.NONE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+        roomPort.boundRemoteHero = remote;
+        roomPort.boundRemotePlayerId = guestId;
+
+        long levelSeed = Dungeon.seedCurDepth();
+        String requestId = "native-move-production-request-" + source;
+        NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                guestId, requestId, 1234L, levelSeed, 7L, Dungeon.depth, Dungeon.branch,
+                roomPort.world.publisherPlayerId, roomPort.world.publisherTerm, source, target);
+        Assert.assertTrue("The production MOVE request must be valid for this Dungeon", request.isValid());
+        String wirePayload = "{\"expectedSeed\":" + request.expectedSeed
+                + ",\"expectedLevelSeed\":" + request.expectedLevelSeed
+                + ",\"expectedSequence\":" + request.expectedSequence
+                + ",\"expectedDepth\":" + request.expectedDepth
+                + ",\"expectedBranch\":" + request.expectedBranch
+                + ",\"expectedPublisherId\":" + new Json().toJson(request.expectedPublisherId)
+                + ",\"expectedPublisherTerm\":" + request.expectedPublisherTerm
+                + ",\"fromPosition\":" + request.fromPosition
+                + ",\"targetPosition\":" + request.targetPosition + "}";
+        NetworkMessage wireRequest = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST, wirePayload);
+        wireRequest.requestId = request.requestId;
+        wireRequest.senderId = guestId;
+        wireRequest.sequence = request.expectedSequence;
+
+        LocalRoomAuthority.NativeMutationLeaseResult leaseResult = roomAuthority.acquireNativeMutationLease(
+                guest, request.requestId, request.expectedSeed, request.expectedSequence,
+                request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        Assert.assertTrue("The production request must acquire its exact room lease: "
+                + leaseResult.getErrorCode(), leaseResult.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = leaseResult.getLease();
+        Assert.assertTrue("The room lease must bind the production RemoteHero",
+                lease.isBoundToRemoteHeroOnGameThread(remote));
+        Assert.assertEquals("The host world must begin at the request sequence",
+                7L, manager.getLastSequence());
+        float cooldownBefore = remote.cooldown();
+        BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        AtomicReference<NativeMoveTransaction.Commit> nativeCommit = new AtomicReference<>();
+        AtomicReference<NativeMoveStepMailboxTransaction.Outcome> actorOutcome = new AtomicReference<>();
+        AtomicReference<Throwable> actorCompletionFailure = new AtomicReference<>();
+        AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        AtomicBoolean nativeSequenceCommitted = new AtomicBoolean(false);
+        AtomicReference<LocalRoomAuthority.Result> finalizedRoomResult = new AtomicReference<>();
+        CountDownLatch commandConsumed = new CountDownLatch(1);
+        CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, guestId, request, lease,
+                        lease::isOpenForActorContinuation,
+                        (moveRequest, prepared) -> {
+                            Assert.assertSame(request, moveRequest);
+                            Assert.assertTrue("The exact room lease must still be current on Render",
+                                    lease.isCurrentOnGameThread());
+                            Assert.assertTrue("The lease must still resolve the production RemoteHero",
+                                    lease.isBoundToRemoteHeroOnGameThread(remote));
+                            NativeMoveTransaction.Commit commit =
+                                    nativePort.commitMove(moveRequest, prepared);
+                            Assert.assertNotNull(
+                                    "The production Native adapter must build the commit from the live Dungeon",
+                                    commit);
+                            Assert.assertTrue(commit.isValidFor(moveRequest));
+                            nativeCommit.set(commit);
+                            return CompletableFuture.completedFuture(
+                                    NativeMoveStepMailboxTransaction.AuthorityResult.accepted(commit));
+                        },
+                        (completedOutcome, failure) -> {
+                            actorOutcome.set(completedOutcome);
+                            actorCompletionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        },
+                        (completedOutcome, failure) -> {
+                            Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.COMMITTED,
+                                    completedOutcome);
+                            Assert.assertNull(failure);
+                            Assert.assertTrue("The lease must remain current through room finalization",
+                                    lease.isCurrentOnGameThread());
+                            LocalRoomAuthority.Result finalized = roomAuthority.finalizeNativeMoveCommit(
+                                    lease, request, wireRequest, nativeCommit.get());
+                            Assert.assertTrue("The real room finalizer must accept the production Native commit: "
+                                    + finalized.getErrorCode(), finalized.isAccepted());
+                            finalizedRoomResult.set(finalized);
+                            nativeSequenceCommitted.set(true);
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals("Native Actor preparation must stage the requested cell",
+                        target, remote.pos);
+                Assert.assertTrue("The native movement must spend its actual cooldown",
+                        remote.cooldown() > cooldownBefore);
+
+                Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("The prepared production request must reach the real adapter on Render",
+                        authorityDispatch);
+                authorityDispatch.run();
+
+                NativeMoveTransaction.Commit produced = nativeCommit.get();
+                Assert.assertNotNull(produced);
+                Assert.assertEquals(MessageType.ACTION_ACCEPTED, produced.acceptedAction.messageType);
+                Assert.assertEquals(MessageType.EVENT_BATCH, produced.eventBatch.messageType);
+                Assert.assertEquals(MessageType.SNAPSHOT, produced.postActionSnapshot.messageType);
+                Assert.assertEquals(8L, produced.acceptedAction.sequence);
+                Assert.assertEquals(8L, produced.eventBatch.sequence);
+                Assert.assertEquals(8L, produced.postActionSnapshot.sequence);
+
+                JsonValue accepted = new JsonReader().parse(produced.acceptedAction.payloadJson);
+                Assert.assertEquals("ACCEPTED", accepted.getString("status"));
+                Assert.assertEquals("PLAYER_MOVED", accepted.getString("eventType"));
+                Assert.assertEquals(8L, accepted.getLong("sequence"));
+                Assert.assertEquals(guestId, accepted.get("action").getString("playerId"));
+                Assert.assertEquals(source, accepted.get("action").getInt("fromPos"));
+                Assert.assertEquals(target, accepted.get("action").getInt("pos"));
+
+                JsonValue eventBatch = new JsonReader().parse(produced.eventBatch.payloadJson);
+                Assert.assertEquals(1, eventBatch.size);
+                Assert.assertEquals("PLAYER_MOVED", eventBatch.child.getString("eventType"));
+                Assert.assertEquals(guestId,
+                        eventBatch.child.get("action").getString("playerId"));
+                Assert.assertEquals(source, eventBatch.child.get("action").getInt("fromPos"));
+                Assert.assertEquals(target, eventBatch.child.get("action").getInt("pos"));
+
+                JsonValue snapshot = new JsonReader().parse(produced.postActionSnapshot.payloadJson);
+                Assert.assertEquals(8L, snapshot.getLong("sequence"));
+                Assert.assertEquals(1234L, snapshot.getLong("seed"));
+                Assert.assertEquals("COOP_DUNGEON", snapshot.getString("gameMode"));
+                Assert.assertTrue(snapshot.get("level").isObject());
+                JsonValue snapshotPlayers = snapshot.get("players");
+                Assert.assertEquals(2, snapshotPlayers.size);
+                boolean guestAtTarget = false;
+                boolean publisherPresent = false;
+                for (JsonValue player = snapshotPlayers.child; player != null; player = player.next) {
+                    String playerId = player.getString("player_id");
+                    if (guestId.equals(playerId)) {
+                        guestAtTarget = player.getInt("pos") == target;
+                    }
+                    if ("host-player".equals(playerId)) publisherPresent = true;
+                }
+                Assert.assertTrue("The complete native snapshot must contain the moved guest at target",
+                        guestAtTarget);
+                Assert.assertTrue("The complete native snapshot must retain the host publisher",
+                        publisherPresent);
+                Assert.assertEquals("The prepared MOVE must be the real Native commit",
+                        target, remote.pos);
+
+                Runnable authorityReplyDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("The accepted production authority result must return through Render",
+                        authorityReplyDispatch);
+                authorityReplyDispatch.run();
+                Assert.assertTrue(actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.COMMITTED, actorOutcome.get());
+                Assert.assertNull(actorCompletionFailure.get());
+                Assert.assertEquals(target, remote.pos);
+
+                Runnable renderFinalizer = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("The real Native sequence checkpoint must run after Actor commit",
+                        renderFinalizer);
+                renderFinalizer.run();
+                Assert.assertTrue(nativeSequenceCommitted.get());
+                Assert.assertEquals(8L, manager.getLastSequence());
+                Assert.assertEquals(8L, nativePort.currentWorld().sequence);
+                Assert.assertTrue(nativePort.currentWorld().completeSnapshot);
+                Assert.assertEquals(8L, roomPort.currentWorld().sequence);
+                Assert.assertEquals(1, roomPort.localSequenceCommitCalls);
+                Assert.assertEquals(7L, roomPort.lastExpectedLocalSequence);
+                Assert.assertEquals(8L, roomPort.lastCommittedLocalSequence);
+                Assert.assertTrue(lease.isReleased());
+
+                LocalRoomAuthority.Result finalized = finalizedRoomResult.get();
+                Assert.assertNotNull(finalized);
+                java.util.Map<String, java.util.EnumMap<MessageType, Integer>> deliveriesByPlayer =
+                        new java.util.HashMap<>();
+                for (LocalRoomAuthority.Delivery delivery : finalized.getDeliveries()) {
+                    String recipient = delivery.getRecipientPlayerId();
+                    Assert.assertTrue("Every finalizer delivery must target one authenticated room member",
+                            guestId.equals(recipient) || "host-player".equals(recipient));
+                    java.util.EnumMap<MessageType, Integer> counts = deliveriesByPlayer.get(recipient);
+                    if (counts == null) {
+                        counts = new java.util.EnumMap<>(MessageType.class);
+                        deliveriesByPlayer.put(recipient, counts);
+                    }
+                    MessageType type = delivery.getMessage().messageType;
+                    Assert.assertEquals("All finalized messages must carry the committed room sequence",
+                            8L, delivery.getMessage().sequence);
+                    counts.put(type, counts.containsKey(type) ? counts.get(type) + 1 : 1);
+                    if (type == MessageType.ACTION_ACCEPTED) {
+                        Assert.assertEquals("The direct acceptance receipt belongs only to the moving guest",
+                                guestId, recipient);
+                        Assert.assertSame(nativeCommit.get().acceptedAction, delivery.getMessage());
+                    } else if (type == MessageType.EVENT_BATCH) {
+                        Assert.assertSame(nativeCommit.get().eventBatch, delivery.getMessage());
+                    } else if (type == MessageType.SNAPSHOT) {
+                        Assert.assertSame(nativeCommit.get().postActionSnapshot, delivery.getMessage());
+                    } else if (type == MessageType.ROOM_STATE) {
+                        JsonValue committedRoomState = new JsonReader().parse(delivery.getMessage().payloadJson);
+                        Assert.assertEquals(8L, committedRoomState.getLong("sequence"));
+                        Assert.assertEquals("PLAYING", committedRoomState.getString("gameStatus"));
+                        Assert.assertEquals("NATIVE_MOVE_COMMITTED", committedRoomState.getString("reason"));
+                    }
+                }
+                Assert.assertEquals(2, deliveriesByPlayer.size());
+                Assert.assertEquals("Only the guest receives one direct ACTION_ACCEPTED",
+                        Integer.valueOf(1),
+                        deliveriesByPlayer.get(guestId).get(MessageType.ACTION_ACCEPTED));
+                Assert.assertFalse("The host must not receive the guest-only direct ACTION_ACCEPTED",
+                        deliveriesByPlayer.get("host-player").containsKey(MessageType.ACTION_ACCEPTED));
+                for (String recipient : new String[]{guestId, "host-player"}) {
+                    java.util.EnumMap<MessageType, Integer> counts = deliveriesByPlayer.get(recipient);
+                    Assert.assertEquals("Each member receives one authoritative MOVE EventBatch",
+                            Integer.valueOf(1), counts.get(MessageType.EVENT_BATCH));
+                    Assert.assertEquals("Each member receives one complete post-MOVE snapshot",
+                            Integer.valueOf(1), counts.get(MessageType.SNAPSHOT));
+                    Assert.assertEquals("Each member receives the committed room state",
+                            Integer.valueOf(1), counts.get(MessageType.ROOM_STATE));
+                }
+
+                LocalRoomAuthority.Result retry =
+                        roomAuthority.replayProcessedNativeMoveRequest(guest, wireRequest);
+                Assert.assertNotNull("The exact production MOVE retry must replay its cached receipt", retry);
+                Assert.assertTrue(retry.isAccepted());
+                Assert.assertEquals("An exact retry returns the cached receipt plus current direct room state",
+                        2, retry.getDeliveries().size());
+                Assert.assertEquals(guestId, retry.getDeliveries().get(0).getRecipientPlayerId());
+                Assert.assertEquals(MessageType.ACTION_ACCEPTED,
+                        retry.getDeliveries().get(0).getMessage().messageType);
+                Assert.assertEquals(guestId, retry.getDeliveries().get(1).getRecipientPlayerId());
+                Assert.assertEquals(MessageType.ROOM_STATE,
+                        retry.getDeliveries().get(1).getMessage().messageType);
+                Assert.assertEquals(8L, retry.getDeliveries().get(1).getMessage().sequence);
+                JsonValue replayRoomState = new JsonReader().parse(
+                        retry.getDeliveries().get(1).getMessage().payloadJson);
+                Assert.assertEquals(8L, replayRoomState.getLong("sequence"));
+                Assert.assertEquals("REQUEST_REPLAY", replayRoomState.getString("reason"));
+                Assert.assertFalse("An exact retry must not fan out the MOVE EventBatch again",
+                        retry.getDeliveries().stream().anyMatch(
+                                item -> item.getMessage().messageType == MessageType.EVENT_BATCH));
+                Assert.assertFalse("An exact retry must not fan out the Native snapshot again",
+                        retry.getDeliveries().stream().anyMatch(
+                                item -> item.getMessage().messageType == MessageType.SNAPSHOT));
+                Assert.assertEquals("An exact retry must not repeat the Native sequence commit",
+                        1, roomPort.localSequenceCommitCalls);
+
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertNull(schedulerFailure.get());
+                Assert.assertEquals(0, mailbox.pendingCount());
+                Assert.assertEquals(0, mailbox.inFlightCount());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        } finally {
+            RoomLobbyState.clear();
+        }
+    }
+    @Test
+    public void renderFinalizerFailureAfterActorCommitQuarantinesNativeMoveLease() throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        float cooldownBefore = remote.cooldown();
+        NativeRoomMoveLeaseFixture room =
+                new NativeRoomMoveLeaseFixture(remote, "lease-finalizer-failure-" + source, source, target);
+
+        BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        AtomicReference<Throwable> renderFinalizerFailure = new AtomicReference<>();
+        AtomicBoolean renderFinalizerSawOpenLease = new AtomicBoolean(false);
+        CountDownLatch commandConsumed = new CountDownLatch(1);
+        CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        NativeMoveTransaction.Commit acceptedCommit = NativeMoveTransactionTest.validCommitFor(room.request);
+        Assert.assertTrue("Test fixture must produce a valid authority commit for the exact request",
+                acceptedCommit.isValidFor(room.request));
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, room.request.playerId, room.request, room.lease,
+                        () -> true,
+                        (moveRequest, prepared) -> CompletableFuture.completedFuture(
+                                NativeMoveStepMailboxTransaction.AuthorityResult.accepted(
+                                        acceptedCommit)),
+                        (completedOutcome, failure) -> {
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        }, (renderCompletedOutcome, renderFailure) -> {
+                            renderFinalizerSawOpenLease.set(room.lease.isOpenForActorContinuation());
+                            Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.COMMITTED,
+                                    renderCompletedOutcome);
+                            Assert.assertNull(renderFailure);
+                            throw new IllegalStateException("LOCAL_SEQUENCE_FINALIZATION_FAILED");
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(target, remote.pos);
+                Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull(authorityDispatch);
+                authorityDispatch.run();
+                Runnable authorityReplyDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull(authorityReplyDispatch);
+                authorityReplyDispatch.run();
+
+                Assert.assertTrue(actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(NativeMoveStepMailboxTransaction.Outcome.COMMITTED, outcome.get());
+                Assert.assertNull(completionFailure.get());
+                Assert.assertEquals(target, remote.pos);
+                Assert.assertTrue("Actor commit must retain its scheduler cooldown", remote.cooldown() > cooldownBefore);
+
+                Runnable finalizerDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Render finalizer must run after Actor commit", finalizerDispatch);
+                try {
+                    finalizerDispatch.run();
+                } catch (Throwable failure) {
+                    renderFinalizerFailure.set(failure);
+                }
+
+                Assert.assertTrue("Finalizer must observe the exact lease before quarantine",
+                        renderFinalizerSawOpenLease.get());
+                // The queued Render dispatcher may observe/log the exception without rethrowing
+                // it to this Runnable caller; the security invariant is the quarantined lease.
+                Assert.assertTrue("The room lease must be quarantined, not released",
+                        room.lease.isQuarantined());
+                Assert.assertFalse(room.lease.isOpenForActorContinuation());
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertNotNull("The owner Actor scheduler must receive the finalization failure",
+                        schedulerFailure.get());
+                LocalRoomAuthority.NativeMutationLeaseResult blocked =
+                        room.authority.acquireNativeMutationLease(room.guest,
+                                "lease-after-finalizer-failure-" + source,
+                                room.port.world.seed, room.port.world.sequence,
+                                room.port.world.depth, room.port.world.branch,
+                                room.port.world.publisherPlayerId, room.port.world.publisherTerm);
+                Assert.assertFalse("A quarantined Native world cannot admit another MOVE", blocked.isAcquired());
+                Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", blocked.getErrorCode());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+
+    @Test
+    public void pendingAuthoritativeMoveInvalidationReleasesRoomLeaseWithoutStartingActorMutation()
+            throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        int source = remote.pos;
+        int target = source + 1;
+        NativeRoomMoveLeaseFixture room =
+                new NativeRoomMoveLeaseFixture(remote, "lease-pending-cancel-" + source, source, target);
+        BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox =
+                    new NativeActorCommandMailbox(actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, room.request.playerId, room.request, room.lease,
+                        () -> true,
+                        (moveRequest, prepared) -> {
+                            Assert.fail("Invalidated pending command must never call authority");
+                            return CompletableFuture.completedFuture(
+                                    NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                            "UNREACHABLE"));
+                        }, (completedOutcome, failure) ->
+                                Assert.fail("Invalidated pending command must not enter Actor completion")));
+
+                Assert.assertEquals(1, mailbox.pendingCount());
+                Assert.assertEquals(source, remote.pos);
+                mailbox.invalidateContext();
+
+                Assert.assertEquals(0, mailbox.pendingCount());
+                Assert.assertFalse("Pending cancellation has not yet released its room lease",
+                        room.lease.isReleased());
+                Runnable releaseDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Invalidation must queue resource-only Render cleanup", releaseDispatch);
+                releaseDispatch.run();
+Assert.assertTrue(room.lease.isReleased());
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(0, mailbox.inFlightCount());
+                Assert.assertTrue(mailbox.isClosed());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+
+
+    private static Object readPrivateField(Object target, String fieldName) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    private static long readPrivateLongField(Object target, String fieldName) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        return field.getLong(target);
+    }
+    private static void setPrivateField(Object target, String fieldName, Object value) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+
+    private static final class ConnectedLanHostTransport extends LANTransport {
+        @Override
+        public void connect(String endpoint, TransportCallback callback) {
+            // The test exercises local authority admission, not socket startup or peer traffic.
+        }
+
+        @Override
+        public boolean isConnected() {
+            return true;
+        }
+
+        @Override
+        public void disconnect() {
+            // No socket was opened by this test transport.
+        }
+    }
+    /**
+     * In-memory LAN host transport for production peer-listener integration tests.
+     * It drives the real listener/authentication/authority pipeline without opening sockets.
+     */
+    private static final class RecordingConnectedLanHostTransport extends LANTransport {
+        private volatile PeerListener peerListener;
+        private final Map<String, java.util.List<NetworkMessage>> sentByConnection = new HashMap<>();
+
+        @Override public void setPeerListener(PeerListener listener) {
+            super.setPeerListener(listener);
+            peerListener = listener;
+        }
+
+        @Override public void connect(String endpoint, TransportCallback callback) {
+            if (callback != null) callback.onConnected();
+        }
+
+        @Override public boolean isConnected() { return true; }
+
+        @Override public synchronized boolean sendToConnectionId(
+                String connectionId, NetworkMessage message) {
+            if (connectionId == null || message == null) return false;
+            try {
+                sentByConnection.computeIfAbsent(connectionId, ignored -> new ArrayList<>())
+                        .add(NetworkMessage.parseJson(message.toJson()));
+                return true;
+            } catch (RuntimeException malformed) {
+                return false;
+            }
+        }
+
+        @Override public boolean disconnectPeerConnectionId(String connectionId) {
+            return connectionId != null;
+        }
+
+        @Override public void disconnect() { }
+
+        void connectPeer(String connectionId, String transportPlayerId) {
+            PeerListener listener = peerListener;
+            if (listener == null) throw new IllegalStateException("TEST_PEER_LISTENER_NOT_INSTALLED");
+            listener.onPeerConnected(connectionId, transportPlayerId);
+        }
+
+        void sendPeerMessage(String connectionId, String transportPlayerId, NetworkMessage message) {
+            PeerListener listener = peerListener;
+            if (listener == null) throw new IllegalStateException("TEST_PEER_LISTENER_NOT_INSTALLED");
+            listener.onPeerMessage(connectionId, transportPlayerId, message);
+        }
+
+        synchronized NetworkMessage lastSent(String connectionId) {
+            java.util.List<NetworkMessage> messages = sentByConnection.get(connectionId);
+            return messages == null || messages.isEmpty()
+                    ? null : messages.get(messages.size() - 1);
+        }
+
+        synchronized java.util.List<NetworkMessage> sentMessages(String connectionId) {
+            java.util.List<NetworkMessage> messages = sentByConnection.get(connectionId);
+            return messages == null ? java.util.Collections.emptyList()
+                    : new ArrayList<>(messages);
+        }
+
+        synchronized void clearSentMessages(String connectionId) {
+            sentByConnection.remove(connectionId);
+        }
+    }
+    private static final class NativeLocalHostMoveFixture {
+        final LocalRoomAuthorityTest.FakeNativePort port;
+        final LocalRoomAuthority authority;
+        final LocalRoomAuthority.Session host;
+
+        NativeLocalHostMoveFixture(String suffix, int source, int target) {
+            port = new LocalRoomAuthorityTest.FakeNativePort();
+            port.requiredGameThread = Thread.currentThread();
+            authority = new LocalRoomAuthority("host-player", "host-connection", port);
+            LocalRoomAuthorityTest.startTwoPlayerCoopMatch(
+                    authority, "native-local-host-" + suffix, source);
+            host = authority.getHostSession();
+        }
+
+        void bindLocalHero(Hero actor) {
+            port.boundLocalHero = actor;
+            port.boundLocalPlayerId = host.getPlayerId();
+        }
+
+        LocalRoomAuthority.NativeMoveAdmission admit(String requestId, int source, int target) {
+            return authority.admitLocalHostNativeMoveRequest(host, requestId, source, target, 444L);
+        }
+    }
+
+    private static final class NativeLocalHostMoveRun {
+        int source;
+        int target;
+        int finalPosition;
+        long roomSequence;
+        int authorityDeliveryCount;
+        float cooldownBefore;
+        float finalCooldown;
+        int targetTerrainAfterRun;
+        boolean authorityCommitCalled;
+        boolean authorityFinalized;
+        boolean authorityResultAccepted;
+        boolean leaseReleased;
+        boolean leaseQuarantined;
+        boolean leaseReleaseRejected;
+        boolean followupAdmissionBlocked;
+        boolean actorSchedulerFailed;
+        Thread authorityCommitThread;
+        NativeMoveStepMailboxTransaction.Outcome outcome;
+        Throwable actorFailure;
+        Throwable schedulerFailure;
+        Throwable renderFinalizerFailure;
+    }
+
+    private static boolean hasCauseMessage(Throwable failure, String expectedMessage) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (expectedMessage.equals(current.getMessage())) return true;
+        }
+        return false;
+    }
+    private static final class NativeRoomMoveLeaseFixture {
+        final LocalRoomAuthorityTest.FakeNativePort port;
+        final LocalRoomAuthority authority;
+        final LocalRoomAuthority.Session guest;
+        final LocalRoomAuthority.NativeMutationLease lease;
+        final NativeMoveTransaction.Request request;
+
+        NativeRoomMoveLeaseFixture(RemoteHero actor, String requestId, int source, int target) {
+            port = new LocalRoomAuthorityTest.FakeNativePort();
+            port.requiredGameThread = Thread.currentThread();
+            authority = new LocalRoomAuthority("host-player", "host-connection", port);
+            guest = LocalRoomAuthorityTest.startTwoPlayerCoopMatch(
+                    authority, "native-move-lease-" + source);
+            port.boundRemoteHero = actor;
+            port.boundRemotePlayerId = guest.getPlayerId();
+            request = new NativeMoveTransaction.Request(
+                    guest.getPlayerId(), requestId, port.world.seed, 901L, port.world.sequence,
+                    port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                    port.world.publisherTerm, source, target);
+            Assert.assertTrue("Test request must satisfy the Native MOVE contract", request.isValid());
+            LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                    guest, request.requestId, request.expectedSeed, request.expectedSequence,
+                    request.expectedDepth, request.expectedBranch,
+                    request.expectedPublisherId, request.expectedPublisherTerm);
+            Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+            lease = acquired.getLease();
+            Assert.assertTrue("Authenticated guest lease must bind the exact RemoteHero replica",
+                    lease.isBoundToRemoteHeroOnGameThread(actor));
+        }
+    }
+
+    private void runNativeMoveAuthorityResult(
+            NativeMoveStepMailboxTransaction.AuthorityResult authorityResult,
+            NativeMoveStepMailboxTransaction.Outcome expectedOutcome,
+            String expectedFailureMessage,
+            boolean expectTerminalMailbox) throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        final int source = remote.pos;
+        final int target = source + 1;
+        final float cooldownBefore = remote.cooldown();
+        final String playerId = "remote-player";
+        final NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                playerId, "native-move-" + source, 1L, 2L, 0L,
+                Math.max(1, Dungeon.depth), Math.max(0, Dungeon.branch),
+                "host-player", 1L, source, target);
+
+        final BlockingQueue<Runnable> renderQueue = new LinkedBlockingQueue<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        final AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final AtomicReference<Thread> authorityThread = new AtomicReference<>();
+        final AtomicBoolean authorityCalled = new AtomicBoolean(false);
+        final CountDownLatch commandConsumed = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, renderQueue::add);
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+
+                Assert.assertFalse("The authenticated session identity must match the move request",
+                        NativeMoveStepMailboxTransaction.submitAuthoritative(
+                                remote, level, target, "different-player", request, () -> true,
+                                (moveRequest, prepared) ->
+                                        CompletableFuture.completedFuture(authorityResult),
+                                (completedOutcome, failure) -> { }));
+
+                Assert.assertTrue(NativeMoveStepMailboxTransaction.submitAuthoritative(
+                        remote, level, target, playerId, request, () -> true,
+                        (moveRequest, prepared) -> {
+                            authorityCalled.set(true);
+                            authorityThread.set(Thread.currentThread());
+                            Assert.assertSame(request, moveRequest);
+                            Assert.assertEquals(source, prepared.source());
+                            Assert.assertEquals(target, prepared.target());
+                            Assert.assertEquals(playerId, moveRequest.playerId);
+                            return CompletableFuture.completedFuture(authorityResult);
+                        }, (completedOutcome, failure) -> {
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            actorContinuationFinished.countDown();
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue(mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.set(failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue(commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals(target, remote.pos);
+                Assert.assertTrue(remote.cooldown() > cooldownBefore);
+                Assert.assertFalse(remote.sprite.isMoving);
+
+                Runnable authorityDispatch = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Prepared move must be delivered to the authority adapter", authorityDispatch);
+                authorityDispatch.run();
+                Runnable authorityCompletion = renderQueue.poll(3, TimeUnit.SECONDS);
+                Assert.assertNotNull("Authority reply must return through Render before Actor continuation",
+                        authorityCompletion);
+                authorityCompletion.run();
+
+                Assert.assertTrue(actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertTrue(actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertTrue(authorityCalled.get());
+                Assert.assertSame(Thread.currentThread(), authorityThread.get());
+                Assert.assertEquals(expectedOutcome, outcome.get());
+                Assert.assertNotNull(completionFailure.get());
+                Assert.assertEquals(expectedFailureMessage, completionFailure.get().getMessage());
+                Assert.assertEquals(source, remote.pos);
+                Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+                Assert.assertSame(remote, Actor.findChar(source));
+                Assert.assertNull(Actor.findChar(target));
+                Assert.assertFalse(remote.sprite.isMoving);
+                Assert.assertEquals(0, mailbox.pendingCount());
+                Assert.assertEquals(0, mailbox.inFlightCount());
+                Assert.assertEquals(expectTerminalMailbox, mailbox.isClosed());
+                Assert.assertEquals(expectTerminalMailbox,
+                        schedulerFailure.get() instanceof IllegalStateException);
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+    private void runNativeMoveStepMailboxTransaction(boolean renderAccepts) throws Exception {
+        RemoteHero remote = createNativeMoveReadyRemote();
+        final int source = remote.pos;
+        final int target = source + 1;
+        final float cooldownBefore = remote.cooldown();
+        final AtomicReference<Runnable> renderCallback = new AtomicReference<>();
+        final AtomicReference<Thread> renderThread = new AtomicReference<>();
+        final AtomicReference<Thread> actorContinuationThread = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.Outcome> outcome = new AtomicReference<>();
+        final AtomicReference<Throwable> completionFailure = new AtomicReference<>();
+        final AtomicReference<Throwable> schedulerFailure = new AtomicReference<>();
+        final AtomicReference<NativeMoveStepMailboxTransaction.PreparedResult> renderValue =
+                new AtomicReference<>();
+        final AtomicBoolean duplicateAcceptedDuringRender = new AtomicBoolean(true);
+        final AtomicBoolean duplicateAcceptedDuringActorContinuation = new AtomicBoolean(true);
+        final AtomicBoolean leaseHeldDuringRender = new AtomicBoolean(false);
+        final CountDownLatch commandConsumed = new CountDownLatch(1);
+        final CountDownLatch actorContinuationFinished = new CountDownLatch(1);
+        final CountDownLatch actorSchedulerFinished = new CountDownLatch(1);
+
+        try (NativeMoveActorThreadHarness actorThread = new NativeMoveActorThreadHarness()) {
+            NativeActorCommandMailbox mailbox = new NativeActorCommandMailbox(
+                    actorThread.thread, command -> {
+                        if (!renderCallback.compareAndSet(null, command)) {
+                            throw new IllegalStateException("NATIVE_MOVE_TEST_RENDER_CALLBACK_OVERLAP");
+                        }
+                    });
+            try {
+                Actor.bindNativeActorCommandMailbox(mailbox);
+                Assert.assertTrue("The move bridge must reserve the bound Actor mailbox",
+                        NativeMoveStepMailboxTransaction.submit(remote, level, target, prepared -> {
+                            renderThread.set(Thread.currentThread());
+                            renderValue.set(prepared);
+                            leaseHeldDuringRender.set(mailbox.inFlightCount() == 1);
+                            duplicateAcceptedDuringRender.set(Actor.submitNativeActorCommand(
+                                    remote, () -> Boolean.TRUE, (value, failure) -> { }));
+                            return prepared.source() == source && prepared.target() == target
+                                    && prepared.cooldownBefore() == cooldownBefore
+                                    && prepared.cooldownAfter() > cooldownBefore
+                                    && renderAccepts;
+                        }, (completedOutcome, failure) -> {
+                            actorContinuationThread.set(Thread.currentThread());
+                            outcome.set(completedOutcome);
+                            completionFailure.set(failure);
+                            duplicateAcceptedDuringActorContinuation.set(
+                                    Actor.submitNativeActorCommand(
+                                            remote, () -> Boolean.TRUE, (value, problem) -> { }));
+                            actorContinuationFinished.countDown();
+                        }));
+
+                actorThread.post(() -> {
+                    try {
+                        Assert.assertTrue("The exact scheduled RemoteHero must consume the command",
+                                mailbox.runForActor(remote));
+                        commandConsumed.countDown();
+                        mailbox.awaitRenderCompletion(remote);
+                    } catch (Throwable failure) {
+                        schedulerFailure.compareAndSet(null, failure);
+                        commandConsumed.countDown();
+                    } finally {
+                        actorSchedulerFinished.countDown();
+                    }
+                });
+
+                Assert.assertTrue("Actor command must be consumed before Render handoff",
+                        commandConsumed.await(3, TimeUnit.SECONDS));
+                Assert.assertEquals("The native mutation is staged on the Actor thread",
+                        target, remote.pos);
+                Assert.assertTrue(remote.cooldown() > cooldownBefore);
+                Assert.assertFalse("No asynchronous sprite tween is started before authority commit",
+                        remote.sprite.isMoving);
+                Assert.assertEquals(1, mailbox.inFlightCount());
+
+                Runnable callback = renderCallback.getAndSet(null);
+                Assert.assertNotNull("The mailbox must dispatch immutable move data to Render", callback);
+                callback.run();
+
+                Assert.assertTrue("The Actor continuation must execute after Render returns",
+                        actorContinuationFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertTrue("The Actor scheduler must leave the mailbox wait",
+                        actorSchedulerFinished.await(3, TimeUnit.SECONDS));
+                Assert.assertNull("No scheduler failure is expected for a normal Render verdict",
+                        schedulerFailure.get());
+                Assert.assertSame("The Render validator runs on the caller's Render thread",
+                        Thread.currentThread(), renderThread.get());
+                Assert.assertSame("The final continuation must return to the owning Actor thread",
+                        actorThread.thread, actorContinuationThread.get());
+                Assert.assertTrue("The per-actor lease must remain held throughout Render validation",
+                        leaseHeldDuringRender.get());
+                Assert.assertFalse("A second command for the same actor must be rejected during Render",
+                        duplicateAcceptedDuringRender.get());
+                Assert.assertFalse("A second command must remain rejected until Actor continuation returns",
+                        duplicateAcceptedDuringActorContinuation.get());
+                Assert.assertNotNull(renderValue.get());
+                Assert.assertEquals(source, renderValue.get().source());
+                Assert.assertEquals(target, renderValue.get().target());
+                Assert.assertEquals(renderAccepts
+                                ? NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_RENDER_VALIDATION
+                                : NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_RENDER_REJECTION,
+                        outcome.get());
+                Assert.assertNull(completionFailure.get());
+
+                Assert.assertEquals("The staged move must always be rolled back until an authority commit exists",
+                        source, remote.pos);
+                Assert.assertEquals(cooldownBefore, remote.cooldown(), 0.0001f);
+                Assert.assertSame(remote, Actor.findChar(source));
+                Assert.assertNull(Actor.findChar(target));
+                Assert.assertFalse(remote.sprite.isMoving);
+                Assert.assertEquals(0, mailbox.pendingCount());
+                Assert.assertEquals(0, mailbox.inFlightCount());
+            } finally {
+                Actor.bindNativeActorCommandMailbox(null);
+                mailbox.close();
+            }
+        }
+    }
+
+    private static final class NativeMoveActorThreadHarness implements AutoCloseable {
+        private final BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        private final AtomicBoolean open = new AtomicBoolean(true);
+        private final CountDownLatch started = new CountDownLatch(1);
+        final Thread thread;
+
+        NativeMoveActorThreadHarness() throws InterruptedException {
+            thread = new Thread(() -> {
+                started.countDown();
+                while (open.get()) {
+                    try {
+                        tasks.take().run();
+                    } catch (InterruptedException interrupted) {
+                        if (!open.get()) return;
+                    }
+                }
+            }, "NativeMoveStepMailboxTest-Actor");
+            thread.start();
+            Assert.assertTrue("Actor thread harness must start",
+                    started.await(2, TimeUnit.SECONDS));
+        }
+
+        void post(Runnable task) {
+            tasks.add(task);
+        }
+
+        @Override
+        public void close() throws InterruptedException {
+            open.set(false);
+            thread.interrupt();
+            thread.join(2000);
+            Assert.assertFalse("Actor thread harness must stop", thread.isAlive());
+        }
+    }
+
+    private static boolean containsNativeMoveRollbackFailure(Throwable failure) {
+        if (failure == null) return false;
+        if (failure instanceof NativeMoveMutationJournal.RollbackFailureException) return true;
+        if (containsNativeMoveRollbackFailure(failure.getCause())) return true;
+        for (Throwable suppressed : failure.getSuppressed()) {
+            if (containsNativeMoveRollbackFailure(suppressed)) return true;
+        }
+        return false;
     }
 
     @Test
@@ -211,9 +3151,9 @@ public class NativeCombatRuntimeIntegrationTest {
         int target = remote.pos + 1;
         level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
 
-        boolean[] actorFieldOfView = new boolean[level.length()];
+        refreshPreflightFieldOfView(remote, level);
+        boolean[] actorFieldOfView = remote.fieldOfView;
         boolean[] actorFieldOfViewBefore = actorFieldOfView.clone();
-        remote.fieldOfView = actorFieldOfView;
 
         Assert.assertEquals(NativeMoveStepPreflight.Rejection.NONE,
                 NativeMoveStepPreflight.evaluate(remote, level, target));
@@ -250,6 +3190,8 @@ public class NativeCombatRuntimeIntegrationTest {
                 NativeMoveStepPreflight.evaluate(remote, level, target));
 
         remote.subClass = HeroSubClass.NONE;
+        // The next legal evaluation also needs a current actor-owned FOV snapshot.
+        refreshPreflightFieldOfView(remote, level);
         // Attach the visual only after buff setup: Char.add() may emit localized status text
         // when a sprite exists, while this Core test intentionally has no message assets.
         attachPreflightSprite(remote);
@@ -257,6 +3199,204 @@ public class NativeCombatRuntimeIntegrationTest {
                 NativeMoveStepPreflight.evaluate(remote, level, target));
     }
 
+    @Test
+    public void nativeMovePreflightRejectsAutomaticSearchSideEffectsAndStaleFieldOfView() {
+        RemoteHero remote = new RemoteHero();
+        remote.heroClass = HeroClass.WARRIOR;
+        remote.HP = remote.HT = 20;
+        remote.pos = 12 * level.width() + 12;
+        Actor.add(remote);
+
+        int target = remote.pos + 1;
+        level.setTestTerrain(Terrain.EMPTY, remote.pos, target);
+        refreshPreflightFieldOfView(remote, level);
+
+        int visibleSecret = -1;
+        for (int cell = 0; cell < remote.fieldOfView.length; cell++) {
+            if (cell != remote.pos && cell != target && remote.fieldOfView[cell]) {
+                visibleSecret = cell;
+                break;
+            }
+        }
+        Assert.assertTrue("The headless fixture must expose a visible cell for search fencing",
+                visibleSecret >= 0);
+        level.setTestTerrain(Terrain.SECRET_TRAP, visibleSecret);
+        level.secret[visibleSecret] = true;
+        refreshPreflightFieldOfView(remote, level);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        level.secret[visibleSecret] = false;
+        level.setTestTerrain(Terrain.EMPTY, visibleSecret);
+        remote.fieldOfView = new boolean[level.length()];
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_FIELD_OF_VIEW_STALE,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        refreshPreflightFieldOfView(remote, level);
+        Buff.affect(remote, Foresight.class);
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+
+        Buff.detach(remote, Foresight.class);
+        TalismanOfForesight talisman = new TalismanOfForesight();
+        TalismanOfForesight.Foresight talismanBuff = talisman.new Foresight();
+        Assert.assertTrue("The Talisman passive buff must attach to the remote actor",
+                talismanBuff.attachTo(remote));
+        Assert.assertEquals(NativeMoveStepPreflight.Rejection.ACTOR_AUTOMATIC_SEARCH_SIDE_EFFECTS,
+                NativeMoveStepPreflight.evaluate(remote, level, target));
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessCapturesAStableAdmittedStepWithoutMutation() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, target);
+
+        Assert.assertEquals(remote.pos, witness.sourceCell());
+        Assert.assertEquals(target, witness.targetCell());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+        Assert.assertTrue(witness.isCurrent());
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessDetectsActorSchedulerAndFieldOfViewDrift() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, target);
+        int source = remote.pos;
+        float cooldown = remote.cooldown();
+        boolean[] originalFieldOfView = remote.fieldOfView;
+
+        remote.pos = target;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.ACTOR_POSITION_CHANGED,
+                witness.firstDifference());
+        remote.pos = source;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        remote.restoreMultiplayerCooldown(cooldown + 1f);
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.ACTOR_SCHEDULER_CHANGED,
+                witness.firstDifference());
+        remote.restoreMultiplayerCooldown(cooldown);
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        boolean oldValue = originalFieldOfView[0];
+        originalFieldOfView[0] = !oldValue;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.ACTOR_FIELD_OF_VIEW_CHANGED,
+                witness.firstDifference());
+        originalFieldOfView[0] = oldValue;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        remote.fieldOfView = originalFieldOfView.clone();
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.ACTOR_FIELD_OF_VIEW_REPLACED,
+                witness.firstDifference());
+        remote.fieldOfView = originalFieldOfView;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessDetectsSecretCellTerrainAndTrapDrift() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, target);
+
+        int visibleCell = -1;
+        for (int cell = 0; cell < remote.fieldOfView.length; cell++) {
+            if (cell != remote.pos && cell != target && remote.fieldOfView[cell]) {
+                visibleCell = cell;
+                break;
+            }
+        }
+        Assert.assertTrue(visibleCell >= 0);
+        level.secret[visibleCell] = true;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.LEVEL_SECRET_CHANGED,
+                witness.firstDifference());
+        level.secret[visibleCell] = false;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        level.map[target] = Terrain.HIGH_GRASS;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.LEVEL_CELL_CHANGED,
+                witness.firstDifference());
+        level.map[target] = Terrain.EMPTY;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        level.traps.put(target, new CountingTrap());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.TARGET_TRAP_CHANGED,
+                witness.firstDifference());
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessDetectsPlantAndHeapChanges() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, target);
+
+        level.plants.put(target, new Firebloom());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.TARGET_PLANT_CHANGED,
+                witness.firstDifference());
+
+        // Rebuild the emptied collection before capturing a second admitted witness.
+        level.plants = new SparseArray<Plant>();
+        witness = NativeMoveStepStateWitness.capture(remote, level, target);
+        level.heaps.put(target, new Heap());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.TARGET_HEAP_CHANGED,
+                witness.firstDifference());
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessDetectsBlobVolumeAndArrayChanges() {
+        RemoteHero remote = createWitnessReadyRemote();
+        int target = remote.pos + 1;
+        Fire fire = new Fire();
+        fire.cur = new int[level.length()];
+        level.blobs.put(Fire.class, fire);
+
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, target);
+        fire.cur[target] = 1;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.TARGET_BLOB_VOLUME_CHANGED,
+                witness.firstDifference());
+
+        fire.cur[target] = 0;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+        fire.cur = fire.cur.clone();
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.TARGET_BLOB_VOLUME_CHANGED,
+                witness.firstDifference());
+    }
+
+    @Test
+    public void nativeMoveStepStateWitnessDetectsSpriteDriftAndRejectsCrossThreadUse() throws Exception {
+        RemoteHero remote = createWitnessReadyRemote();
+        NativeMoveStepStateWitness witness = NativeMoveStepStateWitness.capture(remote, level, remote.pos + 1);
+        CharSprite sprite = remote.sprite;
+        float originalX = sprite.x;
+        Group originalParent = sprite.parent;
+        boolean originalVisibility = sprite.visible;
+
+        sprite.x = originalX + 1f;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.SPRITE_TRANSFORM_CHANGED,
+                witness.firstDifference());
+        sprite.x = originalX;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        sprite.visible = !originalVisibility;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.SPRITE_PRESENTATION_CHANGED,
+                witness.firstDifference());
+        sprite.visible = originalVisibility;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+
+        sprite.parent = null;
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.SPRITE_PARENT_CHANGED,
+                witness.firstDifference());
+        sprite.parent = originalParent;
+
+        AtomicReference<NativeMoveStepStateWitness.Difference> foreignThreadResult = new AtomicReference<>();
+        Thread foreignThread = new Thread(() -> foreignThreadResult.set(witness.firstDifference()),
+                "NativeMoveStepStateWitnessTest-foreign");
+        foreignThread.start();
+        foreignThread.join(2000);
+        Assert.assertFalse(foreignThread.isAlive());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.WRONG_THREAD, foreignThreadResult.get());
+        Assert.assertEquals(NativeMoveStepStateWitness.Difference.NONE, witness.firstDifference());
+    }
     @Test
     public void nativeMovePreflightRejectsUnsupportedTerrainAndTrapCells() {
         RemoteHero remote = new RemoteHero();
@@ -1698,7 +4838,7 @@ public class NativeCombatRuntimeIntegrationTest {
             String playerId = "snapshot-size-peer-" + i;
             playersJson.append("{\"player_id\":").append(payloadEncoder.toJson(playerId))
                     .append(",\"class_name\":\"WARRIOR\",\"pos\":").append(hero.pos)
-                    .append(",\"hp\":").append(hero.HP).append(",\"ht\":").append(hero.HT)
+                    .append(",\"hp\":\").append(hero.HP).append(\",\"ht\":").append(hero.HT)
                     .append(",\"ready\":true,\"state\":\"ALIVE\",\"hero_state_json\":")
                     .append(new Json().toJson(heroStateJson)).append('}');
         }
@@ -2110,7 +5250,8 @@ public class NativeCombatRuntimeIntegrationTest {
                 MessageType.ROOM_AUTH_RESPONSE,
                 MessageType.ROOM_AUTH_ACCEPTED,
                 MessageType.ROOM_AUTHENTICATED_FRAME,
-                MessageType.ROOM_AUTHENTICATED_DELIVERY
+                MessageType.ROOM_AUTHENTICATED_DELIVERY,
+                MessageType.NATIVE_MOVE_REQUEST
         }) {
             MessageRouter.routeMessage(new NetworkMessage(type, "{}"));
         }
@@ -4683,7 +7824,7 @@ public class NativeCombatRuntimeIntegrationTest {
         manager.registerServerEntityId(actorIdA, stableMobId);
 
         String targetMobBundleAfter = "{\"mob\":{\"__className\":"
-                + "\"com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat\","
+                + "com.shatteredpixel.shatteredpixeldungeon.actors.mobs.Rat\","
                 + "\"id\":7,\"time\":10,\"HP\":15,\"HT\":20,\"pos\":"
                 + (hero.pos + 1) + ",\"max_lvl\":29,\"buffs\":[]}}";
         String event = "[{\"sequence\":1,\"depth\":1,\"eventType\":\"PLAYER_ATTACKED\",\"action\":{"
@@ -5494,6 +8635,22 @@ public class NativeCombatRuntimeIntegrationTest {
 
     private static final class TestLevel extends Level {
         private boolean failNextFeelingRestore;
+        private int mutateAfterNextRemoteHeroOccupancy = -1;
+
+        private void mutateAfterNextRemoteHeroOccupancy(int cell) {
+            mutateAfterNextRemoteHeroOccupancy = cell;
+        }
+
+        @Override
+        public void occupyCell(Char character) {
+            super.occupyCell(character);
+            if (character instanceof RemoteHero && mutateAfterNextRemoteHeroOccupancy >= 0) {
+                int cell = mutateAfterNextRemoteHeroOccupancy;
+                mutateAfterNextRemoteHeroOccupancy = -1;
+                map[cell] = Terrain.DOOR;
+                buildFlagMaps();
+            }
+        }
 
         private void setTestTerrain(int terrain, int... positions) {
             for (int position : positions) map[position] = terrain;

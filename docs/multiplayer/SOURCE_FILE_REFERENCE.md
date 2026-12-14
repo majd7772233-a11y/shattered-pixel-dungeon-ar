@@ -2,6 +2,37 @@
 
 > Inventory baseline: branch HEAD eb2075b3f09ca4779773140b7e6539a6655f6824. This document maps project areas and multiplayer-critical paths. It does not claim that every one of the repository's 1,963 tracked files has been manually reviewed line by line.
 
+## 0. Publisher handoff Integrity Hold recovery design
+
+- PUBLISHER_HANDOFF_INTEGRITY_REPAIR_RUNBOOK.md defines the design-only operator evidence and repair contract. It is not an active command or endpoint.
+- server/src/worker.ts is the public Worker router; it forwards /room/ requests to the named Durable Object.
+- server/src/protocol/types.ts defines MATCH_ROOM plus optional operator JWKS/issuer/audience and internal HMAC bindings; these values are not configured, and no administrator role is wired.
+- server/src/match-room/index.ts authenticates WebSocket reconnects with player session tokens, rotates those tokens, and contains the publisher-handoff mismatch/quarantine transaction.
+- server/src/match-room/base.ts reads the durable hold marker and blocks publisher readiness.
+- server/src/match-room/messages.ts rejects mutation frames while held; server/src/match-room/actions.ts also blocks LEVEL_DATA under the hold.
+- server/src/match-room/persistence.ts defines room SQLite records, including processed_actions and events. There is no application-level integrity-repair audit table or operator command.
+## 0. Integrity Hold operator-plane partial implementation
+
+- server/src/admin/integrity-operator-auth.ts: standalone ES256/P-256 operator JWT verification and HMAC Worker-to-Durable-Object request-signing primitives. It is currently not wired into server/src/worker.ts or MatchRoom.fetch().
+- server/src/admin/integrity-operator-auth.test.ts: six focused crypto/authentication tests; these verify primitives only, not a live operator endpoint.
+- server/src/admin/integrity-hold-inspection.ts: read-only Durable Object SQL inspection builder for hold metadata, exact reservation correlation, processed receipt/event hashes, snapshot digest/completeness, claims and NO-GO reasons. It is currently not called by MatchRoom. server/src/admin/integrity-hold-inspection.test.ts adds three helper-level read-only/fail-closed tests.
+- server/src/protocol/types.ts: optional operator JWKS/issuer/audience and Worker-to-DO HMAC secret bindings. They are not configured in the current Wrangler deployment.
+- server/src/worker.ts and server/src/match-room/index.ts: no operator route or internal command is connected yet. Do not claim operator access is live; Phase 21-C.1-N remains PARTIAL.
+
+## 0.1 Integrity Hold inspect route security contract (design-only)
+
+- INTEGRITY_OPERATOR_INSPECT_ROUTE_CONTRACT.md specifies proposed public Worker and private DO inspect route shapes, canonical roomCode binding, HMAC+nonce envelope, durable replay consumption, bounded body handling, separate JWT jti rate/audit policy and required integration regressions. It is a design document, not an active route.
+- server/src/admin/integrity-operator-auth.ts remains nonce-free and unconnected; server/src/admin/integrity-hold-inspection.ts remains a read-only builder that is not called by MatchRoom.
+- server/src/worker.ts and server/src/match-room/index.ts still have no operator dispatch. MatchRoom currently responds generically to non-WebSocket paths; future dispatch must be exact and fail closed.
+- Current helper baseline: 9 tests pass across the two admin test files; TypeScript noEmit passes.
+
+## 0.2 Integrity Hold operator credential lifecycle (design-only)
+
+- INTEGRITY_OPERATOR_CREDENTIAL_LIFECYCLE.md defines the proposed global INTEGRITY_OPERATOR_GUARD, one-use token jti consumption, cross-room subject rate limiting, audit-ack boundary, token retry semantics and strict JOSE/JWT/JWKS parser requirements.
+- Current integrity-operator-auth.ts validates ES256 claims/signature and returns jti but does not consume it, revoke tokens or enforce rate limits. The proposed guard and its binding are absent.
+- Global jti consumption is separate from the room-local HMAC nonce specified in INTEGRITY_OPERATOR_INSPECT_ROUTE_CONTRACT.md. Both gates are required before the Worker/DO route can be exposed.
+- Current full Worker baseline is 521/521; no guard/audit/parser hardening tests exist.
+
 ## 1. Repository structure
 
 > The top-level counts below are the historical source-audit baseline, not a live recount of the current tree.
@@ -129,9 +160,14 @@ The package has 49 Java files at the Phase16B local-acceptance checkpoint:
 | NativeItemActionPublisher.java | Selected native item action publication |
 | NativeItemUse.java | Item-use preflight and fail-closed allowlist |
 | NativeMobCombatDelta.java | Secondary native Mob delta capture |
-| NativeMoveTransaction.java | Request/Commit validator for a one-event Native PLAYER_MOVED transaction; validates world identity, receipt and event-batch envelope but does not execute movement or rollback. |
+| NativeMoveTransaction.java | Request/Commit validator for one-event Native PLAYER_MOVED plus a required server post-action SNAPSHOT. Validates independent run/floor seed, exact sequence, COOP mode, complete Native Level arrays, a 2-4 unique-player roster, mover destination/life state and publisher identity; no executor or rollback. |
+| NativeMoveRequestParser.java | Strict authenticated LAN Native MOVE envelope parser. Requires exact fields/session/sender/world identity and accepts numeric identity/index fields only as bounded JSON long integer tokens; decimal/exponent tokens are rejected to avoid floating-point rounding. |
+| NativeMoveRequestParserTest.java | Parser regressions for session/world binding, exact/duplicate/malformed fields, integer bounds, and fractional seed/position tokens that previously rounded to live integer values. |
 | EyeOfNewt.java | Owner-aware visionRangeMultiplier(Hero) resolves the trinket using the Hero supplied by Level.updateFieldOfView; no-argument legacy helper preserved. |
-| NativeMoveStepPreflight.java | Read-only admission guard for a direct adjacent visible EMPTY/EMPTY_SP move. Computes visibility in a request-local buffer, does not mutate RemoteHero.fieldOfView, rejects unsupported terrain/effects, and performs no persistent actor/world mutation or action commit. |
+| NativeMoveStepPreflight.java | Read-only admission guard for a direct adjacent visible EMPTY/EMPTY_SP move. Requires actor-owned FOV to match request-local FOV, rejects Vertigo/GreaterHaste/Freerunner and automatic-search side effects (Foresight, Talisman, visible secrets), and performs no persistent actor/world mutation or action commit. |
+| NativeMoveStepMutation.java | Actor-thread-confined rollback-only prepared movement using NativeMoveStepStateWitness and NativeMoveMutationJournal; no commit method or Sprite tween. |
+| NativeMoveStepMailboxTransaction.java | Actor/Render/Actor Native MOVE transaction handoff; the lease-aware overload is used by MultiplayerManager for authenticated LAN guest NATIVE_MOVE_REQUEST and retains the room lease through Actor commit/rollback and Render finalization. Narrow LAN guest path only; not generic Internet ACTION routing or proof of two-peer gameplay. |
+| Actor.java | Four-argument submitNativeActorCommand overload exposes the existing NativeActorCommandMailbox owner-thread continuation stage. |
 | NetworkActionBridge.java | Native HeroAction → network action mapping |
 | NetworkActionType.java | Gameplay action enum |
 | NetworkMessage.java | Outer envelope and parser |
@@ -496,8 +532,9 @@ Batch 9 starts from 03bdd47bb6dc668618767e441f8c171227448f3e; implementation/tes
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/actors/hero/RemoteHero.java | refreshNativeFieldOfView() creates/resizes the actor's own FOV buffer and asks the active Level to calculate into it. Does not run Hero.act(), Dungeon.observe() or alter Level.heroFOV. Caller must be on the render thread and validate session/level identity. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/items/trinkets/EyeOfNewt.java | Owner overload looks up Eye of Newt in the supplied Hero's belongings; no-argument legacy overload remains. Item.buffedLvl still has global Dungeon.hero-based Degrade behavior. |
 | core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/levels/Level.java | updateFieldOfView now uses the supplied Hero's Eye of Newt range, so a RemoteHero no longer inherits the host's trinket. MindVision/heroMindFov branches remain exact-local-Hero-only. |
-| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveStepPreflight.java | Read-only rejection/allow decision for an adjacent visible EMPTY/EMPTY_SP cell. Verifies active level, registered/live actor, rooted/paralysed state, plain source/destination floor, passability, FOV, occupancy, traps, plants, heaps and all per-cell Blob volumes. FOV is computed into a per-evaluation buffer; no persistent position/actor/world/scheduler mutation. |
-| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Four new preflight regressions and one actor-owned FOV regression. Focused selection passes 5/5; full class passes 104/104, 0 failures/errors/skips. |
+| core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveStepPreflight.java | Read-only rejection/allow decision for an adjacent visible EMPTY/EMPTY_SP cell. Verifies active level, registered/live actor, rooted/paralysed state, plain source/destination floor, passability, occupancy, traps, plants, heaps, Blob volumes, current actor-owned FOV and no automatic-search side effects. Visibility is computed into a per-evaluation buffer; no persistent position/actor/world/scheduler mutation. |
+| `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveStepStateWitness.java` | Bounded thread-confined freshness witness for actor/scheduler/FOV, selected level arrays/cells, occupancy, target trap/plant/heap, Blob volumes, and public Sprite state. Not a rollback snapshot, full world capture, or scheduler lease. |
+| core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeCombatRuntimeIntegrationTest.java | Batch 9 historical checkpoint: four preflight regressions and one actor-owned FOV regression; the full class passed 104/104 at that point. Later regression totals are recorded in their respective continuation checkpoints. |
 
 This does not invoke Char.move(), occupyCell(), Hero.getCloser(), Actor.spend() or any scheduler tick. It does not capture rollback, create a server-authoritative sequence/event or deliver messages. No ACTION handler invokes this preflight. Full-Core, Android APK, Worker, emulator/device, LAN peer and exact-head CI were not run for Batch 9.
 ## Batch 10 - Native MOVE actor-effect preflight fence (2026-12-05; no executor)
@@ -530,7 +567,7 @@ This source audit did not change these files and adds no runtime test claim. A f
 | `core/src/main/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveMutationJournal.java` | Thread-confined mutation/compensation coordinator. Registers complete before-image restoration before forward mutation, rolls back in reverse order, attempts every compensation, and latches ROLLBACK_FAILED. It does not capture SPD objects automatically. |
 | `core/src/test/java/com/shatteredpixel/shatteredpixeldungeon/multiplayer/NativeMoveMutationJournalTest.java` | Eight tests for reverse rollback, partially failing forward mutation, close rollback, successful commit, failed restoration, terminal state, owner-thread confinement and invalid entries. |
 
-No production caller is wired. NativeMoveStepPreflight remains read-only, NativeRoomAuthorityPort.commitMove still defaults to null, SPDNativeRoomAuthorityPort has no move override, and ACTION/MOVE remain fail-closed.
+NativeMoveStepMailboxTransaction now exercises the Actor/Render/Actor staging handoff in an isolated JVM integration harness, but no production MessageRouter MOVE caller is wired. NativeRoomAuthorityPort.commitMove still defaults to null, SPDNativeRoomAuthorityPort has no move override, and ACTION/MOVE remain fail-closed.
 
 
 ## Batch 11-B - Owner Actor-thread completion handoff (2026-12-05)
@@ -556,3 +593,10 @@ connect an SPD MOVE caller or establish complete native state rollback.
 
 This is a visual identity prerequisite only. It does not enable Native movement.
 
+
+## 2026-12-07 source reference additions
+
+- NativeActorCommandMailbox.java: asynchronous CompletionStage Render completion; keeps actor reservation until the owner Actor continuation finishes.
+- Actor.java: submitNativeActorCommandAsync() facade.
+- NativeMoveStepMutation.java: explicit Prepared.COMMITTED; commits undo journal only after Actor-thread witness revalidation.
+- NativeMoveStepMailboxTransaction.java: the lease-aware submitAuthoritative path is wired to the authenticated LAN guest NATIVE_MOVE_REQUEST route through MultiplayerManager; the exact room lease survives Actor commit/rollback and Render finalization. This is a narrow guest/COOP/plain-floor path, not generic Internet MOVE or proof of two-peer gameplay.

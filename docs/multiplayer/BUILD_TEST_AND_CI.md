@@ -1,3 +1,49 @@
+## Latest Phase 21-C.1 local verification - 2026-12-07 (COOP snapshot roster minimum)
+
+- Branch: multiplayer-framework-core-14118577486727081892; HEAD: ccf2f9bde93458a3172ad2ef3e84e1250d012829. Existing working tree only; no staged changes, commit, push or deploy.
+- Source correction: NativeMoveTransaction now rejects a post-action COOP_DUNGEON snapshot roster with fewer than two players, matching RoomAuthorityRules.COOP_DUNGEON minPlayers=2; maximum remains four.
+- New regression: rejectsSinglePlayerSnapshotEvenWhenMoverIsPublisher creates a fully correlated one-player snapshot whose sole player is both publisher and mover. This isolates the roster minimum predicate.
+- Forced focused command: :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeMoveTransactionTest --no-daemon --console=plain --max-workers=1 --rerun-tasks. BUILD SUCCESSFUL; 8 tasks executed; NativeMoveTransactionTest 18 tests / 0 failures / 0 errors / 0 skipped.
+- Full G2 command: :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1 with process-local ANDROID_HOME and ANDROID_SDK_ROOT set to C:\Users\Magd\AppData\Local\Android\Sdk. BUILD SUCCESSFUL in 1m 44s; 51 actionable tasks (7 executed, 44 up-to-date).
+- Core JUnit: 49 XML reports / 481 tests / 0 failures / 0 errors / 0 skipped. Headless: 1 XML report / 2 tests / 0 failures / 0 errors / 0 skipped. Total: 483 tests / zero failures, errors or skipped.
+- Android Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,205,955 bytes; SHA-256 C4C56EF0C44B7A00072585157447610B66D0EB9D5E6E1E73FBCD57FECBBACAD9.
+- git diff --check passed. No local.properties was created. No exact-head CI, Worker, deployment, emulator/ADB, app install or physical two-device test is claimed. ACTION/MOVE remains fail-closed.
+## Latest Phase 21-C.1 local verification - 2026-12-07 (actual Native MOVE post-action snapshot contract)
+
+- Branch multiplayer-framework-core-14118577486727081892; HEAD ccf2f9bde93458a3172ad2ef3e84e1250d012829. Working tree only; no staging/commit/push/deploy.
+- Focused forced run: :core:test --tests NativeMoveTransactionTest --no-daemon --console=plain --max-workers=1 --rerun-tasks. BUILD SUCCESSFUL; NativeMoveTransactionTest 17/17, no failures/errors/skips.
+- Related forced focused run: NativeMoveTransactionTest, NativeActorCommandMailboxTest, NativeCombatRuntimeIntegrationTest, LocalRoomAuthorityTest; BUILD SUCCESSFUL. JUnit counts: 17, 22, 124 and 19 tests respectively, zero failures/errors/skips.
+- Final G2 command: :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1. BUILD SUCCESSFUL in 3m 11s; 51 actionable tasks (9 executed, 42 up-to-date). Core: 49 XML reports / 480 tests / 0 failures / 0 errors / 0 skipped. Headless: 1 XML / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,205,970 bytes; SHA-256 6C1E4BCADF888DB11CDAB73F0182CEA45C86DE879F191365460442DE7847A51F.
+- git diff --check passed; only normal working-copy LF-to-CRLF warnings. No exact-head CI, Worker, deploy, emulator/ADB, app install or physical multi-device test.
+## Latest Phase 21-C.1 local verification - 2026-12-06 (Actor/Render/Actor mailbox bridge; rollback-only)
+
+- Branch: multiplayer-framework-core-14118577486727081892; HEAD ccf2f9bde93458a3172ad2ef3e84e1250d012829. Working tree only; no stage/commit/push/deploy.
+- Forced focused build/test after the bridge implementation: :core:test --tests NativeCombatRuntimeIntegrationTest.nativeMoveStepMailboxTransaction* --tests NativeActorCommandMailboxTest --no-daemon --console=plain --max-workers=1 --rerun-tasks. BUILD SUCCESSFUL in 4m 4s; 8 tasks executed. JUnit: NativeActorCommandMailboxTest 22/22 and the two new transaction tests present at that point, 2/2.
+- After adding the rollback-failure terminal regression, reran the focused selection incrementally without --rerun-tasks: BUILD SUCCESSFUL in 36s; 8 actionable tasks (3 executed, 5 up-to-date). Latest JUnit XML: NativeActorCommandMailboxTest 22 tests, 0 failures/errors; NativeCombatRuntimeIntegrationTest 3 matching bridge tests, 0 failures/errors/skips.
+- git diff --check passed; output included only normal working-copy LF-to-CRLF warnings.
+- Final G2 command on this tree: :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1. BUILD SUCCESSFUL in 1m 58s; 51 actionable tasks (10 executed, 41 up-to-date). Core: 49 XML reports / 474 tests / 0 failures / 0 errors / 0 skipped. Headless: 1 XML / 2 tests / 0 failures / 0 errors / 0 skipped. Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,204,280 bytes; SHA-256 73C1A27A9AA502FDCC03142120825EA0D5BADF23A708703188DFEC9C81E7F8D0.
+## Latest Phase 21-C.1 local verification - 2026-12-06 (neutral-floor rollback staging)
+
+- Branch: multiplayer-framework-core-14118577486727081892; HEAD remains ccf2f9bde93458a3172ad2ef3e84e1250d012829. All changes remain in the uncommitted working tree.
+- Focused command: :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.nativeMoveStepMutation* --no-daemon --console=plain --max-workers=1 --rerun-tasks; BUILD SUCCESSFUL, 8 Gradle tasks executed. Four regressions cover staging/rollback, close-default rollback, unexpected unjournalled occupancy mutation, and Cripple-scaled cooldown accounting.
+- Final G2 command: :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1; BUILD SUCCESSFUL, 51 tasks (7 executed, 44 up-to-date).
+- Core JUnit: 49 XML reports / 471 tests / 0 failures / 0 errors / 0 skipped. Headless: 1 XML report / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,200,228 bytes; SHA-256 AF3EF1E0995250A9168999FC5FEAF94F3E65E729688D455E8C08A5F18355F437.
+- The prior G2 run had six LAN UDP ephemeral-bind errors in the full suite; LanHostDiscoveryTest and the live UDP integration test both passed separately, and this final complete G2 run passed without UDP failures.
+- Evidence is local JVM/headless/APK-build only. No exact-head CI, live Worker, deployment, emulator, ADB, app install, LAN/Bluetooth pairing or physical multi-device playtest is claimed. MOVE remains fail-closed: the prepared mutation has rollback only and is not connected to the authority commit/receipt/snapshot/all-peer delivery path.
+
+## Latest Phase 21-C.1 local verification - 2026-12-06 (Unlazy RemoteHero movement RNG isolation)
+
+- Branch: multiplayer-framework-core-14118577486727081892; HEAD remains ccf2f9bde93458a3172ad2ef3e84e1250d012829. Source/test/docs changes are uncommitted.
+- Focused RNG regression: :core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest.remoteHeroPlainFloorMoveDoesNotAdvanceSharedDungeonRandom --no-daemon --console=plain --max-workers=1 --rerun-tasks. Result: BUILD SUCCESSFUL; 8 Gradle tasks executed.
+- Full NativeCombatRuntimeIntegrationTest selection after the change: forced recompilation/execution; BUILD SUCCESSFUL; 8 Gradle tasks executed.
+- Unlazy G2 combined verification: :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain --max-workers=1. Result: BUILD SUCCESSFUL; 51 tasks, 10 executed / 41 up-to-date.
+- Core JUnit: 49 XML reports / 467 tests / 0 failures / 0 errors / 0 skipped. Headless: 1 XML report / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Android Debug APK: android/build/outputs/apk/debug/android-debug.apk; 37,197,428 bytes; SHA-256 948F63DFEE479E40ADB8CF7FCCF56E6C78D046DBDA5B62EBE5DC59A8CB46610D.
+- Gradle startup had a transient BindException on an earlier attempt before any tasks began. The final run used process-local GRADLE_OPTS including -Djava.net.preferIPv4Stack=true and succeeded. An earlier full Core attempt on the pre-RNG-isolation tree had two Actor cooldown assertions; the later complete run on the current tree passed all 467 Core tests.
+- Evidence is local JVM/headless/APK-build only. No exact-head CI, hosted Worker, deploy, emulator, ADB, app install, LAN/Bluetooth pairing or physical multi-device acceptance is claimed. MOVE remains disabled pending G5 transactional side-effect/rollback/commit proof.
+
 ## Latest Phase 21-B local verification - room-entry guard and contract tests (2026-11-26)
 
 - Branch: `multiplayer-framework-core-14118577486727081892`; code/test commit `15a40b6265c703ab655026c8d290db0a4d2e2c2b` (local only, unpushed).
@@ -496,3 +542,53 @@ Phase 17-B uses TypeScript build/unit tests, Durable Object SQLite integration, 
 - Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
 - Exact-head GitHub Actions run 47548189627 passed all three required jobs on the same SHA: Android debug APK compile, Durable Object SQLite rollback/eviction and Backend typecheck/tests.
 - No emulator launch, ADB/device test, live Worker test, or multiplayer gameplay acceptance is claimed.
+
+## 2026-12-05 - Batch 11-E Native automatic-search side-effect fence
+
+- NativeMoveStepPreflight rejects missing or stale actor FOV, active Foresight, active Talisman of Foresight, and visible secret cells that can make Hero.search(false) mutate discovery state or consume RNG.
+- The focused regression attaches a real TalismanOfForesight.Foresight passive buff and verifies rejection, in addition to visible-secret, stale-FOV and active-Foresight cases.
+- Focused NativeCombatRuntimeIntegrationTest report: 108 tests, 0 failures, 0 errors, 0 skipped. This report is the verification available for the latest test source; a subsequent command-line build still needs a clean confirmed exit.
+- The last complete local build predates the additional Talisman assertion: Core 456 tests, Headless 2 tests, Android debug APK succeeded. It must not be presented as a build of the final test source.
+- No emulator launch, ADB/device test, live Worker test, two-peer gameplay acceptance or exact-head CI for Batch 11-E is claimed. The baseline ccf2f9b exact-head CI passed before this batch.
+
+## 2026-12-05 - Batch 11-F bounded Native MOVE freshness witness
+
+- Focused command: `:core:test --tests com.shatteredpixel.shatteredpixeldungeon.multiplayer.NativeCombatRuntimeIntegrationTest --no-daemon --console=plain --max-workers=1`.
+- Result after the plant/heap/Blob regressions: `BUILD SUCCESSFUL`; focused JUnit XML: 114 tests / 0 failures / 0 errors / 0 skipped.
+- The immediately preceding complete local Core/Headless/Android build was run before those final two test additions: Core 460 tests / 49 XML reports, Headless 2 tests / 1 XML report, and `:android:assembleDebug` succeeded. APK: 37,194,635 bytes; SHA-256 `762FF6C47C9865D012DCF545AE6652C959EA357CE227745054687F76909FA3A5`.
+- A later attempt to rerun `:core:test :core:headlessTest :android:assembleDebug` was blocked by the tool security filter. It was not retried through another execution path. Therefore the 114-test focused result is verified, but the aggregate Core/Headless/Android build is not claimed for the latest source state.
+- No emulator/ADB/device/two-peer test or exact-head CI for 11-E/11-F is claimed. The prior baseline `ccf2f9b` exact-head CI passed run 47548548768 attempt 2 before these batches.
+
+## 2026-12-07 — asynchronous Native MOVE authority handoff
+
+- Focused forced rerun: NativeActorCommandMailboxTest 25/25, NativeCombatRuntimeIntegrationTest 128/128, NativeMoveTransactionTest 18/18; 171 tests, zero failures/errors/skips; all focused Gradle tasks executed.
+- Full G2: core:test 488/488, core:headlessTest 2/2, android:assembleDebug BUILD SUCCESSFUL; 51 Gradle tasks, 10 executed and 41 up-to-date.
+- Android SDK was provided to this process only using ANDROID_HOME=E:\Android\Sdk and ANDROID_SDK_ROOT=E:\Android\Sdk; no local.properties was created.
+- APK: android/build/outputs/apk/debug/android-debug.apk, 37,210,029 bytes; SHA-256 3E69772AFF1C7B186B120724B47F61D7F144D10A71FF0C09FF32BA89A72ADD46.
+- This is local validation only; no GitHub CI, Commit, Push or Deploy has occurred.
+
+## 2026-12-07 - Phase 21-C.1-C async disconnect verification
+
+- Focused Unlazy G1: LocalRoomAuthorityTest, LANLocalRoomAuthorityPeerListenerTest, NativeActorCommandMailboxTest, NativeCombatRuntimeIntegrationTest and NativeMoveTransactionTest; 201 tests, zero failures/errors/skips.
+- Full Unlazy G2: :core:test, :core:headlessTest and :android:assembleDebug completed BUILD SUCCESSFUL; Core 491/491, Headless 2/2; 51 Gradle tasks (9 executed, 42 up-to-date).
+- Android Debug APK: 37,214,838 bytes; SHA-256 643B5838AE9511797BBE8D9C003DE49311FCC5F75800E528315B1522C34FE6E2.
+- Unlazy G3 git diff --check PASS; G4 branch/protected-path guard PASS. Branch multiplayer-framework-core-14118577486727081892; HEAD ccf2f9bde93458a3172ad2ef3e84e1250d012829; staging index clean.
+- No exact-head CI, commit, push, deployment, emulator run or two-device match was performed.
+
+## 2026-12-07 - Phase 21-C.1-C handleAsync follow-up verification
+
+- Focused Unlazy G1 rerun after adding handleAsync and LAN listener integration: 203 tests, 0 failures/errors/skips; 8 Gradle tasks executed.
+- Full Unlazy G2: core:test 493/493, core:headlessTest 2/2, android:assembleDebug BUILD SUCCESSFUL; 51 tasks (9 executed, 42 up-to-date).
+- Android Debug APK: 37,215,425 bytes; SHA-256 3E619C1E9E45CC70F1A1DB85C07500E7403916058BC0A3AC760CDC6CB0C977A0.
+- G3/G4 were rerun after code/documentation edits and passed; staging index remained clean.
+- No commit, push, exact-head CI, deployment, emulator run or two-device match was performed.
+
+## 2026-12-07 - Phase 21-C.1-D verification
+
+- Focused forced rerun: :core:test --tests ...LocalRoomAuthorityTest --tests ...NativeActorCommandMailboxTest --tests ...NativeCombatRuntimeIntegrationTest --tests ...NativeMoveTransactionTest --no-daemon --console=plain --rerun-tasks.
+- Focused XML counts: LocalRoomAuthority 26, NativeActorCommandMailbox 28, NativeCombatRuntimeIntegration 130, NativeMoveTransaction 18; 202 total / 0 failures / 0 errors / 0 skipped.
+- Full local command: set process-only ANDROID_HOME=E:\Android\Sdk, ANDROID_SDK_ROOT=E:\Android\Sdk, JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true; run :core:test :core:headlessTest :android:assembleDebug --no-daemon --console=plain.
+- Result: BUILD SUCCESSFUL; 51 tasks (10 executed, 41 up-to-date). Core 49 JUnit XML reports / 500 tests, zero failures/errors/skips. Headless 1 report / 2 tests, zero failures/errors/skips.
+- Android Debug APK: android/build/outputs/apk/debug/android-debug.apk, 37,217,906 bytes; SHA-256 BC87ECD9AB986CF101C507560EEBC190F7D7FF12186CCF93142CD748652B39CC.
+- G3 git diff --check PASS; G4 branch/protected-path/index check PASS. Branch multiplayer-framework-core-14118577486727081892, HEAD ccf2f9bde93458a3172ad2ef3e84e1250d012829; staging index empty.
+- No commit, push, exact-head CI, deployment, emulator, ADB, physical-device or two-peer gameplay test was performed.

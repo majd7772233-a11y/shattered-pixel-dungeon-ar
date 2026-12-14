@@ -120,6 +120,47 @@ public class LocalRoomPeerAuthenticationProtocolTest {
     }
 
     @Test
+    public void nativeMoveRequestUsesSignedFrameButNeverEntersRoomLifecycleHandler() {
+        LocalRoomAuthority authority = createAuthority();
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        NetworkMessage move = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":55,\"expectedDepth\":2,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":10,\"targetPosition\":11}");
+        move.requestId = "authenticated-native-move";
+        move.senderId = host.getPlayerId();
+        move.sequence = 7L;
+
+        NetworkMessage frame = LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedCommand(
+                move, host.getIntegrityKey(), "host-transport");
+        NetworkMessage unwrapped = LocalRoomPeerAuthenticationProtocol.unwrapAuthenticatedCommand(
+                NetworkMessage.parseLanJson(frame.toJson()), host.getConnectionId(),
+                "host-transport", authority, host);
+
+        Assert.assertNotNull("The dedicated Native MOVE type is allowed only inside the signed frame",
+                unwrapped);
+        Assert.assertEquals(MessageType.NATIVE_MOVE_REQUEST, unwrapped.messageType);
+        Assert.assertEquals(host.getPlayerId(), unwrapped.senderId);
+        Assert.assertFalse(RoomAuthorityProtocol.isClientCommand(unwrapped.messageType));
+        Assert.assertTrue(RoomAuthorityProtocol.isAuthenticatedClientFrameCommand(unwrapped.messageType));
+
+        LocalRoomAuthority.Result rejected = authority.handle(host, unwrapped);
+        Assert.assertFalse(rejected.isAccepted());
+        Assert.assertEquals("NATIVE_MOVE_EXECUTOR_NOT_CONNECTED", rejected.getErrorCode());
+
+        NetworkMessage legacyAction = new NetworkMessage(MessageType.ACTION, "{}");
+        legacyAction.requestId = "legacy-action";
+        legacyAction.senderId = host.getPlayerId();
+        try {
+            LocalRoomPeerAuthenticationProtocol.wrapAuthenticatedCommand(
+                    legacyAction, host.getIntegrityKey(), "host-transport");
+            Assert.fail("Legacy ACTION must remain outside the authenticated Native MOVE allowlist");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertEquals("ROOM_AUTH_COMMAND_REQUIRED", expected.getMessage());
+        }
+    }
+    @Test
     public void authenticationControlPayloadsRejectWrongTypeExtraFieldsAndMalformedIds() {
         NetworkMessage wrongType = new NetworkMessage(MessageType.CHAT, "{}");
         wrongType.senderId = "host-transport";

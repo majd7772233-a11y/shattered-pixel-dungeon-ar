@@ -1350,3 +1350,122 @@ Batch 11-D implementation commit b02492850284acb825f16df1fbae88439f38de7e passed
 Batch 11-D corrects a mismatch between the preflight implementation and its read-only contract. The previous implementation refreshed RemoteHero.fieldOfView during an admission check. The current implementation computes visibility into a request-local array, preserving the exact actor FOV reference and contents. nativeMovePreflightDoesNotMutateActorOwnedFieldOfView verifies a valid target remains accepted without persistent actor-state mutation. Local focused verification: 107/107 tests, zero failures/errors/skips in NativeCombatRuntimeIntegrationTest. Full local verification also passed: :core:test (455 tests), :core:headlessTest (2 tests), and :android:assembleDebug; 51 actionable tasks, 11 executed, 40 up-to-date. Debug APK: 37,189,771 bytes; SHA-256 5541993126D35BC6F5C5E61C58A86ED1D8252240CE79A73B858DE969F3D737FA.
 
 This remains preflight-only. No actor move, occupancy effects, scheduler charge, full before-image, rollback execution, room event/sequence commit or recipient delivery is implemented by this addendum. ACTION/MOVE and LAN Start remain fail-closed.
+
+## 24. Addendum - 2026-12-05 - Batch 11-E: automatic-search side-effect fence
+
+The original Hero movement path calls search(false) after moving. The audit found several effects that must not be admitted without a tested before-image: Foresight can write the level mapped[] cells, Talisman of Foresight performs checkAwareness(), and visible secret cells can cause RNG consumption followed by discovery/mapping, Talisman charge, logging and Hero interruption.
+
+The preflight now requires the RemoteHero persistent FOV to exist, have the active level exact length, and exactly match a fresh request-local FOV result. It rejects the Foresight buff, the Talisman of Foresight buff, and any secret cell visible in the actor-owned FOV. This proves the legacy unintentional search step has no discovery/RNG side effect for the only currently admitted movement candidate. The check itself remains read-only.
+
+nativeMovePreflightRejectsAutomaticSearchSideEffectsAndStaleFieldOfView covers visible secret terrain, stale FOV, active Foresight and an attached TalismanOfForesight.Foresight passive buff. Focused NativeCombatRuntimeIntegrationTest: 108/108. Full local verification: Core 456 tests, Headless 2 tests, zero failures/errors/skips; Android Debug APK build passed. APK SHA-256: FF3C98296D2895387C5A24CEEF2AC295BABCF9CE6E2561778E2CAF8F3F8308CA.
+
+This is still a preflight fence, not rollback implementation or MOVE execution. It does not capture Actor time, Char position, Sprite tween/transform, Buff state, cell state or search state; it does not create an event/sequence or deliver a result. ACTION/MOVE and LAN Start remain fail-closed. The new SHA still requires exact-head CI.
+
+## 25. Addendum - 2026-12-05 - Batch 11-F bounded Native MOVE state witness (no executor)
+
+`NativeMoveStepStateWitness` captures a bounded freshness baseline after `NativeMoveStepPreflight` admits a direct plain-floor step. The witness detects changes to the exact actor/level context, actor position and selected gameplay state, `Actor.now()`/actor cooldown, actor FOV reference and contents, attached Buff membership and Buff cooldowns, selected level array identities and source/target terrain flags, complete secret and `heroFOV` contents, source/target occupancy, interaction-container identity, target trap/plant/heap values, Blob collection identity/size and each Blob's source/target volume plus backing array identity, and the public Sprite link/parent/camera/lifecycle/moving/transform/presentation fields.
+
+The regression suite now covers stable capture; actor position/scheduler/FOV drift; secret and terrain changes; trap, plant and heap changes; Blob target-volume and backing-array changes; Sprite transform/visibility/parent drift; and wrong-thread use. The focused `NativeCombatRuntimeIntegrationTest` passed 114/114 with zero failures/errors/skips.
+
+This object is deliberately **not** a rollback snapshot. It does not restore any state, capture arbitrary world state, private `CharSprite` animation frames or the active `PosTweener`, and it does not establish a scheduler reservation or prevent another thread from racing the observed objects. The caller must capture and validate on the same serialized owner thread with exclusive mutation access; a mismatch requires discarding the stale request and re-running admission. It is not permission to continue the old request.
+
+The last complete Core/Headless/Android build before the final two test additions passed Core 460, Headless 2 and Android Debug packaging (APK 37,194,635 bytes; SHA-256 `762FF6C47C9865D012DCF545AE6652C959EA357CE227745054687F76909FA3A5`). The subsequent aggregate build attempt was blocked by the tool security filter and was not rerouted; only the focused 114-test run is verified for the latest test source.
+
+No production movement caller, full before-image, native rollback execution, room sequence/event commit or all-recipient delivery is implemented. `ACTION/MOVE` and LAN Start remain fail-closed. No device or two-peer gameplay test is claimed. Batch 11-E/11-F remain uncommitted and have no exact-head CI result.
+
+## 26. Addendum - 2026-12-06 - Actor/Render/Actor Native MOVE staging bridge (no authority integration)
+
+The local Actor command facade now exposes the mailbox's existing owner-thread continuation overload:
+Actor.submitNativeActorCommand(actor, operation, renderCompletion, actorContinuation).
+This does not add an alternate scheduler. The existing NativeActorCommandMailbox still consumes a command only for the exact RemoteHero scheduler turn and holds its per-actor in-flight reservation until the Actor continuation returns.
+
+NativeMoveStepMailboxTransaction is an isolated rollback-only bridge over that contract:
+
+1. The operation re-runs NativeMoveStepPreflight and calls NativeMoveStepMutation.prepare on the exact owner Actor thread.
+2. The Render callback receives only an immutable PreparedResult of source/target cells and cooldown scalars. It must not inspect a live Actor, Level, Sprite, witness or prepared undo handle.
+3. The Actor continuation revalidates the prepared state on its owner thread and always rolls back. Even a positive Render validator result is only diagnostic because no authority commit has been implemented.
+4. The per-RemoteHero in-flight reservation prevents a second command for the same actor during both the Render callback and Actor continuation. A failed rollback is rethrown from the continuation so the mailbox becomes terminal rather than allowing the scheduler to continue as if rollback succeeded.
+
+The targeted local tests pass: NativeActorCommandMailboxTest 22/22 and the three NativeMoveStepMailboxTransaction integration regressions 3/3, with no failures/errors/skips. These tests exercise the real mailbox class and exact thread handoff under a JVM thread harness; they are not a physical-device or end-to-end production scheduler acceptance test.
+
+No production MessageRouter MOVE ingress calls this bridge. NativeRoomAuthorityPort.commitMove(Request) remains a default method returning null, SPDNativeRoomAuthorityPort has no move override, and LocalRoomAuthority still does not accept raw ACTION. No correlated receipt, complete post-world snapshot, sequence/event production, all-peer delivery or accepted Sprite tween exists. The earlier failure injection also continues to prove that an unjournalled Level terrain mutation is not magically restored: the transaction reports sticky ROLLBACK_FAILED. Keep Native MOVE/UI and LAN gameplay disabled.
+
+## 27. Addendum - 2026-12-07 - Native MOVE Commit now requires an actual complete post-action snapshot (no producer)
+
+The previous NativeMoveTransaction.Commit trusted WorldState.completeSnapshot without carrying a serialized snapshot. The commit envelope now includes postActionSnapshot as a required server-authored NetworkMessage of type SNAPSHOT. The old three-argument constructor remains source-compatible but creates a non-valid commit because its snapshot is null.
+
+The validation requires:
+- A server SNAPSHOT envelope at the exact post-action sequence, with a nonempty bounded correlation ID and payload no larger than 16 MiB.
+- Outer payload run seed, depth and sequence matching the request/committed room state; the mode must be COOP_DUNGEON, matching SPDNativeRoomAuthorityPort.supportsGameMode (PvP Arena, Deathmatch and Survival are still unsupported by this native port).
+- A separately pinned expectedLevelSeed in NativeMoveTransaction.Request, independent of the run seed. The nested Level depth, branch and floor seed must match it. The nested Level JSON then passes the existing SPDNativeRoomAuthorityPort.isCompleteNativeLevelSnapshot validator, including complete tile/object arrays and the native Hero state bundle.
+- A 2-4 player roster with unique IDs and in-bounds integral positions; the requesting mover must appear ALIVE at the requested target, and the expected publisher must appear.
+
+Request construction without the separately captured floor seed remains source-compatible but isValid() returns false; a producer must capture Dungeon.seedCurDepth() independently rather than trusting the seed inside the returned snapshot. Tests cover absent/malformed/wrong snapshot envelope, wrong run/floor seed, wrong depth/mode, incomplete tiles, stale/missing/dead mover, missing publisher and duplicate player IDs.
+
+Local verification: NativeMoveTransactionTest 17/17; NativeActorCommandMailboxTest 22/22; NativeCombatRuntimeIntegrationTest 124/124; LocalRoomAuthorityTest 19/19; all zero failures/errors/skips. Full Core/Headless/Android Debug G2 passed: Core 480, Headless 2, zero failures/errors/skips; APK 37,205,970 bytes, SHA-256 6C1E4BCADF888DB11CDAB73F0182CEA45C86DE879F191365460442DE7847A51F.
+
+This is still a validator, not a result producer or gameplay route. NativeRoomAuthorityPort.commitMove(Request) still defaults to null; SPDNativeRoomAuthorityPort has no override; LocalRoomAuthority still rejects raw ACTION. No executed-move snapshot capture, authoritative receipt/event/sequence creation, all-peer delivery, universal rollback or accepted Sprite tween is connected. Keep Native MOVE disabled.
+
+## 28. Addendum - 2026-12-07 - COOP post-action snapshot roster minimum
+
+The Native MOVE post-action snapshot validator previously allowed a single player because its roster lower-bound check was one. That disagreed with the authoritative room mode rules: RoomAuthorityRules.COOP_DUNGEON declares minPlayers=2 and maxPlayers=4.
+
+The validator now rejects roster arrays with fewer than two or more than four entries. Player-ID uniqueness, integral in-bounds positions, the moved player's exact target and ALIVE state, and expected publisher presence remain required.
+
+rejectsSinglePlayerSnapshotEvenWhenMoverIsPublisher builds a one-player test result where the only player is the expected publisher and the accepted mover, and places that player at the requested target. Its rejection therefore exercises the minimum-player condition itself rather than relying on missing-mover or missing-publisher validation.
+
+Verification on 2026-12-07:
+- Forced NativeMoveTransactionTest: 18/18, zero failures/errors/skips.
+- Full G2: Core 481, Headless 2, 483 total, zero failures/errors/skips; Android Debug packaging succeeded in 51 tasks (7 executed, 44 up-to-date).
+- APK: 37,205,955 bytes; SHA-256 C4C56EF0C44B7A00072585157447610B66D0EB9D5E6E1E73FBCD57FECBBACAD9.
+- git diff --check passed. Android SDK variables were set for the build process only; no local.properties was created.
+
+This remains validation-only. NativeRoomAuthorityPort.commitMove(Request) still returns null by default; SPDNativeRoomAuthorityPort has no MOVE override. No production MOVE caller, actor/level complete before-image, universal rollback, authoritative receipt/event/sequence producer, post-commit snapshot capture or all-peer broadcast was added. Keep MOVE and LAN gameplay fail-closed.
+
+## 2026-12-07 — asynchronous MOVE authority boundary
+
+NativeMoveStepMailboxTransaction.submitAuthoritative() now defines the client-side Actor/Render/authority handoff contract, but it is not wired into LocalRoomAuthority yet. The handoff requires a caller-supplied authenticated player identity and thread-safe request-context guard; it passes only immutable prepared coordinates/cooldown data to the authority adapter. An explicit authority rejection rolls back normally. A timeout, stale context after submission or malformed ACCEPTED commit rolls back and terminally stops the mailbox because the server outcome may be ambiguous.
+
+Do not implement this by making the current synchronous LocalRoomAuthority.handle() wait for the Actor thread: handle() is Render-owned, and waiting there can deadlock the Actor-to-Render callback. The next server/local-host step must introduce a non-blocking handleAsync/peer-listener path, bind the exact Session/Member to its RemoteHero, acquire a room-wide mutation lease before preparation, then produce one correlated receipt, one PLAYER_MOVED EventBatch, a complete post-action Snapshot and exactly-once delivery to all connected members. Until this exists, commitMove() remains default-null and MOVE stays disabled.
+
+## 2026-12-07 - Phase 21-C.1-C deferred disconnect CompletionStage
+
+LocalRoomAuthority.disconnectAsync(Session) validates the exact current Session and game-thread ownership, then returns a CompletionStage<Result>. If a room-wide NativeMutationLease is active, it revokes commit permission immediately but queues all membership/session/publisher/world state effects by authenticated connection. Duplicate notifications for the same Session share one pending completion.
+
+The exact NativeMutationLease.release() clears the reservation on the game/render thread, applies queued disconnect effects only after Actor rollback/unwind, then completes futures outside the authority monitor. The legacy synchronous disconnect(Session) fails closed with ROOM_NATIVE_MUTATION_IN_PROGRESS while a lease is active.
+
+LANLocalRoomAuthorityPeerListener transport-disconnect and reject paths now consume disconnectAsync and re-enter GameThreadDispatcher before dispatching authority deliveries or EventHandler callbacks. LocalRoomAuthorityCommandPort exposes disconnectAsync and chains its compatibility disconnect callback to the completion stage.
+
+This closes the disconnect ordering gap at the authority/listener boundary, not the whole asynchronous gameplay command path. LocalRoomAuthority.handleAsync, binding Session/Member to RemoteHero, lease integration with submitAuthoritative, production commitMove and all-peer event/snapshot delivery remain open. MOVE remains disabled.
+
+### handleAsync follow-up - 2026-12-07
+
+LocalRoomAuthority.handleAsync(Session, NetworkMessage, Executor) provides a non-blocking CompletionStage entry point for the existing room lifecycle/control command contract. Calls made off the owner game thread must supply an Executor that posts onto that thread. The method returns the CompletionStage immediately; the command runs only after the supplied task executes on the game thread. A dispatcher that runs the task on the wrong thread or rejects the task produces an explicit rejected Result.
+
+LANLocalRoomAuthorityPeerListener now consumes handleAsync after authenticating a peer frame, then re-enters GameThreadDispatcher to route the result and callbacks. This is not an Actor gameplay coordinator: handle() still rejects unsupported gameplay ACTION messages, and handleAsync does not route MOVE to RemoteHero or wait for an Actor transaction. The room lease/Actor mailbox/authority commit integration remains open.
+
+## 2026-12-07 - Phase 21-C.1-D lease-aware Actor binding, finalization and quarantine
+
+NativeActorCommandMailbox now supports a RenderFinalizer for asynchronous commands. The exact RemoteHero command stays in-flight while the final Actor continuation performs its commit/rollback, then the mailbox schedules the finalizer on Render and waits for it before releasing the Actor reservation. This gives the room lease a safe game-thread release point after native compensation has returned.
+
+For a pending command invalidated before Actor starts, invalidateContext() dispatches only the resource finalizer on Render. It does not invoke the async render authority callback or actor gameplay continuation, because no native operation was started. This prevents a room-wide lease from leaking when a queued Actor command is cancelled before consumption.
+
+NativeRoomAuthorityPort.isBoundToAuthenticatedActor(playerId, actor) defaults to false. SPDNativeRoomAuthorityPort implements it by requiring the render/game thread, a live and Actor-registered RemoteHero, a current RemotePlayer for the exact player ID, nativeBootstrapVerified, and exact object identity with remote.heroInstance. NativeMutationLease.isBoundToRemoteHeroOnGameThread revalidates the lease and delegates this proof.
+
+The new lease-aware NativeMoveStepMailboxTransaction.submitAuthoritative overload checks the lease player ID, request ID, run seed, sequence, depth, branch, publisher ID and term against the immutable request. It checks the open lease token on Actor before preparation and rechecks current lease plus exact RemoteHero identity on Render immediately before calling the AuthorityCommitter. The existing no-lease overload remains for isolated transaction tests; it is not a production ingress.
+
+The supplied lease is finalized on Render only after Actor continuation. If submission is rejected before queueing, the reservation is released on the game thread. If any rollback compensation fails, the Actor continuation marks a sticky failure and the Render finalizer quarantines the lease: commit permission is revoked, isQuarantined becomes true, release() refuses, and competing room mutations remain blocked. This is an intentional fail-closed state; recovery requires tearing down/rebuilding the room context rather than continuing over potentially corrupted Native state.
+
+Verification on 2026-12-07:
+- LocalRoomAuthorityTest 26/26.
+- NativeActorCommandMailboxTest 28/28.
+- NativeCombatRuntimeIntegrationTest 130/130.
+- NativeMoveTransactionTest 18/18.
+- Focused total: 202 tests, 0 failures, 0 errors, 0 skipped.
+- Full Core: 49 JUnit XML reports / 500 tests / 0 failures / 0 errors / 0 skipped.
+- Headless: 1 JUnit XML report / 2 tests / 0 failures / 0 errors / 0 skipped.
+- Android Debug: BUILD SUCCESSFUL; 51 Gradle tasks (10 executed, 41 up-to-date).
+- APK: 37,217,906 bytes; SHA-256 BC87ECD9AB986CF101C507560EEBC190F7D7FF12186CCF93142CD748652B39CC.
+- git diff --check PASS; authorized branch preserved, protected paths had no diff, staging index empty.
+
+This remains a bridge foundation, not live gameplay. No production ingress from MessageRouter or LANLocalRoomAuthorityPeerListener calls the lease-aware overload. NativeRoomAuthorityPort.commitMove still returns null by default and SPDNativeRoomAuthorityPort has no concrete move executor. No production correlated Receipt, PLAYER_MOVED/EventBatch, post-action Snapshot, exactly-once all-peer fan-out or accepted Sprite tween is connected. The bridge is RemoteHero-specific; host-local Dungeon.hero needs its own identity and scheduler ownership contract. Keep ACTION/MOVE and LAN Start disabled. No two-device or physical-device gameplay test is claimed.

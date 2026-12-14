@@ -7,6 +7,11 @@ import com.shatteredpixel.shatteredpixeldungeon.Dungeon;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Actor;
 import com.shatteredpixel.shatteredpixeldungeon.actors.Char;
 import com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction;
+import com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero;
+import com.shatteredpixel.shatteredpixeldungeon.levels.Level;
+import com.watabou.noosa.Game;
+import com.watabou.utils.Callback;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -14,11 +19,13 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 public class MultiplayerManager implements TransportCallback {
@@ -29,9 +36,19 @@ public class MultiplayerManager implements TransportCallback {
    });
    private static final long DEFAULT_SESSION_HANDSHAKE_TIMEOUT_MS = 15000L;
    private static final long DEFAULT_ROOM_OPERATION_TIMEOUT_MS = 12000L;
+   private static final long LOCAL_LAN_NATIVE_MOVE_RESPONSE_TIMEOUT_MS = 15000L;
    private static final long DEFAULT_RECONNECT_BASE_DELAY_MS = 250L;
    private static final int DEFAULT_MAX_RECONNECT_ATTEMPTS = 3;
    private static MultiplayerManager instance;
+   private volatile PendingLocalLanNativeMove pendingLocalLanNativeMove;
+   private volatile PendingLocalLanHostNativeMove pendingLocalLanHostNativeMove;
+   private volatile long completedLocalLanHostNativeMoveGeneration = -1L;
+   private volatile int completedLocalLanHostNativeMoveDestination = -1;
+   private volatile HeroAction.Move completedLocalLanHostNativeMoveAction;
+   /** One-use permission to let native Hero.actMove finish after the authority reached its target. */
+   private volatile long completedLocalLanNativeMoveGeneration = -1L;
+   private volatile int completedLocalLanNativeMoveDestination = -1;
+   private volatile HeroAction.Move completedLocalLanNativeMoveAction;
    private volatile boolean isMultiplayerActive = false;
    private volatile boolean levelPublisher = false;
    private volatile String levelPublisherId;
@@ -120,7 +137,79 @@ public class MultiplayerManager implements TransportCallback {
    private final Map<Integer, String> actorToServerEntityId;
    private final Map<String, Integer> serverEntityIdToActor;
 
-   private MultiplayerManager() {
+   private static final class PendingLocalLanNativeMove {
+      final String requestId;
+      final long sessionGeneration;
+      final String expectedPlayerId;
+      final long expectedSequence;
+      final long expectedRunSeed;
+      final long expectedLevelSeed;
+      final int expectedDepth;
+      final int expectedBranch;
+      final String expectedPublisherId;
+      final long expectedPublisherTerm;
+      final int sourcePosition;
+      final int targetPosition;
+      final int actionDestination;
+      final HeroAction.Move originalAction;
+      final Level level;
+      volatile boolean stalled;
+      volatile boolean acceptedReceiptReceived;
+      volatile boolean snapshotApplied;
+      volatile ScheduledFuture<?> timeoutTask;
+
+      PendingLocalLanNativeMove(String requestId, long sessionGeneration, String expectedPlayerId,
+                                long expectedSequence, long expectedRunSeed,
+                                long expectedLevelSeed, int expectedDepth, int expectedBranch,
+                                String expectedPublisherId, long expectedPublisherTerm,
+                                int sourcePosition, int targetPosition, int actionDestination,
+                                HeroAction.Move originalAction, Level level) {
+         this.requestId = requestId;
+         this.sessionGeneration = sessionGeneration;
+         this.expectedPlayerId = expectedPlayerId;
+         this.expectedSequence = expectedSequence;
+         this.expectedRunSeed = expectedRunSeed;
+         this.expectedLevelSeed = expectedLevelSeed;
+         this.expectedDepth = expectedDepth;
+         this.expectedBranch = expectedBranch;
+         this.expectedPublisherId = expectedPublisherId;
+         this.expectedPublisherTerm = expectedPublisherTerm;
+         this.sourcePosition = sourcePosition;
+         this.targetPosition = targetPosition;
+         this.actionDestination = actionDestination;
+         this.originalAction = originalAction;
+         this.level = level;
+      }
+   }
+    static final class PendingLocalLanHostNativeMove {
+       final String requestId;
+       final long sessionGeneration;
+       final String playerId;
+       final int sourcePosition;
+       final int targetPosition;
+       final int actionDestination;
+       final HeroAction.Move action;
+       final Hero actor;
+       final Level level;
+       volatile NativeMoveTransaction.Request request;
+       volatile boolean stalled;
+       volatile ScheduledFuture<?> timeoutTask;
+
+       PendingLocalLanHostNativeMove(String requestId, long sessionGeneration, String playerId,
+                                     int sourcePosition, int targetPosition, int actionDestination,
+                                     HeroAction.Move action, Hero actor, Level level) {
+          this.requestId = requestId;
+          this.sessionGeneration = sessionGeneration;
+          this.playerId = playerId;
+          this.sourcePosition = sourcePosition;
+          this.targetPosition = targetPosition;
+          this.actionDestination = actionDestination;
+          this.action = action;
+          this.actor = actor;
+          this.level = level;
+       }
+    }
+private MultiplayerManager() {
       this.sessionState = MultiplayerManager.SessionState.DISCONNECTED;
       this.createRoomOnConnect = true;
       this.roomStatus = "LOBBY";
@@ -389,7 +478,25 @@ public class MultiplayerManager implements TransportCallback {
       if (pending != null) pending.cancel(false);
    }
 
+   private synchronized void clearPendingLocalLanNativeMove() {
+      PendingLocalLanNativeMove pending = pendingLocalLanNativeMove;
+      pendingLocalLanNativeMove = null;
+      completedLocalLanNativeMoveGeneration = -1L;
+      completedLocalLanNativeMoveDestination = -1;
+      completedLocalLanNativeMoveAction = null;
+      cancelLocalLanNativeHostMoveTimeout(pendingLocalLanHostNativeMove);
+      pendingLocalLanHostNativeMove = null;
+      completedLocalLanHostNativeMoveGeneration = -1L;
+      completedLocalLanHostNativeMoveDestination = -1;
+      completedLocalLanHostNativeMoveAction = null;
+      if (pending != null && pending.timeoutTask != null) {
+         pending.timeoutTask.cancel(false);
+         pending.timeoutTask = null;
+      }
+   }
+
    private void clearPendingRoomOperations() {
+      clearPendingLocalLanNativeMove();
       pendingRoomOperations.clear();
       acknowledgedRoomOperations.clear();
       pendingRoomHeroClassSelections.clear();
@@ -472,6 +579,43 @@ public class MultiplayerManager implements TransportCallback {
       roomOperationTimeoutMs = Math.max(1L, operationTimeoutMs);
       reconnectBaseDelayMs = Math.max(1L, reconnectDelayMs);
       maxReconnectAttempts = Math.max(0, retries);
+   }
+   void armLocalLanNativeHostMoveResponseTimeout(
+           PendingLocalLanHostNativeMove pending, long timeoutMs) {
+      if (pending == null || pending.stalled) return;
+      cancelLocalLanNativeHostMoveTimeout(pending);
+      pending.timeoutTask = SESSION_SCHEDULER.schedule(() -> {
+         Runnable timeout = () -> markLocalLanNativeHostMoveStalled(pending);
+         if (com.badlogic.gdx.Gdx.app == null || Game.isOnRenderThread()) {
+            timeout.run();
+         } else {
+            Game.runOnRenderThread(new Callback() {
+               @Override public void call() { timeout.run(); }
+            });
+         }
+      }, Math.max(1L, timeoutMs), TimeUnit.MILLISECONDS);
+   }
+
+   private synchronized void cancelLocalLanNativeHostMoveTimeout(
+           PendingLocalLanHostNativeMove pending) {
+      if (pending == null) return;
+      ScheduledFuture<?> timeout = pending.timeoutTask;
+      pending.timeoutTask = null;
+      if (timeout != null) timeout.cancel(false);
+   }
+
+   private synchronized void markLocalLanNativeHostMoveStalled(
+           PendingLocalLanHostNativeMove pending) {
+      if (pending == null || pendingLocalLanHostNativeMove != pending
+              || pending.sessionGeneration != sessionGeneration) return;
+      pending.stalled = true;
+      cancelLocalLanNativeHostMoveTimeout(pending);
+      completedLocalLanHostNativeMoveGeneration = -1L;
+      completedLocalLanHostNativeMoveDestination = -1;
+      completedLocalLanHostNativeMoveAction = null;
+      roomLifecycleError = "LOCAL_NATIVE_HOST_MOVE_SNAPSHOT_TIMEOUT";
+      // A possibly committed movement is never unlocked by timeout or an uncorrelated late reply.
+      notifyRoomLobbyStateChanged();
    }
    public long getSessionGeneration() { return sessionGeneration; }
    long getSessionGenerationForTests() { return getSessionGeneration(); }
@@ -744,10 +888,28 @@ public class MultiplayerManager implements TransportCallback {
             // An invalid peer is isolated; the host room remains available to other guests.
          }
 
+         @Override public boolean onNativeMoveRequest(
+                 String connectionId, String transportPlayerId,
+                 LocalRoomAuthority.Session session, NetworkMessage request,
+                 LocalRoomAuthority.NativeMoveAdmission admission,
+                 LANLocalRoomAuthorityPeerListener.EventHandler.NativeMoveRequestCompletion completion) {
+            return MultiplayerManager.this.submitLocalLanNativeMoveRequest(
+                    transport, nativePort, authority, connectionId, transportPlayerId,
+                    session, request, admission, completion);
+         }
+
          @Override public void onHostAuthorityDelivery(NetworkMessage message) {
+            // LocalRoomAuthority already authenticated this exact in-process Host recipient.
+            // Scope the trusted-delivery marker so Guest transport messages still require HMAC.
             synchronized (MultiplayerManager.this) {
                if (activeTransport == transport && localLanHostAuthority == authority) {
-                  MultiplayerManager.this.onMessageReceived(message);
+                  boolean previousVerifiedDelivery = localLanProcessingVerifiedDelivery;
+                  localLanProcessingVerifiedDelivery = true;
+                  try {
+                     MultiplayerManager.this.onMessageReceived(message);
+                  } finally {
+                     localLanProcessingVerifiedDelivery = previousVerifiedDelivery;
+                  }
                }
             }
          }
@@ -759,6 +921,390 @@ public class MultiplayerManager implements TransportCallback {
       localLanHostNativePort = nativePort;
       localLanHostAuthority = authority;
       localLanHostPeerListener = listener;
+   }
+
+   /**
+    * Transfers one authenticated LAN MOVE lease into the exact RemoteHero's Actor scheduler turn.
+    * All live-world identity checks run on Render; the Actor guard uses only lock-free session/
+    * lease tokens and the captured Level identity. Final room commit and result publication happen
+    * on the final Render callback while the room-wide lease is still owned by the mailbox.
+    */
+   private boolean submitLocalLanNativeMoveRequest(
+           LANTransport transport,
+           SPDNativeRoomAuthorityPort nativePort,
+           LocalRoomAuthority authority,
+           String connectionId,
+           String transportPlayerId,
+           LocalRoomAuthority.Session session,
+           NetworkMessage wireRequest,
+           LocalRoomAuthority.NativeMoveAdmission admission,
+           LANLocalRoomAuthorityPeerListener.EventHandler.NativeMoveRequestCompletion completion) {
+      if (!Game.isOnRenderThread() || transport == null || nativePort == null || authority == null
+              || session == null || wireRequest == null || admission == null
+              || completion == null || !admission.isAdmitted()
+              || activeTransport != transport || localLanHostTransport != transport
+              || localLanHostNativePort != nativePort || localLanHostAuthority != authority
+              || !isMultiplayerActive || !transport.isConnected()
+              || !authority.isCurrentSession(session)
+              || session.getRole() != LocalRoomAuthority.Role.GUEST
+              || connectionId == null || !connectionId.equals(session.getConnectionId())
+              || transportPlayerId == null || transportPlayerId.trim().isEmpty()
+              || wireRequest.messageType != MessageType.NATIVE_MOVE_REQUEST
+              || wireRequest.requestId == null || wireRequest.requestId.trim().isEmpty()
+              || !session.getPlayerId().equals(wireRequest.senderId)
+              || !wireRequest.requestId.equals(admission.getLease().getRequestId())) {
+         return false;
+      }
+
+      final NativeMoveTransaction.Request request = admission.getRequest();
+      final LocalRoomAuthority.NativeMutationLease lease = admission.getLease();
+      if (request == null || lease == null || !request.isValid()
+              || !request.playerId.equals(session.getPlayerId())
+              || !wireRequest.requestId.equals(request.requestId)
+              || wireRequest.sequence != request.expectedSequence
+              || !NativeMoveStepMailboxTransaction.leaseMatchesRequest(
+                      lease, session.getPlayerId(), request)
+              || !lease.isCurrentOnGameThread()) {
+         return false;
+      }
+
+      final RemoteHero actor = lease.resolveRemoteHeroOnGameThread();
+      final Level expectedLevel = Dungeon.level;
+      final LocalRoomAuthority.WorldState currentWorld = nativePort.currentWorld();
+      final Long currentLevelSeed = nativePort.currentLevelSeed();
+      if (actor == null || expectedLevel == null || actor.pos != request.fromPosition
+              || currentWorld == null || currentLevelSeed == null
+              || currentWorld.seed != request.expectedSeed
+              || currentWorld.sequence != request.expectedSequence
+              || currentWorld.depth != request.expectedDepth
+              || currentWorld.branch != request.expectedBranch
+              || currentLevelSeed.longValue() != request.expectedLevelSeed
+              || !request.expectedPublisherId.equals(currentWorld.publisherPlayerId)
+              || request.expectedPublisherTerm != currentWorld.publisherTerm
+              || !lease.isBoundToRemoteHeroOnGameThread(actor)) {
+         return false;
+      }
+
+      final long admittedGeneration = sessionGeneration;
+      final AtomicReference<NativeMoveTransaction.Commit> commitRef = new AtomicReference<>();
+      return NativeMoveStepMailboxTransaction.submitAuthoritative(
+              actor, expectedLevel, request.targetPosition, session.getPlayerId(), request, lease,
+              () -> lease.isOpenForActorContinuation()
+                      && admittedGeneration == sessionGeneration
+                      && activeTransport == transport
+                      && localLanHostTransport == transport
+                      && localLanHostAuthority == authority
+                      && localLanHostNativePort == nativePort
+                      && isMultiplayerActive
+                      && Dungeon.level == expectedLevel,
+              (moveRequest, prepared) -> {
+                 if (!Game.isOnRenderThread()
+                         || activeTransport != transport
+                         || localLanHostAuthority != authority
+                         || localLanHostNativePort != nativePort
+                         || admittedGeneration != sessionGeneration
+                         || !authority.isCurrentSession(session)
+                         || !lease.isCurrentOnGameThread()
+                         || !lease.isBoundToRemoteHeroOnGameThread(actor)
+                         || Dungeon.level != expectedLevel) {
+                    return CompletableFuture.completedFuture(
+                            NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                    "NATIVE_MOVE_AUTHORITY_CONTEXT_STALE"));
+                 }
+                 try {
+                    NativeMoveTransaction.Commit commit = nativePort.commitMove(moveRequest, prepared);
+                    if (commit == null || !commit.isValidFor(moveRequest)) {
+                       return CompletableFuture.completedFuture(
+                               NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                       "NATIVE_MOVE_NATIVE_COMMIT_REJECTED"));
+                    }
+                    commitRef.set(commit);
+                    return CompletableFuture.completedFuture(
+                            NativeMoveStepMailboxTransaction.AuthorityResult.accepted(commit));
+                 } catch (RuntimeException nativeCommitFailure) {
+                    return CompletableFuture.completedFuture(
+                            NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                    "NATIVE_MOVE_NATIVE_COMMIT_FAILED"));
+                 }
+              },
+              (outcome, failure) -> {
+                 // Actor-thread completion is intentionally observational; socket/session delivery
+                 // is deferred to the final Render callback below.
+              },
+              (outcome, failure) -> {
+                 if (outcome == NativeMoveStepMailboxTransaction.Outcome.COMMITTED) {
+                    NativeMoveTransaction.Commit commit = commitRef.get();
+                    try {
+                       if (commit == null) {
+                          throw new IllegalStateException("NATIVE_MOVE_AUTHORITY_COMMIT_MISSING");
+                       }
+                       LocalRoomAuthority.Result finalized =
+                               authority.finalizeNativeMoveCommit(lease, request, wireRequest, commit);
+                       if (finalized == null || !finalized.isAccepted()) {
+                          completion.onCompleted(authority.rejectNativeMoveRequest(
+                                  session, wireRequest, "NATIVE_MOVE_FINALIZATION_REJECTED"));
+                          throw new IllegalStateException("NATIVE_MOVE_FINALIZATION_REJECTED");
+                       }
+                       completion.onCompleted(finalized);
+                    } catch (RuntimeException finalizationFailure) {
+                       try {
+                          completion.onCompleted(authority.rejectNativeMoveRequest(
+                                  session, wireRequest, "NATIVE_MOVE_FINALIZATION_FAILED"));
+                       } catch (RuntimeException ignored) {
+                          // Quarantine still takes precedence over a result-delivery failure.
+                       }
+                       throw finalizationFailure;
+                    }
+                    return;
+                 }
+
+                 String errorCode = nativeMoveFailureCode(outcome, failure);
+                 LocalRoomAuthority.Result rejected =
+                         authority.rejectNativeMoveRequest(session, wireRequest, errorCode);
+                 completion.onCompleted(rejected);
+              });
+   }
+
+    /**
+     * Queues a Host-originated step from the exact local Hero Actor turn. Trusted admission and
+     * lease acquisition happen on Render before Native preparation is allowed to run on Actor.
+     */
+    boolean submitLocalLanNativeHostMoveStep(Hero hero, HeroAction.Move action) {
+       if (hero == null || action == null || !Actor.isCurrentActorTurn(hero)
+               || hero instanceof RemoteHero || hero != Dungeon.hero || hero.curAction != action
+               || !isLocalLanHost() || !isLocalLanSession() || !isMultiplayerActive
+               || !roomMembership || !roomSnapshotReady || roomSequence != lastSequence
+               || !"PLAYING".equals(roomStatus) || floorTransitionPending
+               || roomLifecycleVersion != 1 || hasPendingResync()
+               || localLanHostTransport == null || !localLanHostTransport.isConnected()
+               || localLanHostAuthority == null || localLanHostNativePort == null
+               || localLanHostPeerListener == null) {
+          return false;
+       }
+
+       PendingLocalLanHostNativeMove existing = pendingLocalLanHostNativeMove;
+       if (existing != null) {
+          return existing.sessionGeneration == sessionGeneration
+                  && existing.actor == hero && existing.action == action;
+       }
+
+       Level level = Dungeon.level;
+       if (level == null || action.dst < 0 || action.dst >= level.length()
+               || hero.pos < 0 || hero.pos >= level.length() || hero.pos == action.dst) return false;
+
+       int target = LocalLanNativeMoveStep.resolveNextStep(hero, level, action.dst);
+       if (target < 0 || target >= level.length() || !level.adjacent(hero.pos, target)) return false;
+
+       final LANTransport transport = localLanHostTransport;
+       final SPDNativeRoomAuthorityPort nativePort = localLanHostNativePort;
+       final LocalRoomAuthority authority = localLanHostAuthority;
+       final LANLocalRoomAuthorityPeerListener listener = localLanHostPeerListener;
+       final long admittedGeneration = sessionGeneration;
+       final String playerId = localPlayerId;
+       if (playerId == null || !playerId.equals(authority.getHostSession().getPlayerId())) return false;
+
+       final String requestId = UUID.randomUUID().toString();
+       final int source = hero.pos;
+       final int destination = action.dst;
+       final PendingLocalLanHostNativeMove pending = new PendingLocalLanHostNativeMove(
+               requestId, admittedGeneration, playerId, source, target, destination,
+               action, hero, level);
+       final AtomicReference<NativeMoveTransaction.Request> requestRef = new AtomicReference<>();
+       final AtomicReference<LocalRoomAuthority.NativeMutationLease> leaseRef = new AtomicReference<>();
+       final AtomicReference<NativeMoveTransaction.Commit> commitRef = new AtomicReference<>();
+
+       pendingLocalLanHostNativeMove = pending;
+       completedLocalLanHostNativeMoveGeneration = -1L;
+       completedLocalLanHostNativeMoveDestination = -1;
+       completedLocalLanHostNativeMoveAction = null;
+
+       boolean submitted = NativeMoveStepMailboxTransaction.submitAuthoritativeLocal(
+               hero, action, level, target, playerId, requestRef, leaseRef,
+               () -> {
+                  if (!Game.isOnRenderThread()
+                          || activeTransport != transport || localLanHostTransport != transport
+                          || localLanHostNativePort != nativePort || localLanHostAuthority != authority
+                          || localLanHostPeerListener != listener || admittedGeneration != sessionGeneration
+                          || pendingLocalLanHostNativeMove != pending || !isLocalLanHost()
+                          || !isMultiplayerActive || !transport.isConnected()
+                          || !roomMembership || !roomSnapshotReady
+                          || !"PLAYING".equals(roomStatus) || floorTransitionPending
+                          || hasPendingResync() || Dungeon.hero != hero || hero.curAction != action
+                          || Dungeon.level != level || hero.pos != source) {
+                     throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_ADMISSION_CONTEXT_STALE");
+                  }
+                  Long floorSeed = nativePort.currentLevelSeed();
+                  if (floorSeed == null) {
+                     throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_LEVEL_SEED_UNAVAILABLE");
+                  }
+                  LocalRoomAuthority.NativeMoveAdmission admission =
+                          authority.admitLocalHostNativeMoveRequest(authority.getHostSession(),
+                                  requestId, source, target, floorSeed.longValue());
+                  if (!admission.isAdmitted()) {
+                     throw new IllegalStateException(admission.getErrorCode() == null
+                             ? "LOCAL_NATIVE_HOST_MOVE_ADMISSION_REJECTED" : admission.getErrorCode());
+                  }
+                  NativeMoveTransaction.Request request = admission.getRequest();
+                  LocalRoomAuthority.NativeMutationLease lease = admission.getLease();
+                  if (!NativeMoveStepMailboxTransaction.leaseMatchesRequest(lease, playerId, request)
+                          || !lease.isCurrentOnGameThread()
+                          || !lease.isBoundToLocalHeroOnGameThread(hero)) {
+                     if (!lease.release()) {
+                        throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_ADMISSION_LEASE_RELEASE_FAILED");
+                     }
+                     throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_ADMISSION_BINDING_INVALID");
+                  }
+                  pending.request = request;
+                  requestRef.set(request);
+                  leaseRef.set(lease);
+                  return CompletableFuture.completedFuture(null);
+               },
+               () -> {
+                  NativeMoveTransaction.Request request = requestRef.get();
+                  LocalRoomAuthority.NativeMutationLease lease = leaseRef.get();
+                  return request != null && lease != null && lease.isOpenForActorContinuation()
+                          && pendingLocalLanHostNativeMove == pending
+                          && pending.sessionGeneration == sessionGeneration
+                          && pending.actor == hero && pending.action == action
+                          && hero == Dungeon.hero && hero.curAction == action;
+               },
+               (request, prepared) -> {
+                  LocalRoomAuthority.NativeMutationLease lease = leaseRef.get();
+                  if (!Game.isOnRenderThread() || request == null || lease == null
+                          || activeTransport != transport || localLanHostTransport != transport
+                          || localLanHostAuthority != authority || localLanHostNativePort != nativePort
+                          || localLanHostPeerListener != listener || admittedGeneration != sessionGeneration
+                          || pendingLocalLanHostNativeMove != pending || !isLocalLanHost()
+                          || !authority.isCurrentSession(authority.getHostSession())
+                          || !lease.isCurrentOnGameThread()
+                          || !lease.isBoundToLocalHeroOnGameThread(hero)
+                          || Dungeon.hero != hero || hero.curAction != action || Dungeon.level != level
+                          || hero.pos != request.targetPosition) {
+                     return CompletableFuture.completedFuture(
+                             NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                     "LOCAL_NATIVE_HOST_MOVE_AUTHORITY_CONTEXT_STALE"));
+                  }
+                  try {
+                     NativeMoveTransaction.Commit commit = nativePort.commitMove(request, prepared);
+                     if (commit == null || !commit.isValidFor(request)) {
+                        return CompletableFuture.completedFuture(
+                                NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                        "LOCAL_NATIVE_HOST_MOVE_NATIVE_COMMIT_REJECTED"));
+                     }
+                     commitRef.set(commit);
+                     return CompletableFuture.completedFuture(
+                             NativeMoveStepMailboxTransaction.AuthorityResult.accepted(commit));
+                  } catch (RuntimeException nativeCommitFailure) {
+                     return CompletableFuture.completedFuture(
+                             NativeMoveStepMailboxTransaction.AuthorityResult.rejected(
+                                     "LOCAL_NATIVE_HOST_MOVE_NATIVE_COMMIT_FAILED"));
+                  }
+               },
+               (outcome, failure) -> {
+                  if (outcome == NativeMoveStepMailboxTransaction.Outcome.COMMITTED
+                          || outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLBACK_FAILED) return;
+                  if (hero == Dungeon.hero && hero.curAction == action) {
+                     hero.rejectUnsupportedMultiplayerWorldAction();
+                  }
+               },
+               (outcome, failure) -> {
+                  LocalRoomAuthority.NativeMutationLease lease = leaseRef.get();
+                  NativeMoveTransaction.Request request = requestRef.get();
+                  if (outcome == NativeMoveStepMailboxTransaction.Outcome.COMMITTED) {
+                     NativeMoveTransaction.Commit commit = commitRef.get();
+                     if (!Game.isOnRenderThread() || lease == null || request == null || commit == null
+                             || pendingLocalLanHostNativeMove != pending
+                             || admittedGeneration != sessionGeneration
+                             || activeTransport != transport || localLanHostTransport != transport
+                             || localLanHostAuthority != authority || localLanHostNativePort != nativePort
+                             || localLanHostPeerListener != listener || !isLocalLanHost()
+                             || !lease.isCurrentOnGameThread()
+                             || !lease.isBoundToLocalHeroOnGameThread(hero)
+                             || Dungeon.hero != hero || Dungeon.level != level
+                             || hero.curAction != action || hero.pos != target
+                             || hero.sprite == null || hero.sprite.isMoving) {
+                        throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_RENDER_FINALIZER_CONTEXT_INVALID");
+                     }
+
+                     LocalRoomAuthority.Result finalized =
+                             authority.finalizeLocalHostNativeMoveCommit(lease, request, commit);
+                     if (finalized == null || !finalized.isAccepted()) {
+                        throw new IllegalStateException(finalized == null
+                                ? "LOCAL_NATIVE_HOST_MOVE_FINALIZATION_MISSING"
+                                : finalized.getErrorCode() == null
+                                ? "LOCAL_NATIVE_HOST_MOVE_FINALIZATION_REJECTED" : finalized.getErrorCode());
+                     }
+
+                     // Start the Host tween only after the complete authority result exists.
+                     hero.sprite.move(source, target);
+                     if (!hero.sprite.isMoving) {
+                        throw new IllegalStateException("LOCAL_NATIVE_HOST_MOVE_SPRITE_TWEEN_NOT_STARTED");
+                     }
+                     armLocalLanNativeHostMoveResponseTimeout(pending, LOCAL_LAN_NATIVE_MOVE_RESPONSE_TIMEOUT_MS);
+                      listener.routeAuthorityResult(finalized);
+                     return;
+                  }
+
+                  if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLBACK_FAILED
+                          || outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_FAILURE) {
+                     roomLifecycleError = "LOCAL_NATIVE_HOST_MOVE_INTEGRITY_HOLD";
+                     // Keep the pending marker: no second Host MOVE may race an uncertain world.
+                     notifyRoomLobbyStateChanged();
+                     return;
+                  }
+
+                  if (pendingLocalLanHostNativeMove == pending) {
+                     cancelLocalLanNativeHostMoveTimeout(pending);
+                     pendingLocalLanHostNativeMove = null;
+                  }
+                  completedLocalLanHostNativeMoveGeneration = -1L;
+                  completedLocalLanHostNativeMoveDestination = -1;
+                  completedLocalLanHostNativeMoveAction = null;
+                  String failureCode = nativeMoveFailureCode(outcome, failure);
+                  roomLifecycleError = "LOCAL_NATIVE_HOST_MOVE_" + failureCode;
+                  notifyRoomLobbyStateChanged();
+               });
+
+       if (!submitted) {
+          if (pendingLocalLanHostNativeMove == pending) {
+             cancelLocalLanNativeHostMoveTimeout(pending);
+             pendingLocalLanHostNativeMove = null;
+          }
+          return false;
+       }
+       return true;
+    }
+
+    /** Consumes the one-use permission minted after a complete Host Snapshot has been restored. */
+    synchronized boolean consumeLocalLanNativeHostMoveCompletion(Hero hero, HeroAction action) {
+       if (completedLocalLanHostNativeMoveGeneration == -1L) return false;
+       boolean allowed = hero != null && hero == Dungeon.hero && isLocalLanHost()
+               && completedLocalLanHostNativeMoveGeneration == sessionGeneration
+               && action instanceof HeroAction.Move && completedLocalLanHostNativeMoveDestination >= 0
+               && matchesLocalLanNativeMoveCompletionAction(hero, action,
+                       completedLocalLanHostNativeMoveAction, completedLocalLanHostNativeMoveDestination);
+       completedLocalLanHostNativeMoveGeneration = -1L;
+       completedLocalLanHostNativeMoveDestination = -1;
+       completedLocalLanHostNativeMoveAction = null;
+       return allowed;
+    }
+   private static String nativeMoveFailureCode(
+           NativeMoveStepMailboxTransaction.Outcome outcome, Throwable failure) {
+      String message = failure == null ? null : failure.getMessage();
+      if (message != null && message.matches("[A-Z0-9_]{1,96}")) return message;
+      if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLBACK_FAILED) {
+         return "NATIVE_MOVE_ROLLBACK_FAILED";
+      }
+      if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_FAILURE) {
+         return "NATIVE_MOVE_AUTHORITY_FAILED";
+      }
+      if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_INVALID_AUTHORITY_COMMIT) {
+         return "NATIVE_MOVE_AUTHORITY_COMMIT_INVALID";
+      }
+      if (outcome == NativeMoveStepMailboxTransaction.Outcome.ROLLED_BACK_AFTER_AUTHORITY_REJECTION) {
+         return "NATIVE_MOVE_AUTHORITY_REJECTED";
+      }
+      return "NATIVE_MOVE_STEP_REJECTED";
    }
 
    /**
@@ -787,9 +1333,52 @@ public class MultiplayerManager implements TransportCallback {
          notifyRoomLobbyStateChanged();
          return false;
       }
+      markCurrentLocalLanHostWorldSynchronized();
       return true;
    }
 
+   /**
+    * The Host already owns the local Native world; CREATE_ROOM deliberately sends ROOM_STATE
+    * without echoing a redundant Snapshot back to that same process. Only adopt the local world
+    * as synchronized when the exact Host room projection, pinned run identity, complete Native
+    * world, current publisher and buildable full Snapshot all agree.
+    */
+   private synchronized void markCurrentLocalLanHostWorldSynchronized() {
+      LANTransport transport = localLanHostTransport;
+      SPDNativeRoomAuthorityPort nativePort = localLanHostNativePort;
+      String hostId = localPlayerId;
+      Long pinnedSeed = authoritativeSeed;
+      if (transport == null || nativePort == null || activeTransport != transport
+              || !transport.isConnected() || !isLocalLanHost() || !isLocalLanSession()
+              || !roomMembership || roomLifecycleVersion != 1
+              || hostId == null || !hostId.equals(roomOwnerId)
+              || !"LOBBY".equals(roomStatus)
+              || RoomLobbyState.getError() != null || !RoomLobbyState.isSnapshotAvailable()
+              || pinnedSeed == null || pinnedSeed.longValue() != Dungeon.seed
+              || roomSeed != pinnedSeed.longValue() || roomSequence != lastSequence
+              || Dungeon.level == null || Dungeon.hero == null) {
+         return;
+      }
+
+      LocalRoomAuthority.WorldState world = nativePort.currentWorld();
+      if (world == null || !world.completeSnapshot || world.transitionPending
+              || world.depth < 1 || world.depth != Dungeon.depth || world.branch != Dungeon.branch
+              || world.seed != pinnedSeed.longValue() || world.sequence != lastSequence
+              || !hostId.equals(world.publisherPlayerId)
+              || world.publisherTerm != levelPublisherTerm || !world.publisherReady) {
+         return;
+      }
+
+      NetworkMessage localSnapshot = nativePort.buildCurrentSnapshotMessage();
+      if (localSnapshot == null || localSnapshot.messageType != MessageType.SNAPSHOT
+              || localSnapshot.sequence != lastSequence || localSnapshot.payloadJson == null
+              || localSnapshot.payloadJson.trim().isEmpty()) {
+         return;
+      }
+
+      // No restore is needed: this process is the exact publisher and already owns this world.
+      markWorldSynchronized();
+   }
    /** Returns true only for the active local authority host, never for an Internet room owner. */
    public synchronized boolean isLocalLanHost() {
       return localLanHostAuthority != null && localLanHostTransport != null
@@ -1220,7 +1809,11 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
          return fallback;
       }
    }
-   public String getRoomLifecycleError() {
+   public synchronized String getRoomLifecycleError() {
+      PendingLocalLanHostNativeMove hostPending = pendingLocalLanHostNativeMove;
+      if (hostPending != null && hostPending.stalled) {
+         return "LOCAL_NATIVE_HOST_MOVE_SNAPSHOT_TIMEOUT";
+      }
       return this.roomLifecycleError;
    }
 
@@ -1726,6 +2319,13 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
             }
          } catch (RuntimeException var19) {
             this.roomLifecycleError = "INVALID_ROOM_STATE";
+         }
+         // ROOM_STATE is applied on Render after CREATE_ROOM returns. The local Host does not
+         // receive a redundant Snapshot for its own world, so adopt that world only after
+         // the authoritative membership projection has been applied and revalidated.
+         if (this.roomLifecycleError == null && roomMembership && isLocalLanHost()
+                 && isLocalLanSession() && "LOBBY".equals(roomStatus)) {
+            markCurrentLocalLanHostWorldSynchronized();
          }
 
       }
@@ -2296,6 +2896,407 @@ synchronized boolean canSendLegacyGameplayTransportMessage() {
    synchronized Long getAuthoritativeSeed() {
       return authoritativeSeed;
    }
+
+   /**
+    * Submits one authenticated, adjacent Native MOVE from a LAN guest. The local Hero action is
+    * held before actMove(), so no optimistic position/cooldown/world mutation occurs on this peer.
+    */
+   synchronized boolean submitLocalLanNativeMoveStep(Hero hero, HeroAction.Move action) {
+      if (hero == null || action == null || hero.curAction != action) return false;
+      int actionDestination = action.dst;
+      if (!isLocalLanSession() || localLanHostAuthority != null
+              || activeTransport == null || !activeTransport.isConnected()
+              || !isMultiplayerActive || sessionState != SessionState.PLAYING
+              || !roomMembership || !roomSnapshotReady || !"PLAYING".equals(roomStatus)
+              || floorTransitionPending || roomLifecycleVersion != 1 || hasPendingResync()) {
+         return false;
+      }
+
+      PendingLocalLanNativeMove existing = pendingLocalLanNativeMove;
+      if (existing != null) {
+         if (existing.sessionGeneration == sessionGeneration) return true;
+         clearPendingLocalLanNativeMove();
+      }
+
+      LocalRoomPeerClientSession peerSession = localLanPeerSession;
+      RoomAuthorityCommandPort commandPort = roomAuthorityCommandPort;
+      Long runSeed = authoritativeSeed;
+      Level level = Dungeon.level;
+      String playerId = localPlayerId;
+      String publisherId = levelPublisherId;
+      long publisherTerm = levelPublisherTerm;
+      long expectedSequence = lastSequence;
+      long levelSeed = level == null ? 0L : Dungeon.seedCurDepth();
+
+      if (hero == null || hero != Dungeon.hero || level == null
+              || !(activeTransport instanceof LANTransport)
+              || peerSession == null || !peerSession.isAuthenticated()
+              || !(commandPort instanceof AuthenticatedTransportRoomAuthorityCommandPort)
+              || !commandPort.isAvailable()
+              || playerId == null || playerId.trim().isEmpty()
+              || runSeed == null || runSeed.longValue() < 0L || roomSeed != runSeed.longValue()
+              || publisherId == null || publisherId.trim().isEmpty() || publisherTerm < 0L
+              || expectedSequence < 0L || expectedSequence >= 9007199254740991L
+              || Dungeon.branch != 0 || Dungeon.depth < 1 || level.locked) {
+         return false;
+      }
+
+      int nextPosition = LocalLanNativeMoveStep.resolveNextStep(hero, level, actionDestination);
+      if (nextPosition < 0) return false;
+
+      NativeMoveStepPreflight.Rejection preflight =
+              NativeMoveStepPreflight.evaluate(hero, level, nextPosition);
+      if (preflight != NativeMoveStepPreflight.Rejection.NONE) {
+         roomLifecycleError = "LOCAL_NATIVE_MOVE_PREFLIGHT_" + preflight.name();
+         notifyRoomLobbyStateChanged();
+         return false;
+      }
+
+      String requestId = UUID.randomUUID().toString();
+      Json json = new Json();
+      String payload = "{\"expectedSeed\":" + runSeed
+              + ",\"expectedLevelSeed\":" + levelSeed
+              + ",\"expectedDepth\":" + Dungeon.depth
+              + ",\"expectedBranch\":" + Dungeon.branch
+              + ",\"expectedPublisherId\":" + json.toJson(publisherId)
+              + ",\"expectedPublisherTerm\":" + publisherTerm
+              + ",\"fromPosition\":" + hero.pos
+              + ",\"targetPosition\":" + nextPosition + "}";
+
+      NetworkMessage request = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST, payload);
+      request.requestId = requestId;
+      request.senderId = playerId;
+      request.sequence = expectedSequence;
+
+      completedLocalLanNativeMoveGeneration = -1L;
+      completedLocalLanNativeMoveDestination = -1;
+      completedLocalLanNativeMoveAction = null;
+
+      PendingLocalLanNativeMove pending = new PendingLocalLanNativeMove(
+              requestId, sessionGeneration, playerId, expectedSequence, runSeed.longValue(), levelSeed,
+              Dungeon.depth, Dungeon.branch, publisherId, publisherTerm,
+              hero.pos, nextPosition, actionDestination, action, level);
+      pendingLocalLanNativeMove = pending;
+      roomLifecycleError = null;
+      pending.timeoutTask = SESSION_SCHEDULER.schedule(() -> {
+         Runnable timeout = () -> markLocalLanNativeMoveStalled(
+                 pending, "LOCAL_NATIVE_MOVE_RESPONSE_TIMEOUT");
+         if (com.badlogic.gdx.Gdx.app == null || Game.isOnRenderThread()) {
+            timeout.run();
+         } else {
+            Game.runOnRenderThread(new Callback() {
+               @Override public void call() { timeout.run(); }
+            });
+         }
+      }, LOCAL_LAN_NATIVE_MOVE_RESPONSE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+      notifyRoomLobbyStateChanged();
+
+      try {
+         commandPort.send(request);
+      } catch (RuntimeException sendFailure) {
+         // The transport may have accepted bytes before surfacing a failure. Never retry a
+         // potentially committed request with a new ID; hold this Hero until the session is reset.
+         markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_SEND_UNCERTAIN");
+      }
+      return true;
+   }
+
+   private synchronized void markLocalLanNativeMoveStalled(
+           PendingLocalLanNativeMove pending, String errorCode) {
+      if (pending == null || pendingLocalLanNativeMove != pending
+              || pending.sessionGeneration != sessionGeneration) return;
+      pending.stalled = true;
+      completedLocalLanNativeMoveGeneration = -1L;
+      completedLocalLanNativeMoveDestination = -1;
+      completedLocalLanNativeMoveAction = null;
+
+      if (pending.timeoutTask != null) {
+         pending.timeoutTask.cancel(false);
+         pending.timeoutTask = null;
+      }
+      roomLifecycleError = errorCode;
+      notifyRoomLobbyStateChanged();
+   }
+
+   /** Handles only a recipient-authenticated ERROR for the exact outstanding request ID. */
+   void handleLocalLanNativeMoveError(NetworkMessage message) {
+      if (message == null || message.requestId == null) return;
+      PendingLocalLanNativeMove pending = pendingLocalLanNativeMove;
+      if (pending == null || !pending.requestId.equals(message.requestId)
+              || pending.sessionGeneration != sessionGeneration) return;
+
+      String errorCode = "NATIVE_MOVE_REJECTED";
+      try {
+         JsonValue payload = message.payloadJson == null ? null : new JsonReader().parse(message.payloadJson);
+         JsonValue error = payload == null ? null : payload.get("error");
+         if (error != null && error.isString()
+                 && error.asString().matches("[A-Z0-9_]{1,96}")) {
+            errorCode = error.asString();
+         }
+      } catch (RuntimeException ignored) {
+         // An authenticated but malformed denial still stalls; it never unlocks local movement.
+      }
+
+      final String deniedCode = errorCode;
+      Runnable reject = () -> markLocalLanNativeMoveStalled(
+              pending, "LOCAL_NATIVE_MOVE_REJECTED:" + deniedCode);
+      if (com.badlogic.gdx.Gdx.app == null || Game.isOnRenderThread()) {
+         reject.run();
+      } else {
+         Game.runOnRenderThread(new Callback() {
+            @Override public void call() { reject.run(); }
+         });
+      }
+   }
+
+   /**
+    * Correlates the recipient-bound ACTION_ACCEPTED receipt before the generic sequence handler
+    * can discard it as an already-applied duplicate. Its exact request ID and movement tuple are
+    * the proof that this is the response to this guest's one outstanding command.
+    */
+   void onLocalLanNativeMoveAccepted(NetworkMessage message) {
+      if (message == null || message.messageType != MessageType.ACTION_ACCEPTED
+              || message.requestId == null) return;
+      PendingLocalLanNativeMove pending = pendingLocalLanNativeMove;
+      if (pending == null || !pending.requestId.equals(message.requestId)
+              || pending.sessionGeneration != sessionGeneration) return;
+
+      Runnable validate = () -> {
+         synchronized (MultiplayerManager.this) {
+            if (pendingLocalLanNativeMove != pending || pending.stalled
+                    || pending.sessionGeneration != sessionGeneration) return;
+            if (!Game.isOnRenderThread() || hasPendingResync()
+                    || message.sequence != pending.expectedSequence + 1L
+                    || !"SERVER".equals(message.senderId)) {
+               markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_ACCEPTED_RECEIPT_INVALID");
+               return;
+            }
+
+            try {
+               JsonValue payload = message.payloadJson == null
+                       ? null : new JsonReader().parse(message.payloadJson);
+               JsonValue action = payload == null ? null : payload.get("action");
+               String status = payload == null || payload.get("status") == null
+                       ? "" : payload.getString("status", "");
+               String eventType = payload == null || payload.get("eventType") == null
+                       ? "" : payload.getString("eventType", "");
+               if (payload == null || !payload.isObject()
+                       || !"ACCEPTED".equals(status) || !"PLAYER_MOVED".equals(eventType)
+                       || action == null || !action.isObject()
+                       || !pending.expectedPlayerId.equals(action.getString("playerId", ""))
+                       || action.getInt("fromPos", -1) != pending.sourcePosition
+                       || action.getInt("pos", -1) != pending.targetPosition) {
+                  markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_ACCEPTED_RECEIPT_MISMATCH");
+                  return;
+               }
+            } catch (RuntimeException malformedReceipt) {
+               markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_ACCEPTED_RECEIPT_MALFORMED");
+               return;
+            }
+
+            pending.acceptedReceiptReceived = true;
+            completeLocalLanNativeMoveAfterSnapshot(pending);
+         }
+      };
+
+      if (Game.isOnRenderThread()) {
+         validate.run();
+      } else {
+         Game.runOnRenderThread(new Callback() {
+            @Override public void call() { validate.run(); }
+         });
+      }
+   }
+
+   /** Called only after a complete authority Snapshot has been restored on Render. */
+   synchronized void onLocalLanNativeMoveSnapshotApplied(long snapshotSequence) {
+       PendingLocalLanHostNativeMove hostPending = pendingLocalLanHostNativeMove;
+       if (hostPending != null && hostPending.sessionGeneration == sessionGeneration) {
+          if (hostPending.stalled) return;
+          NativeMoveTransaction.Request hostRequest = hostPending.request;
+          if (hostRequest == null) return;
+          long expectedHostSnapshotSequence = hostRequest.expectedSequence + 1L;
+          if (snapshotSequence < expectedHostSnapshotSequence) return;
+          if (snapshotSequence > expectedHostSnapshotSequence) {
+             roomLifecycleError = "LOCAL_NATIVE_HOST_MOVE_SNAPSHOT_SEQUENCE_MISMATCH";
+             notifyRoomLobbyStateChanged();
+             return;
+          }
+          if (!Game.isOnRenderThread()) {
+             Game.runOnRenderThread(new Callback() {
+                @Override public void call() {
+                   synchronized (MultiplayerManager.this) {
+                      onLocalLanNativeMoveSnapshotApplied(snapshotSequence);
+                   }
+                }
+             });
+             return;
+          }
+
+          Hero hostHero = Dungeon.hero;
+          Long hostRunSeed = authoritativeSeed;
+          if (hostHero == null || hostHero != hostPending.actor
+                  || !hostPending.playerId.equals(localPlayerId)
+                  || Dungeon.level != hostPending.level
+                  || Dungeon.depth != hostRequest.expectedDepth
+                  || Dungeon.branch != hostRequest.expectedBranch
+                  || hostHero.pos != hostPending.targetPosition
+                  || hostHero.curAction != hostPending.action
+                  || hostPending.action.dst != hostPending.actionDestination
+                  || lastSequence != expectedHostSnapshotSequence
+                  || hostRunSeed == null || hostRunSeed.longValue() != hostRequest.expectedSeed
+                  || Dungeon.seedCurDepth() != hostRequest.expectedLevelSeed
+                  || !hostRequest.expectedPublisherId.equals(levelPublisherId)
+                  || hostRequest.expectedPublisherTerm != levelPublisherTerm) {
+             roomLifecycleError = "LOCAL_NATIVE_HOST_MOVE_RECONCILIATION_MISMATCH";
+             notifyRoomLobbyStateChanged();
+             return;
+          }
+
+          cancelLocalLanNativeHostMoveTimeout(hostPending);
+          pendingLocalLanHostNativeMove = null;
+          if (hostHero.pos == hostPending.actionDestination) {
+             completedLocalLanHostNativeMoveGeneration = sessionGeneration;
+             completedLocalLanHostNativeMoveDestination = hostPending.actionDestination;
+             completedLocalLanHostNativeMoveAction = hostPending.action;
+          } else {
+             completedLocalLanHostNativeMoveGeneration = -1L;
+             completedLocalLanHostNativeMoveDestination = -1;
+             completedLocalLanHostNativeMoveAction = null;
+          }
+          if (roomLifecycleError != null
+                  && roomLifecycleError.startsWith("LOCAL_NATIVE_HOST_MOVE_")) {
+             roomLifecycleError = null;
+          }
+          hostHero.next();
+          notifyRoomLobbyStateChanged();
+          return;
+       }
+      PendingLocalLanNativeMove pending = pendingLocalLanNativeMove;
+      if (pending == null || pending.stalled
+              || pending.sessionGeneration != sessionGeneration) return;
+
+      long expectedSnapshotSequence = pending.expectedSequence + 1L;
+      if (snapshotSequence < expectedSnapshotSequence) return;
+      if (snapshotSequence > expectedSnapshotSequence) {
+         markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_SNAPSHOT_SEQUENCE_MISMATCH");
+         return;
+      }
+
+      pending.snapshotApplied = true;
+      completeLocalLanNativeMoveAfterSnapshot(pending);
+   }
+
+   /**
+    * Releases the paused Hero scheduler turn only after both independent authority signals have
+    * arrived and the restored local Hero, action destination, world identity and sequence agree.
+    */
+   private synchronized void completeLocalLanNativeMoveAfterSnapshot(
+           PendingLocalLanNativeMove pending) {
+      if (pending == null || pendingLocalLanNativeMove != pending || pending.stalled
+              || !pending.acceptedReceiptReceived || !pending.snapshotApplied) return;
+      if (!Game.isOnRenderThread()) {
+         Game.runOnRenderThread(new Callback() {
+            @Override public void call() {
+               synchronized (MultiplayerManager.this) {
+                  completeLocalLanNativeMoveAfterSnapshot(pending);
+               }
+            }
+         });
+         return;
+      }
+
+      Hero hero = Dungeon.hero;
+      Long runSeed = authoritativeSeed;
+      if (hero == null || !pending.expectedPlayerId.equals(localPlayerId)
+              || Dungeon.level != pending.level
+              || Dungeon.depth != pending.expectedDepth
+              || Dungeon.branch != pending.expectedBranch
+              || hero.pos != pending.targetPosition
+              || hero.curAction != pending.originalAction
+              || pending.originalAction.dst != pending.actionDestination
+              || lastSequence != pending.expectedSequence + 1L
+              || runSeed == null || runSeed.longValue() != pending.expectedRunSeed
+              || Dungeon.seedCurDepth() != pending.expectedLevelSeed
+              || !pending.expectedPublisherId.equals(levelPublisherId)
+              || pending.expectedPublisherTerm != levelPublisherTerm) {
+         markLocalLanNativeMoveStalled(pending, "LOCAL_NATIVE_MOVE_RECONCILIATION_MISMATCH");
+         return;
+      }
+
+      pendingLocalLanNativeMove = null;
+      if (hero.pos == pending.actionDestination) {
+         completedLocalLanNativeMoveGeneration = sessionGeneration;
+         completedLocalLanNativeMoveDestination = pending.actionDestination;
+         completedLocalLanNativeMoveAction = pending.originalAction;
+      } else {
+         completedLocalLanNativeMoveGeneration = -1L;
+         completedLocalLanNativeMoveDestination = -1;
+         completedLocalLanNativeMoveAction = null;
+
+          }
+      if (pending.timeoutTask != null) {
+         pending.timeoutTask.cancel(false);
+         pending.timeoutTask = null;
+      }
+      if (roomLifecycleError != null
+              && roomLifecycleError.startsWith("LOCAL_NATIVE_MOVE_")) {
+         roomLifecycleError = null;
+      }
+
+      // Hero.act() deliberately returned false before actMove(), leaving Actor.current on Hero.
+      // Clear that scheduler reservation now so GameScene.update() can wake Actor.process().
+      hero.next();
+      notifyRoomLobbyStateChanged();
+   }
+
+   /**
+    * Consumes the single-use permission created by an authority-confirmed final step. Without
+    * this proof, a Move whose destination already equals the local Hero position remains blocked.
+    */
+   static boolean matchesLocalLanNativeMoveCompletionAction(
+           Hero hero, HeroAction candidate, HeroAction.Move originalAction, int destination) {
+      return hero != null && candidate != null && originalAction != null
+              && candidate == originalAction && hero.curAction == originalAction
+              && originalAction.dst == destination && hero.pos == destination;
+   }
+
+   synchronized boolean consumeLocalLanNativeMoveCompletion(Hero hero, HeroAction action) {
+      if (completedLocalLanNativeMoveGeneration == -1L) return false;
+      boolean allowed = hero != null && hero == Dungeon.hero && isLocalLanSession()
+              && localLanHostAuthority == null
+              && completedLocalLanNativeMoveGeneration == sessionGeneration
+              && action instanceof HeroAction.Move
+              && completedLocalLanNativeMoveDestination >= 0
+              && matchesLocalLanNativeMoveCompletionAction(hero, action,
+                      completedLocalLanNativeMoveAction, completedLocalLanNativeMoveDestination);
+      // A changed action, destination, hero, host role or session invalidates the one-shot proof.
+      completedLocalLanNativeMoveGeneration = -1L;
+      completedLocalLanNativeMoveDestination = -1;
+      completedLocalLanNativeMoveAction = null;
+
+      return allowed;
+   }
+
+   /** Avoids snapping over the accepted client Hero tween while restoring that exact move's Snapshot. */
+   synchronized boolean shouldPreserveLocalLanNativeMoveTween(long snapshotSequence, int position) {
+      PendingLocalLanNativeMove pending = pendingLocalLanNativeMove;
+      if (pending != null && !pending.stalled
+              && pending.sessionGeneration == sessionGeneration
+              && snapshotSequence == pending.expectedSequence + 1L
+              && position == pending.targetPosition
+              && Dungeon.hero != null && Dungeon.hero.pos == position
+              && Dungeon.hero.sprite != null && Dungeon.hero.sprite.isMoving) return true;
+      PendingLocalLanHostNativeMove hostPending = pendingLocalLanHostNativeMove;
+      NativeMoveTransaction.Request hostRequest = hostPending == null ? null : hostPending.request;
+      return hostPending != null && hostRequest != null
+              && hostPending.sessionGeneration == sessionGeneration
+              && snapshotSequence == hostRequest.expectedSequence + 1L
+              && position == hostPending.targetPosition
+              && Dungeon.hero == hostPending.actor && Dungeon.hero.pos == position
+              && Dungeon.hero.sprite != null && Dungeon.hero.sprite.isMoving;
+   }
+
    public void applyAuthoritativeSeed() {
       if (this.isMultiplayerActive && this.authoritativeSeed != null) {
          Dungeon.seed = this.authoritativeSeed;

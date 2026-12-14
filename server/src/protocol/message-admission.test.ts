@@ -19,6 +19,21 @@ describe("Worker outer-message admission", () => {
     }
   });
 
+  it("keeps Native MOVE LAN-only and rejects it at the Internet Worker boundary", () => {
+    expect(classifyWorkerMessageType("NATIVE_MOVE_REQUEST")).toBe("UNSUPPORTED");
+    expect(validateWorkerInboundEnvelope({
+      protocolVersion: "1.0.0",
+      messageType: "NATIVE_MOVE_REQUEST",
+      requestId: "lan-only-native-move",
+      payloadJson: JSON.stringify({
+        expectedSeed: 1, expectedLevelSeed: 2, expectedDepth: 1, expectedBranch: 0,
+        expectedPublisherId: "host", expectedPublisherTerm: 1,
+        fromPosition: 10, targetPosition: 11
+      })
+    })).toMatchObject({
+      ok: false, error: "UNSUPPORTED_MESSAGE_TYPE", requestId: "lan-only-native-move"
+    });
+  });
   it("does not confuse unknown names or invalid discriminator values with known output messages", () => {
     expect(classifyWorkerMessageType("UNLISTED_MESSAGE")).toBe("UNKNOWN");
     expect(classifyWorkerMessageType("action")).toBe("UNKNOWN");

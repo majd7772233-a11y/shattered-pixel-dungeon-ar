@@ -265,7 +265,7 @@ public final class LocalRoomPeerAuthenticationProtocol {
     public static NetworkMessage wrapAuthenticatedCommand(NetworkMessage command, byte[] sessionKey,
                                                            String transportPlayerId) {
         requireTransportPlayerId(transportPlayerId);
-        if (command == null || !RoomAuthorityProtocol.isClientCommand(command.messageType)) {
+        if (command == null || !RoomAuthorityProtocol.isAuthenticatedClientFrameCommand(command.messageType)) {
             throw new IllegalArgumentException("ROOM_AUTH_COMMAND_REQUIRED");
         }
         String tag = LocalRoomAuthority.createFrameAuthenticationTag(sessionKey, command);
@@ -301,7 +301,7 @@ public final class LocalRoomPeerAuthenticationProtocol {
                     || !authenticationTag.matches("[A-Za-z0-9_=-]+")) return null;
             NetworkMessage command = NetworkMessage.parseJson(messageJson);
             if (command.messageType == null
-                    || !RoomAuthorityProtocol.isClientCommand(command.messageType)) return null;
+                    || !RoomAuthorityProtocol.isAuthenticatedClientFrameCommand(command.messageType)) return null;
             return authority.verifyAuthenticatedFrame(session, command, authenticationTag)
                     ? command : null;
         } catch (RuntimeException malformed) {

@@ -80,6 +80,11 @@ export class MatchRoomMessages extends MatchRoomLifecycle {
       msg.senderId = session.playerId;
 
       const lifecycleEnabled = this.isRoomLifecycleEnabled();
+      if (this.hasPublisherHandoffIntegrityHold()
+          && !["PING", "RESYNC", "RECONNECT", "CHAT"].includes(msg.messageType)) {
+        this.sendProtocolError(ws, requestId, "PUBLISHER_HANDOFF_INTEGRITY_HOLD");
+        return;
+      }
       if (this.gameMode === "SURVIVAL" && this.roomMetaValueForLifecycle("survivalRulesVersion") !== "1"
           && !["PING", "LEAVE"].includes(msg.messageType)) {
         this.sendProtocolError(ws, requestId, "UNSUPPORTED_GAME_MODE");

@@ -18,13 +18,18 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
 
 /**
  * Transport-independent, in-process room lifecycle authority for future LAN and Bluetooth hosts.
  * It owns membership and lifecycle only. Native SPD state, actions and snapshots remain behind
  * NativeRoomAuthorityPort and are never replaced by a simplified simulator.
  *
- * handle(), disconnect() and every NativeRoomAuthorityPort call must run on the game thread.
+ * handle(), disconnect(), disconnectAsync() admission, and every NativeRoomAuthorityPort call
+ * must run on the game thread. handleAsync() may be called from a worker only with an Executor
+ * that posts to the game thread; it never blocks the caller.
  * A network adapter must bind a Session to one real connection and authenticate every frame
  * with Session.getIntegrityKey() before dispatching commands.
  */
@@ -59,7 +64,7 @@ public final class LocalRoomAuthority {
                 NetworkMessage message = delivery.getMessage();
                 MessageType type = message.messageType;
                 if (!recipientPlayerId.equals(delivery.getRecipientPlayerId())
-                        || (type != MessageType.ACK && type != MessageType.ERROR)) continue;
+                        || (type != MessageType.ACK && type != MessageType.ERROR && type != MessageType.ACTION_ACCEPTED)) continue;
                 NetworkMessage compact = new NetworkMessage(type, message.payloadJson);
                 compact.requestId = message.requestId;
                 compact.sequence = message.sequence;
@@ -279,8 +284,37 @@ public final class LocalRoomAuthority {
     public interface NativeRoomAuthorityPort {
         boolean isOnGameThread();
         WorldState currentWorld();
+        default Long currentLevelSeed() { return null; }
+        /**
+         * Commits the host's already-applied Native MOVE image to its contiguous local sequence.
+         * Called on the game/render thread after the owner Actor has committed and before the
+         * room-wide lease is released. Implementations must checkpoint the post-move world before
+         * advancing the local sequence watermark. The default deliberately rejects.
+         */
+        default boolean commitLocalNativeMoveSequence(long expectedSequence, long committedSequence) {
+            return false;
+        }
         /** True only when the real SPD runtime implements this mode's complete native rules. */
         boolean supportsGameMode(String gameMode);
+        /**
+         * Proves that the supplied live RemoteHero is the exact native replica bound to the
+         * authenticated room member. The default rejects because identity cannot be inferred.
+         */
+        default com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero resolveAuthenticatedRemoteHero(String playerId) { return null; }
+        default boolean isBoundToAuthenticatedActor(String playerId,
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor) {
+            return false;
+        }
+        /**
+         * Resolves the exact live local Hero for the authenticated LAN host. This is a
+         * separate identity domain from RemoteHero and must fail closed by default.
+         */
+        default com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero resolveAuthenticatedLocalHero(
+                String playerId) { return null; }
+        default boolean isBoundToAuthenticatedLocalHero(String playerId,
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor) {
+            return false;
+        }
         boolean claimInitialPublisher(String hostPlayerId, long expectedSeed, long expectedSequence);
         ValidatedHeroState validateReadyProof(String playerId, String className, String heroStateJson,
                                               long expectedSeed, long expectedSequence);
@@ -296,6 +330,11 @@ public final class LocalRoomAuthority {
          *
          * The default deliberately rejects until a production Native executor exists.
          */
+        /** Render-phase Native commit after the Actor mailbox prepared an exact, still-rollbackable move. */
+        default NativeMoveTransaction.Commit commitMove(NativeMoveTransaction.Request request,
+                                                         NativeMoveStepMailboxTransaction.PreparedResult prepared) {
+            return null;
+        }
         default NativeMoveTransaction.Commit commitMove(NativeMoveTransaction.Request request) {
             return null;
         }
@@ -348,6 +387,145 @@ public final class LocalRoomAuthority {
         public List<Delivery> getDeliveries() { return deliveries; }
     }
 
+    /**
+     * Exclusive room-wide reservation for one in-flight Native world mutation.
+     *
+     * isOpenForActorContinuation() is a lock-free token check safe on the owner Actor thread.
+     * isCurrentOnGameThread() revalidates the authenticated session and world on the game thread.
+     * Revocation blocks commit but does not free the reservation: Actor must unwind first.
+     * A failed rollback quarantines the lease permanently and keeps the room mutation slot held.
+     */
+    public static final class NativeMutationLease {
+        private final LocalRoomAuthority owner;
+        private final Session principal;
+        private final Member member;
+        private final String requestId;
+        private final long generation;
+        private final long seed;
+        private final long sequence;
+        private final int depth;
+        private final int branch;
+        private final String publisherPlayerId;
+        private final long publisherTerm;
+        private volatile boolean revoked;
+        private volatile boolean released;
+        /** Sticky quarantine after native rollback failure; only room teardown can recover. */
+        private volatile boolean quarantined;
+
+        private NativeMutationLease(LocalRoomAuthority owner, Session principal, Member member,
+                                    String requestId, long generation, WorldState world) {
+            this.owner = owner;
+            this.principal = principal;
+            this.member = member;
+            this.requestId = requestId;
+            this.generation = generation;
+            this.seed = world.seed;
+            this.sequence = world.sequence;
+            this.depth = world.depth;
+            this.branch = world.branch;
+            this.publisherPlayerId = world.publisherPlayerId;
+            this.publisherTerm = world.publisherTerm;
+        }
+
+        public String getPlayerId() { return principal.playerId; }
+        public String getRequestId() { return requestId; }
+        public long getGeneration() { return generation; }
+        public long getSeed() { return seed; }
+        public long getSequence() { return sequence; }
+        public int getDepth() { return depth; }
+        public int getBranch() { return branch; }
+        public String getPublisherPlayerId() { return publisherPlayerId; }
+        public long getPublisherTerm() { return publisherTerm; }
+        public boolean isRevoked() { return revoked; }
+        public boolean isReleased() { return released; }
+        public boolean isQuarantined() { return quarantined; }
+
+        /** Safe on the owner Actor thread; does not inspect mutable room or SPD state. */
+        public boolean isOpenForActorContinuation() {
+            return !revoked && !released && owner.activeNativeMutationLease == this;
+        }
+
+        /** Full session/member/world revalidation. Must run on the game/render thread. */
+        public boolean isCurrentOnGameThread() {
+            return owner.isCurrentNativeMutationLeaseOnGameThread(this);
+        }
+
+        /**
+         * Also proves exact identity between the authenticated member and the live native
+         * RemoteHero replica. Must run on the game/render thread.
+         */
+        public boolean isBoundToRemoteHeroOnGameThread(
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor) {
+            return owner.isNativeMutationLeaseBoundToActorOnGameThread(this, actor);
+        }
+
+        public com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero resolveRemoteHeroOnGameThread() {
+            return owner.resolveNativeMutationLeaseRemoteHeroOnGameThread(this);
+        }
+
+        /**
+         * Proves that this HOST lease belongs to the exact live local Dungeon.hero.
+         * Render/game-thread only; never call this from the Actor continuation thread.
+         */
+        public boolean isBoundToLocalHeroOnGameThread(
+                com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor) {
+            return owner.isNativeMutationLeaseBoundToLocalHeroOnGameThread(this, actor);
+        }
+
+        public com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero resolveLocalHeroOnGameThread() {
+            return owner.resolveNativeMutationLeaseLocalHeroOnGameThread(this);
+        }
+
+        /**
+         * Permanently quarantines this reservation after Native rollback failure. It revokes
+         * commit permission but deliberately keeps the room-wide slot occupied.
+         */
+        public boolean quarantineAfterRollbackFailure() {
+            return owner.quarantineNativeMutationLeaseAfterRollbackFailure(this);
+        }
+
+        /** Releases only this exact reservation and only on the game/render thread. */
+        public boolean release() {
+            return owner.releaseNativeMutationLease(this);
+        }
+
+        private void revoke() { revoked = true; }
+        private void quarantine() { revoked = true; quarantined = true; }
+    }
+
+    public static final class NativeMutationLeaseResult {
+        private final NativeMutationLease lease;
+        private final String errorCode;
+
+        private NativeMutationLeaseResult(NativeMutationLease lease, String errorCode) {
+            this.lease = lease;
+            this.errorCode = errorCode;
+        }
+
+        public boolean isAcquired() { return lease != null; }
+        public NativeMutationLease getLease() { return lease; }
+        public String getErrorCode() { return errorCode; }
+
+        private static NativeMutationLeaseResult acquired(NativeMutationLease lease) {
+            return new NativeMutationLeaseResult(lease, null);
+        }
+
+        private static NativeMutationLeaseResult rejected(String errorCode) {
+            return new NativeMutationLeaseResult(null, errorCode);
+        }
+    }
+    public static final class NativeMoveAdmission {
+        public final NativeMoveTransaction.Request request;
+        public final NativeMutationLease lease;
+        public final String errorCode;
+        NativeMoveAdmission(NativeMoveTransaction.Request request, NativeMutationLease lease, String errorCode) {
+            this.request = request; this.lease = lease; this.errorCode = errorCode;
+        }
+        public boolean isAdmitted() { return request != null && lease != null; }
+        public NativeMoveTransaction.Request getRequest() { return request; }
+        public NativeMutationLease getLease() { return lease; }
+        public String getErrorCode() { return errorCode; }
+    }
     private static final class Invitation {
         final byte[] secretHash;
         final long expiresAt;
@@ -366,6 +544,14 @@ public final class LocalRoomAuthority {
         }
     }
 
+    private static final class DeferredDisconnect {
+        final Session principal;
+        final CompletableFuture<Result> completion = new CompletableFuture<>();
+
+        DeferredDisconnect(Session principal) {
+            this.principal = principal;
+        }
+    }
     private static final class Member {
         final String playerId;
         byte[] resumeSecretHash;
@@ -410,6 +596,11 @@ public final class LocalRoomAuthority {
     private final Map<String, PendingChallenge> challengesById = new LinkedHashMap<>();
     private final LinkedHashMap<String, Member> members = new LinkedHashMap<>();
     private final Session hostSession;
+    /** The single in-flight Native world mutation allowed for the entire room. */
+    private volatile NativeMutationLease activeNativeMutationLease;
+    private long nativeMutationLeaseGeneration;
+    /** Disconnect effects are held until the active Actor transaction has unwound and released. */
+    private final Map<String, DeferredDisconnect> deferredDisconnectsByConnection = new LinkedHashMap<>();
 
     private String gameMode;
     private String ownerId;
@@ -678,6 +869,323 @@ public final class LocalRoomAuthority {
         return session;
     }
 
+    private int connectedMemberCount() {
+        int connected = 0;
+        for (Member member : members.values()) {
+            if (member.connected) connected++;
+        }
+        return connected;
+    }
+
+    /**
+     * Acquires the one room-wide Native mutation reservation for an authenticated member.
+     * This is not an ACTION/MOVE allowlist or executor; callers still own per-actor deduplication
+     * and must supply the expected immutable world identity.
+     */
+    /**
+     * Builds and reserves one internal MOVE request for the local LAN host. This API never
+     * accepts a client wire envelope: every world field is sourced from the current authority
+     * state and the authenticated host session. All checks and lease acquisition run on Render.
+     */
+    public synchronized NativeMoveAdmission admitLocalHostNativeMoveRequest(
+            Session principal, String requestId, int fromPosition, int targetPosition, long expectedLevelSeed) {
+        if (!nativePort.isOnGameThread()) {
+            return new NativeMoveAdmission(null, null, "ROOM_AUTHORITY_WRONG_THREAD");
+        }
+        if (!isCurrentSession(principal)) {
+            return new NativeMoveAdmission(null, null, "ROOM_SESSION_UNAUTHENTICATED");
+        }
+        if (principal != hostSession || principal.role != Role.HOST) {
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_HOST_SESSION_REQUIRED");
+        }
+        if (requestId == null || requestId.trim().isEmpty()
+                || requestId.length() > NativeMoveTransaction.MAX_REQUEST_ID_LENGTH
+                || fromPosition < 0 || targetPosition < 0 || fromPosition == targetPosition) {
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_REQUEST_INVALID");
+        }
+        if (principal.roomDepartureCommitted || !roomCreated || roomClosed
+                || !"PLAYING".equals(gameStatus) || !"PLAYING".equals(storedRoomStatus)) {
+            return new NativeMoveAdmission(null, null, "ROOM_MATCH_NOT_PLAYING");
+        }
+        if (!"COOP_DUNGEON".equals(gameMode) || !nativePort.supportsGameMode(gameMode)) {
+            return new NativeMoveAdmission(null, null, "UNSUPPORTED_GAME_MODE");
+        }
+        Member member = members.get(principal.playerId);
+        if (member == null || !member.connected) {
+            return new NativeMoveAdmission(null, null, "ROOM_MEMBERSHIP_REQUIRED");
+        }
+        if (!"ALIVE".equals(member.lifeState) || member.hp < 1) {
+            return new NativeMoveAdmission(null, null, "ROOM_PLAYER_NOT_ALIVE");
+        }
+        if (member.position != fromPosition) {
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_SOURCE_POSITION_MISMATCH");
+        }
+        WorldState world = currentWorld();
+        Long currentLevelSeed = nativePort.currentLevelSeed();
+        if (world == null || currentLevelSeed == null || currentLevelSeed.longValue() != expectedLevelSeed
+                || !world.completeSnapshot || world.transitionPending || world.branch != 0
+                || !world.publisherReady || world.seed < 0L
+                || world.seed > NativeMoveTransaction.MAX_SAFE_INTEGER
+                || world.sequence < 0L || world.sequence >= NativeMoveTransaction.MAX_SAFE_INTEGER
+                || world.depth < 1 || world.publisherPlayerId == null
+                || world.publisherPlayerId.trim().isEmpty() || world.publisherTerm < 0L
+                || world.publisherTerm > NativeMoveTransaction.MAX_SAFE_INTEGER) {
+            return new NativeMoveAdmission(null, null, "ROOM_WORLD_NOT_SYNCHRONIZED");
+        }
+
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero localHero;
+        try {
+            localHero = nativePort.resolveAuthenticatedLocalHero(principal.playerId);
+        } catch (RuntimeException unavailable) {
+            localHero = null;
+        }
+        if (localHero == null || localHero instanceof com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero
+                || !nativePort.isBoundToAuthenticatedLocalHero(principal.playerId, localHero)) {
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_LOCAL_HERO_IDENTITY_REQUIRED");
+        }
+
+        NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                principal.playerId, requestId, world.seed, currentLevelSeed.longValue(), world.sequence,
+                world.depth, world.branch, world.publisherPlayerId, world.publisherTerm,
+                fromPosition, targetPosition);
+        if (!request.isValid()) {
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_REQUEST_INVALID");
+        }
+
+        NativeMutationLeaseResult acquired = acquireNativeMutationLease(principal, request.requestId,
+                request.expectedSeed, request.expectedSequence, request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        if (!acquired.isAcquired()) {
+            return new NativeMoveAdmission(null, null, acquired.getErrorCode());
+        }
+        NativeMutationLease lease = acquired.getLease();
+        if (!lease.isBoundToLocalHeroOnGameThread(localHero)) {
+            if (!lease.release()) {
+                return new NativeMoveAdmission(null, lease, "NATIVE_MOVE_LOCAL_HERO_LEASE_RELEASE_FAILED");
+            }
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_LOCAL_HERO_IDENTITY_CHANGED");
+        }
+        return new NativeMoveAdmission(request, lease, null);
+    }
+
+    /** Validates a signed guest MOVE and atomically reserves the room. Does not start Actor work. */
+    public synchronized NativeMoveAdmission admitRemoteNativeMoveRequest(Session principal, NetworkMessage message) {
+        if (!nativePort.isOnGameThread()) return new NativeMoveAdmission(null, null, "ROOM_AUTHORITY_WRONG_THREAD");
+        if (!isCurrentSession(principal)) return new NativeMoveAdmission(null, null, "ROOM_SESSION_UNAUTHENTICATED");
+        if (principal.role != Role.GUEST) return new NativeMoveAdmission(null, null, "NATIVE_MOVE_LOCAL_HERO_PATH_UNAVAILABLE");
+        if (message == null || message.messageType != MessageType.NATIVE_MOVE_REQUEST
+                || !NetworkMessage.PROTOCOL_VERSION.equals(message.protocolVersion))
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_ENVELOPE_INVALID");
+        if (principal.roomDepartureCommitted || !roomCreated || roomClosed
+                || !"PLAYING".equals(gameStatus) || !"PLAYING".equals(storedRoomStatus))
+            return new NativeMoveAdmission(null, null, "ROOM_MATCH_NOT_PLAYING");
+        if (!"COOP_DUNGEON".equals(gameMode) || !nativePort.supportsGameMode(gameMode))
+            return new NativeMoveAdmission(null, null, "UNSUPPORTED_GAME_MODE");
+        Member member = members.get(principal.playerId);
+        if (member == null || !member.connected) return new NativeMoveAdmission(null, null, "ROOM_MEMBERSHIP_REQUIRED");
+        if (!"ALIVE".equals(member.lifeState) || member.hp < 1)
+            return new NativeMoveAdmission(null, null, "ROOM_PLAYER_NOT_ALIVE");
+        WorldState world = currentWorld();
+        Long levelSeed = nativePort.currentLevelSeed();
+        if (world == null || levelSeed == null || !world.completeSnapshot || world.transitionPending
+                || world.branch != 0 || !world.publisherReady)
+            return new NativeMoveAdmission(null, null, "ROOM_WORLD_NOT_SYNCHRONIZED");
+        NativeMoveTransaction.Request request = NativeMoveRequestParser.parse(
+                this, principal, message, world, levelSeed);
+        if (request == null) return new NativeMoveAdmission(null, null, "NATIVE_MOVE_REQUEST_INVALID_OR_STALE");
+        if (member.position != request.fromPosition)
+            return new NativeMoveAdmission(null, null, "NATIVE_MOVE_SOURCE_POSITION_MISMATCH");
+        NativeMutationLeaseResult result = acquireNativeMutationLease(principal, request.requestId,
+                request.expectedSeed, request.expectedSequence, request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        if (!result.isAcquired()) return new NativeMoveAdmission(null, null, result.getErrorCode());
+        return new NativeMoveAdmission(request, result.getLease(), null);
+    }
+    public synchronized NativeMutationLeaseResult acquireNativeMutationLease(
+            Session principal, String requestId, long expectedSeed, long expectedSequence,
+            int expectedDepth, int expectedBranch, String expectedPublisherPlayerId,
+            long expectedPublisherTerm) {
+        if (!nativePort.isOnGameThread()) {
+            return NativeMutationLeaseResult.rejected("ROOM_AUTHORITY_WRONG_THREAD");
+        }
+        if (!isCurrentSession(principal)) {
+            return NativeMutationLeaseResult.rejected("ROOM_SESSION_UNAUTHENTICATED");
+        }
+        if (requestId == null || requestId.trim().isEmpty() || requestId.length() > 128) {
+            return NativeMutationLeaseResult.rejected("INVALID_REQUEST_ID");
+        }
+        if (principal.processedRequests.containsKey(requestId)) {
+            return NativeMutationLeaseResult.rejected("ROOM_REQUEST_ID_REUSED");
+        }
+        if (activeNativeMutationLease != null) {
+            return NativeMutationLeaseResult.rejected("ROOM_NATIVE_MUTATION_IN_PROGRESS");
+        }
+        if (principal.roomDepartureCommitted || !roomCreated || roomClosed
+                || !"PLAYING".equals(gameStatus) || !"PLAYING".equals(storedRoomStatus)) {
+            return NativeMutationLeaseResult.rejected("ROOM_MATCH_NOT_PLAYING");
+        }
+        if (!"COOP_DUNGEON".equals(gameMode) || !nativePort.supportsGameMode(gameMode)) {
+            return NativeMutationLeaseResult.rejected("UNSUPPORTED_GAME_MODE");
+        }
+
+        Member member = members.get(principal.playerId);
+        if (member == null || !member.connected) {
+            return NativeMutationLeaseResult.rejected("ROOM_MEMBERSHIP_REQUIRED");
+        }
+        if (!"ALIVE".equals(member.lifeState) || member.hp < 1) {
+            return NativeMutationLeaseResult.rejected("ROOM_PLAYER_NOT_ALIVE");
+        }
+        RoomAuthorityRules.ModeRules rules = RoomAuthorityRules.forMode(gameMode);
+        if (rules == null || connectedMemberCount() < rules.getMinPlayers()) {
+            return NativeMutationLeaseResult.rejected("ROOM_NOT_ENOUGH_PLAYERS");
+        }
+
+        WorldState world = currentWorld();
+        if (world == null || !world.completeSnapshot || world.transitionPending
+                || expectedDepth < 1 || expectedBranch != 0
+                || expectedSequence < 0L || expectedSequence > MAX_SAFE_INTEGER
+                || world.seed != expectedSeed || world.sequence != expectedSequence
+                || world.depth != expectedDepth || world.branch != expectedBranch
+                || expectedPublisherPlayerId == null || expectedPublisherPlayerId.trim().isEmpty()
+                || expectedPublisherPlayerId.length() > 128
+                || !expectedPublisherPlayerId.equals(world.publisherPlayerId)
+                || expectedPublisherTerm < 0L || expectedPublisherTerm > MAX_SAFE_INTEGER
+                || world.publisherTerm != expectedPublisherTerm || !world.publisherReady) {
+            return NativeMutationLeaseResult.rejected("ROOM_WORLD_NOT_SYNCHRONIZED");
+        }
+        if (nativeMutationLeaseGeneration >= MAX_SAFE_INTEGER) {
+            return NativeMutationLeaseResult.rejected("ROOM_NATIVE_MUTATION_GENERATION_EXHAUSTED");
+        }
+
+        NativeMutationLease lease = new NativeMutationLease(
+                this, principal, member, requestId, ++nativeMutationLeaseGeneration, world);
+        activeNativeMutationLease = lease;
+        return NativeMutationLeaseResult.acquired(lease);
+    }
+
+    private synchronized boolean isCurrentNativeMutationLeaseOnGameThread(NativeMutationLease lease) {
+        if (!nativePort.isOnGameThread() || lease == null || lease.owner != this
+                || activeNativeMutationLease != lease || !lease.isOpenForActorContinuation()) {
+            return false;
+        }
+        Session principal = lease.principal;
+        if (!isCurrentSession(principal) || principal.roomDepartureCommitted
+                || !roomCreated || roomClosed || !"PLAYING".equals(gameStatus)
+                || !"PLAYING".equals(storedRoomStatus)
+                || !"COOP_DUNGEON".equals(gameMode) || !nativePort.supportsGameMode(gameMode)) {
+            return false;
+        }
+        Member member = members.get(principal.playerId);
+        if (member != lease.member || member == null || !member.connected
+                || !"ALIVE".equals(member.lifeState) || member.hp < 1) return false;
+        RoomAuthorityRules.ModeRules rules = RoomAuthorityRules.forMode(gameMode);
+        if (rules == null || connectedMemberCount() < rules.getMinPlayers()) return false;
+
+        WorldState world = currentWorld();
+        return world != null && world.completeSnapshot && !world.transitionPending
+                && world.seed == lease.seed && world.sequence == lease.sequence
+                && world.depth == lease.depth && world.branch == lease.branch
+                && lease.publisherPlayerId != null
+                && lease.publisherPlayerId.equals(world.publisherPlayerId)
+                && world.publisherTerm == lease.publisherTerm && world.publisherReady;
+    }
+
+    private synchronized boolean isNativeMutationLeaseBoundToActorOnGameThread(
+            NativeMutationLease lease,
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor) {
+        if (lease == null || lease.principal.role != Role.GUEST || actor == null
+                || !isCurrentNativeMutationLeaseOnGameThread(lease)) return false;
+        try {
+            return nativePort.isBoundToAuthenticatedActor(lease.principal.playerId, actor);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private synchronized com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero resolveNativeMutationLeaseRemoteHeroOnGameThread(NativeMutationLease lease) {
+        if (!nativePort.isOnGameThread() || lease == null || lease.principal.role != Role.GUEST
+                || !isCurrentNativeMutationLeaseOnGameThread(lease)) return null;
+        try {
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor =
+                    nativePort.resolveAuthenticatedRemoteHero(lease.principal.playerId);
+            return actor != null && isNativeMutationLeaseBoundToActorOnGameThread(lease, actor)
+                    ? actor : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private synchronized boolean isNativeMutationLeaseBoundToLocalHeroOnGameThread(
+            NativeMutationLease lease,
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor) {
+        if (lease == null || lease.principal.role != Role.HOST || actor == null
+                || !isCurrentNativeMutationLeaseOnGameThread(lease)) return false;
+        try {
+            return nativePort.isBoundToAuthenticatedLocalHero(lease.principal.playerId, actor);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private synchronized com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero
+    resolveNativeMutationLeaseLocalHeroOnGameThread(NativeMutationLease lease) {
+        if (!nativePort.isOnGameThread() || lease == null || lease.principal.role != Role.HOST
+                || !isCurrentNativeMutationLeaseOnGameThread(lease)) return null;
+        try {
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor =
+                    nativePort.resolveAuthenticatedLocalHero(lease.principal.playerId);
+            return actor != null && isNativeMutationLeaseBoundToLocalHeroOnGameThread(lease, actor)
+                    ? actor : null;
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private synchronized boolean quarantineNativeMutationLeaseAfterRollbackFailure(
+            NativeMutationLease lease) {
+        if (!nativePort.isOnGameThread() || lease == null || lease.owner != this
+                || activeNativeMutationLease != lease || lease.released) return false;
+        lease.quarantine();
+        return true;
+    }
+
+    private boolean releaseNativeMutationLease(NativeMutationLease lease) {
+        List<DeferredDisconnect> pending;
+        List<Result> results = new ArrayList<>();
+        synchronized (this) {
+            if (!nativePort.isOnGameThread() || lease == null || lease.owner != this
+                    || activeNativeMutationLease != lease || lease.released || lease.quarantined) {
+                return false;
+            }
+            lease.released = true;
+            activeNativeMutationLease = null;
+            pending = new ArrayList<>(deferredDisconnectsByConnection.values());
+            deferredDisconnectsByConnection.clear();
+
+            // The reservation is cleared only after the caller has finished rollback/unwind.
+            // Apply every deferred room-state effect now, still on the game/render thread.
+            for (DeferredDisconnect disconnect : pending) {
+                Result result;
+                try {
+                    result = disconnectNow(disconnect.principal);
+                } catch (RuntimeException failure) {
+                    result = rejected(null, disconnect.principal.playerId, "ROOM_DISCONNECT_FAILED");
+                }
+                results.add(result);
+            }
+        }
+        // Complete outside the authority monitor; listeners may synchronously route deliveries.
+        for (int i = 0; i < pending.size(); i++) {
+            pending.get(i).completion.complete(results.get(i));
+        }
+        return true;
+    }
+
+    /** Revokes commit permission without releasing the reservation before Actor unwind. */
+    private void revokeActiveNativeMutationLease() {
+        NativeMutationLease lease = activeNativeMutationLease;
+        if (lease != null) lease.revoke();
+    }
     public synchronized boolean isCurrentSession(Session session) {
         return session != null && authorityId.equals(session.authorityId)
                 && sessionsByConnection.get(session.connectionId) == session;
@@ -717,6 +1225,44 @@ public final class LocalRoomAuthority {
         }
     }
 
+    /**
+     * Non-blocking command ingress for adapters that receive work away from the game thread.
+     * The supplied executor must post onto the owner game/render thread. This method only
+     * dispatches the existing room-authority command contract; unsupported gameplay ACTION
+     * messages remain rejected by handle() and are not routed to RemoteHero by this API.
+     */
+    public CompletionStage<Result> handleAsync(
+            Session principal, NetworkMessage command, Executor gameThreadExecutor) {
+        CompletableFuture<Result> completion = new CompletableFuture<>();
+        Runnable operation = () -> {
+            if (!nativePort.isOnGameThread()) {
+                completion.complete(rejected(command, principal == null ? null : principal.playerId,
+                        "ROOM_AUTHORITY_WRONG_THREAD"));
+                return;
+            }
+            try {
+                completion.complete(handle(principal, command));
+            } catch (RuntimeException failure) {
+                completion.complete(rejected(command, principal == null ? null : principal.playerId,
+                        "ROOM_AUTHORITY_COMMAND_FAILED"));
+            }
+        };
+
+        if (nativePort.isOnGameThread()) {
+            operation.run();
+        } else if (gameThreadExecutor == null) {
+            completion.complete(rejected(command, principal == null ? null : principal.playerId,
+                    "ROOM_AUTHORITY_DISPATCHER_REQUIRED"));
+        } else {
+            try {
+                gameThreadExecutor.execute(operation);
+            } catch (RuntimeException unavailable) {
+                completion.complete(rejected(command, principal == null ? null : principal.playerId,
+                        "ROOM_AUTHORITY_DISPATCH_FAILED"));
+            }
+        }
+        return completion;
+    }
     public synchronized Result handle(Session principal, NetworkMessage command) {
         if (!isCurrentSession(principal)) return rejected(command, null, "ROOM_SESSION_UNAUTHENTICATED");
         if (command == null || command.messageType == null
@@ -725,6 +1271,10 @@ public final class LocalRoomAuthority {
         }
         if (!nativePort.isOnGameThread()) {
             return rejected(command, principal.playerId, "ROOM_AUTHORITY_WRONG_THREAD");
+        }
+        if (command.messageType == MessageType.NATIVE_MOVE_REQUEST) {
+            // The signed wire type is recognized, but Native Actor/Render commit ingress is not installed.
+            return rejected(command, principal.playerId, "NATIVE_MOVE_EXECUTOR_NOT_CONNECTED");
         }
         if (!RoomAuthorityProtocol.isClientCommand(command.messageType)) {
             return rejected(command, principal.playerId, "UNSUPPORTED_ROOM_OPERATION");
@@ -745,6 +1295,9 @@ public final class LocalRoomAuthority {
                 return rejected(command, principal.playerId, "ROOM_REQUEST_ID_REUSED");
             }
             return replayCachedResult(principal, command, previous.receipt);
+        }
+        if (activeNativeMutationLease != null) {
+            return rejected(command, principal.playerId, "ROOM_NATIVE_MUTATION_IN_PROGRESS");
         }
         if (principal.roomDepartureCommitted) {
             return rejected(command, principal.playerId, "ROOM_SESSION_ROOM_LEFT");
@@ -799,12 +1352,60 @@ public final class LocalRoomAuthority {
         return new Result(receipt.isAccepted(), receipt.getErrorCode(), deliveries);
     }
 
-    /** A disconnect is a room-state change, not proof that the player intentionally died or left. */
+    /**
+     * Asynchronous disconnect. If a Native mutation is in flight, this immediately revokes its
+     * commit token but defers every room/world state effect until the owning Actor releases the
+     * exact lease after rollback or unwind. Completion is delivered on the game/render thread.
+     */
+    public CompletionStage<Result> disconnectAsync(Session principal) {
+        synchronized (this) {
+            if (!isCurrentSession(principal)) {
+                return CompletableFuture.completedFuture(emptyResult(false, "ROOM_SESSION_STALE"));
+            }
+            if (!nativePort.isOnGameThread()) {
+                return CompletableFuture.completedFuture(
+                        rejected(null, principal.playerId, "ROOM_AUTHORITY_WRONG_THREAD"));
+            }
+            NativeMutationLease lease = activeNativeMutationLease;
+            if (lease != null) {
+                lease.revoke();
+                DeferredDisconnect existing = deferredDisconnectsByConnection.get(principal.connectionId);
+                if (existing != null) {
+                    return existing.principal == principal
+                            ? existing.completion
+                            : CompletableFuture.completedFuture(emptyResult(false, "ROOM_SESSION_STALE"));
+                }
+                DeferredDisconnect deferred = new DeferredDisconnect(principal);
+                deferredDisconnectsByConnection.put(principal.connectionId, deferred);
+                return deferred.completion;
+            }
+            return CompletableFuture.completedFuture(disconnectNow(principal));
+        }
+    }
+
+    /**
+     * Synchronous legacy disconnect. It fails closed while a mutation is in flight; production
+     * transport callbacks must use disconnectAsync() so the disconnect cannot be lost.
+     */
     public synchronized Result disconnect(Session principal) {
         if (!isCurrentSession(principal)) return emptyResult(false, "ROOM_SESSION_STALE");
         if (!nativePort.isOnGameThread()) {
             return rejected(null, principal.playerId, "ROOM_AUTHORITY_WRONG_THREAD");
         }
+        if (activeNativeMutationLease != null) {
+            revokeActiveNativeMutationLease();
+            return rejected(null, principal.playerId, "ROOM_NATIVE_MUTATION_IN_PROGRESS");
+        }
+        return disconnectNow(principal);
+    }
+
+    /** Performs the existing room-state disconnect after no Native lease is active. */
+    private Result disconnectNow(Session principal) {
+        if (!isCurrentSession(principal)) return emptyResult(false, "ROOM_SESSION_STALE");
+        if (!nativePort.isOnGameThread()) {
+            return rejected(null, principal.playerId, "ROOM_AUTHORITY_WRONG_THREAD");
+        }
+        revokeActiveNativeMutationLease();
         sessionsByConnection.remove(principal.connectionId);
         if (principal.role == Role.HOST) {
             List<String> remainingRecipients = connectedMemberIdsExcept(principal.playerId);
@@ -1325,6 +1926,7 @@ public final class LocalRoomAuthority {
     }
 
     private void closeRoom() {
+        revokeActiveNativeMutationLease();
         roomClosed = true;
         storedRoomStatus = "CLOSED";
         gameStatus = "ENDED";
@@ -1580,6 +2182,161 @@ public final class LocalRoomAuthority {
         WorldState world = currentWorld();
         ack.sequence = world == null ? 0L : world.sequence;
         return ack;
+    }
+
+    /**
+     * Finalizes a validated Native MOVE after the owner Actor has committed its rollback journal.
+     * It first builds the exact-recipient result, then commits the host's local world checkpoint and
+     * sequence before recording the idempotent receipt or releasing the room-wide mutation lease.
+     * A local sequence failure is terminal after Actor commit and must be allowed to quarantine the
+     * lease; it is never converted into an ordinary denial.
+     */
+    public synchronized Result finalizeNativeMoveCommit(
+            NativeMutationLease lease, NativeMoveTransaction.Request request,
+            NetworkMessage wireRequest, NativeMoveTransaction.Commit commit) {
+        return finalizeNativeMoveCommitInternal(lease, request, wireRequest, commit, false);
+    }
+
+    /** Commits one MOVE originated by the authenticated local Host without fabricating a wire envelope. */
+    public synchronized Result finalizeLocalHostNativeMoveCommit(
+            NativeMutationLease lease, NativeMoveTransaction.Request request,
+            NativeMoveTransaction.Commit commit) {
+        return finalizeNativeMoveCommitInternal(lease, request, null, commit, true);
+    }
+
+    private Result finalizeNativeMoveCommitInternal(
+            NativeMutationLease lease, NativeMoveTransaction.Request request,
+            NetworkMessage wireRequest, NativeMoveTransaction.Commit commit, boolean localHostRequest) {
+        if (!nativePort.isOnGameThread()) return emptyResult(false, "ROOM_AUTHORITY_WRONG_THREAD");
+        if (lease == null || request == null || commit == null
+                || (localHostRequest ? wireRequest != null : wireRequest == null)
+                || lease.owner != this || activeNativeMutationLease != lease
+                || !lease.isOpenForActorContinuation() || lease.released || lease.quarantined) {
+            return emptyResult(false, "ROOM_NATIVE_MOVE_LEASE_STALE");
+        }
+        Session principal = lease.principal;
+        Member member = lease.member;
+        if (!isCurrentSession(principal) || principal.roomDepartureCommitted
+                || members.get(principal.playerId) != member || member == null || !member.connected
+                || !"ALIVE".equals(member.lifeState) || member.hp < 1
+                || !roomCreated || roomClosed || !"PLAYING".equals(gameStatus)
+                || !"PLAYING".equals(storedRoomStatus) || !"COOP_DUNGEON".equals(gameMode)
+                || !nativePort.supportsGameMode(gameMode)
+                || (localHostRequest ? principal != hostSession || principal.role != Role.HOST
+                                     : principal.role != Role.GUEST)) {
+            return localHostRequest ? emptyResult(false, "ROOM_NATIVE_MOVE_CONTEXT_STALE")
+                    : rejected(wireRequest, principal.playerId, "ROOM_NATIVE_MOVE_CONTEXT_STALE");
+        }
+        boolean requestEnvelopeValid = localHostRequest
+                ? principal == hostSession && principal.role == Role.HOST
+                : wireRequest.messageType == MessageType.NATIVE_MOVE_REQUEST
+                    && principal.playerId.equals(wireRequest.senderId)
+                    && request.requestId.equals(wireRequest.requestId)
+                    && wireRequest.sequence == lease.sequence;
+        if (!requestEnvelopeValid || !request.playerId.equals(principal.playerId)
+                || !request.requestId.equals(lease.requestId)
+                || request.expectedSeed != lease.seed || request.expectedSequence != lease.sequence
+                || request.expectedDepth != lease.depth || request.expectedBranch != lease.branch
+                || request.expectedPublisherTerm != lease.publisherTerm
+                || !request.expectedPublisherId.equals(lease.publisherPlayerId)
+                || member.position != request.fromPosition || !request.isValid()
+                || !commit.isValidFor(request)) {
+            return localHostRequest ? emptyResult(false, "ROOM_NATIVE_MOVE_COMMIT_INVALID")
+                    : rejected(wireRequest, principal.playerId, "ROOM_NATIVE_MOVE_COMMIT_INVALID");
+        }
+        if (principal.processedRequests.containsKey(request.requestId)) {
+            return localHostRequest ? emptyResult(false, "ROOM_REQUEST_ID_REUSED")
+                    : rejected(wireRequest, principal.playerId, "ROOM_REQUEST_ID_REUSED");
+        }
+        if (principal.processedRequests.size() >= MAX_CACHED_REQUESTS_PER_SESSION) {
+            return localHostRequest ? emptyResult(false, "ROOM_REQUEST_LIMIT")
+                    : rejected(wireRequest, principal.playerId, "ROOM_REQUEST_LIMIT");
+        }
+        WorldState before = currentWorld();
+        Long floorSeed = nativePort.currentLevelSeed();
+        WorldState after = commit.worldAfter;
+        if (before == null || floorSeed == null || !before.completeSnapshot || before.transitionPending
+                || before.seed != lease.seed || before.sequence != lease.sequence
+                || before.depth != lease.depth || before.branch != lease.branch
+                || !lease.publisherPlayerId.equals(before.publisherPlayerId)
+                || before.publisherTerm != lease.publisherTerm || !before.publisherReady
+                || floorSeed.longValue() != request.expectedLevelSeed
+                || after.sequence != before.sequence + 1L || after.seed != before.seed
+                || after.depth != before.depth || after.branch != before.branch
+                || !after.completeSnapshot || after.transitionPending || !after.publisherReady
+                || after.publisherTerm != before.publisherTerm
+                || !java.util.Objects.equals(after.publisherPlayerId, before.publisherPlayerId)) {
+            return localHostRequest ? emptyResult(false, "ROOM_NATIVE_MOVE_WORLD_COMMIT_STALE")
+                    : rejected(wireRequest, principal.playerId, "ROOM_NATIVE_MOVE_WORLD_COMMIT_STALE");
+        }
+
+        final String fingerprint;
+        try {
+            fingerprint = localHostRequest ? nativeMoveRequestFingerprint(request)
+                    : base64(sha256(wireRequest.toJson().getBytes(StandardCharsets.UTF_8)));
+        } catch (RuntimeException malformedEnvelope) {
+            return localHostRequest ? emptyResult(false, "NATIVE_MOVE_REQUEST_FINGERPRINT_FAILED")
+                    : rejected(wireRequest, principal.playerId, "INVALID_MESSAGE_ENVELOPE");
+        }
+
+        int previousPosition = member.position;
+        member.position = request.targetPosition;
+        try {
+            List<Delivery> deliveries = new ArrayList<>();
+            addDirect(deliveries, principal.playerId, commit.acceptedAction);
+            addToConnectedMembers(deliveries, commit.eventBatch);
+            addToConnectedMembers(deliveries, commit.postActionSnapshot);
+            appendRoomStateToConnectedMembers(deliveries, "NATIVE_MOVE_COMMITTED", after);
+            Result result = accepted(deliveries);
+            if (!nativePort.commitLocalNativeMoveSequence(before.sequence, after.sequence)) {
+                member.position = previousPosition;
+                throw new IllegalStateException("ROOM_NATIVE_MOVE_LOCAL_SEQUENCE_COMMIT_FAILED");
+            }
+            principal.processedRequests.put(request.requestId,
+                    new CachedRequest(fingerprint, accepted(Collections.singletonList(new Delivery(principal.playerId, commit.acceptedAction))), principal.playerId));
+            return result;
+        } catch (RuntimeException deliveryConstructionFailure) {
+            member.position = previousPosition;
+            throw new IllegalStateException("ROOM_NATIVE_MOVE_FINALIZATION_FAILED",
+                    deliveryConstructionFailure);
+        }
+    }
+
+    private static String nativeMoveRequestFingerprint(NativeMoveTransaction.Request request) {
+        String canonical = request.playerId + "\\u0000" + request.requestId + "\\u0000"
+                + request.expectedSeed + "\\u0000" + request.expectedLevelSeed + "\\u0000"
+                + request.expectedSequence + "\\u0000" + request.expectedDepth + "\\u0000"
+                + request.expectedBranch + "\\u0000" + request.expectedPublisherId + "\\u0000"
+                + request.expectedPublisherTerm + "\\u0000" + request.fromPosition + "\\u0000"
+                + request.targetPosition;
+        return base64(sha256(canonical.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** Returns a cached receipt for an exact retry, or a request-ID-reuse rejection. */
+    public synchronized Result replayProcessedNativeMoveRequest(Session principal, NetworkMessage request) {
+        if (!nativePort.isOnGameThread()) return emptyResult(false, "ROOM_AUTHORITY_WRONG_THREAD");
+        if (!isCurrentSession(principal)) return rejected(request, null, "ROOM_SESSION_UNAUTHENTICATED");
+        if (request == null || request.messageType != MessageType.NATIVE_MOVE_REQUEST
+                || request.requestId == null || request.requestId.trim().isEmpty()) return null;
+        CachedRequest previous = principal.processedRequests.get(request.requestId);
+        if (previous == null) return null;
+        String fingerprint;
+        try {
+            fingerprint = base64(sha256(request.toJson().getBytes(StandardCharsets.UTF_8)));
+        } catch (RuntimeException malformedEnvelope) {
+            return rejected(request, principal.playerId, "INVALID_MESSAGE_ENVELOPE");
+        }
+        if (!previous.fingerprint.equals(fingerprint)) {
+            return rejected(request, principal.playerId, "ROOM_REQUEST_ID_REUSED");
+        }
+        return replayCachedResult(principal, request, previous.receipt);
+    }
+    /** Builds a recipient-bound denial for a MOVE intake that did not take ownership of its lease. */
+    public synchronized Result rejectNativeMoveRequest(Session principal, NetworkMessage request, String errorCode) {
+        if (!nativePort.isOnGameThread()) return emptyResult(false, "ROOM_AUTHORITY_WRONG_THREAD");
+        if (!isCurrentSession(principal)) return emptyResult(false, "ROOM_SESSION_UNAUTHENTICATED");
+        if (errorCode == null || !errorCode.matches("[A-Z0-9_]{1,96}")) errorCode = "NATIVE_MOVE_REJECTED";
+        return rejected(request, principal.playerId, errorCode);
     }
 
     private Result rejected(NetworkMessage request, String recipient, String error) {

@@ -1,5 +1,7 @@
 package com.shatteredpixel.shatteredpixeldungeon.multiplayer;
 
+import java.util.concurrent.CompletionStage;
+
 /**
  * In-process command bridge for the device hosting a LocalRoomAuthority.
  * The sink is deliberately responsible for routing direct/broadcast deliveries to the local
@@ -51,12 +53,17 @@ public final class LocalRoomAuthorityCommandPort implements RoomAuthorityCommand
 
     /** Called by the connection owner after its authenticated local peer socket closes. */
     public void disconnect() {
-        LocalRoomAuthority.Result result = authority.disconnect(principal);
-        for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
-            deliveryHandler.onDelivery(delivery);
-        }
+        disconnectAsync().thenAccept(result -> {
+            for (LocalRoomAuthority.Delivery delivery : result.getDeliveries()) {
+                deliveryHandler.onDelivery(delivery);
+            }
+        });
     }
 
+    /** The owner may observe completion after a pending Native transaction has unwound. */
+    public CompletionStage<LocalRoomAuthority.Result> disconnectAsync() {
+        return authority.disconnectAsync(principal);
+    }
     public LocalRoomAuthority getAuthority() {
         return authority;
     }

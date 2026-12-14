@@ -6,7 +6,7 @@ import { removeDeadNativeMobsFromSnapshot, hasMatchingNativeMobShieldSnapshot, p
   parseAndValidateNativeLifeLinkMobDeltas, parseAndValidateNativeLifeLinkMobDamageEvidence,
   isValidNativeAbilityIntent, isValidNativeAbilityMutation,
   isValidNativeAlchemyIntent, isValidNativeAlchemyInventoryMutation, isValidNativeAlchemyHeapMutation,
-  isValidNativeUseItemIntent, isValidNativeUseItemMutation, parseNativeItemStatusBundle, isValidNativeItemStatusMutation, mergeNativeItemStatusState, isValidNativeEquipmentBelongingsMutation, isValidNativeEquipmentCombatBundleMutation, nativeEquipmentPayloadMatchesRow, nativeEquipmentRowBundleTransitionMatches, nativeEquipmentQuickslotPositionMatches, isValidNativeBuyIntent, isValidNativeBuyInventoryMutation, isValidNativeBuyHeapMutation, isValidNativeEquipmentIntent, isValidNativeEquipmentMutation, isValidNativeChestHeapMutation, parseNativeItemEconomyIndex, isValidNativeItemEconomyIndexMutation, classifyNativeMutationLock, requiresNativeMutationSnapshot, isNativeMutationLockForRequest, isValidNativeMineInventoryMutation, isValidNativeMineHeapMutation, isValidNativeSellIntent, isValidNativeSellInventoryMutation, isValidNativeSellShopkeeperMutation, isValidNativeBuybackIntent, isValidNativeBuybackInventoryMutation, isValidNativeBuybackShopkeeperMutation, parseNativeQuickslotIndex, hasCompleteNativeLevelSnapshot, isValidNativeWorldTurnSnapshot, isValidNativeMobBuffExpiryTurn, isValidNativeHpTransition, isValidNativeDamageAccounting, hasMatchingNativeBuffSnapshot, hasMatchingNativeHeroBuffSnapshot, hasMatchingNativeHeroStateSnapshot, nativeBuffSnapshotFromHeroState, hasValidBlessedAnkhConsumption, hasValidUnblessedAnkhConsumption, hasOnlyNativeLostBackpackAdded, isValidNativeEnvironmentDamage, isValidNativeCombatEvent, isValidNativeAttackIntent, hasMatchingNativeAttackIntent, hasStrictNativeCombatFields, hasStrictNativeDamageFields, hasStrictNativeSourceMobState, isValidNativeHeroStateJson, mergeNativeHeroState, mergeNativeCombatAttackerState, isValidNativeCombatRequestId, classifyRequestReplay, requestPayloadFingerprint, isValidNativeCombatBuffs, isValidNativeLootSnapshot, resolveAuthorizedNativeMobDamageTarget, isValidNativeMobNoEffectOutcome, resolveServerMobIdByEntityId, nativeMobKillRewardIds, areNativeMobRewardClaimsAvailable, isValidNativeSpiritArrowAttackIntent } from './index';
+  isValidNativeUseItemIntent, isValidNativeUseItemMutation, parseNativeItemStatusBundle, isValidNativeItemStatusMutation, mergeNativeItemStatusState, isValidNativeEquipmentBelongingsMutation, isValidNativeEquipmentCombatBundleMutation, nativeEquipmentPayloadMatchesRow, nativeEquipmentRowBundleTransitionMatches, nativeEquipmentQuickslotPositionMatches, isValidNativeBuyIntent, isValidNativeBuyInventoryMutation, isValidNativeBuyHeapMutation, isValidNativeEquipmentIntent, isValidNativeEquipmentMutation, isValidNativeChestHeapMutation, parseNativeItemEconomyIndex, isValidNativeItemEconomyIndexMutation, classifyNativeMutationLock, classifyNativeRoomMutationLock, requiresNativeMutationSnapshot, isNativeMutationLockForRequest, isValidNativeMineInventoryMutation, isValidNativeMineHeapMutation, isValidNativeSellIntent, isValidNativeSellInventoryMutation, isValidNativeSellShopkeeperMutation, isValidNativeBuybackIntent, isValidNativeBuybackInventoryMutation, isValidNativeBuybackShopkeeperMutation, parseNativeQuickslotIndex, hasCompleteNativeLevelSnapshot, isValidNativeWorldTurnSnapshot, isValidNativeMobBuffExpiryTurn, isValidNativeHpTransition, isValidNativeDamageAccounting, hasMatchingNativeBuffSnapshot, hasMatchingNativeHeroBuffSnapshot, hasMatchingNativeHeroStateSnapshot, nativeBuffSnapshotFromHeroState, hasValidBlessedAnkhConsumption, hasValidUnblessedAnkhConsumption, hasOnlyNativeLostBackpackAdded, isValidNativeEnvironmentDamage, isValidNativeCombatEvent, isValidNativeAttackIntent, hasMatchingNativeAttackIntent, hasStrictNativeCombatFields, hasStrictNativeDamageFields, hasStrictNativeSourceMobState, isValidNativeHeroStateJson, mergeNativeHeroState, mergeNativeCombatAttackerState, isValidNativeCombatRequestId, classifyRequestReplay, requestPayloadFingerprint, isValidNativeCombatBuffs, isValidNativeLootSnapshot, resolveAuthorizedNativeMobDamageTarget, isValidNativeMobNoEffectOutcome, resolveServerMobIdByEntityId, nativeMobKillRewardIds, areNativeMobRewardClaimsAvailable, isValidNativeSpiritArrowAttackIntent } from './index';
 
 describe('Server Network Message Parsing and Validation', () => {
   it('serializes and deserializes message correctly', () => {
@@ -2636,8 +2636,20 @@ describe("Native mutation lock admission", () => {
     expect(isNativeMutationLockForRequest(pending,"player-001","req-sell-002","SELL")).toBe(false);
     expect(requiresNativeMutationSnapshot("BUY")).toBe(true);
     expect(requiresNativeMutationSnapshot("USE_ITEM")).toBe(true);
-    expect(requiresNativeMutationSnapshot("MOVE")).toBe(false);
-    expect(requiresNativeMutationSnapshot("INTERACT")).toBe(false);
+    expect(requiresNativeMutationSnapshot("MOVE")).toBe(true);
+    expect(requiresNativeMutationSnapshot("INTERACT")).toBe(true);
+  });
+  it("serializes full-world mutation snapshots across all room players", () => {
+    const pending = JSON.stringify(lock({
+      playerId: "player-001", requestId: "req-interact-001",
+      actionType: "INTERACT", depth: 4, createdAt: 10000
+    }));
+    expect(classifyNativeRoomMutationLock(null, "player-002", "req-other-001", "MINE", 11000)).toBe("FREE");
+    expect(classifyNativeRoomMutationLock(pending, "player-001", "req-interact-001", "INTERACT", 11000)).toBe("OWNED");
+    expect(classifyNativeRoomMutationLock(pending, "player-001", "req-other-001", "INTERACT", 11000)).toBe("PENDING");
+    expect(classifyNativeRoomMutationLock(pending, "player-002", "req-other-001", "MINE", 11000)).toBe("PENDING");
+    expect(classifyNativeRoomMutationLock(pending, "player-002", "req-other-001", "MINE", 50000)).toBe("STALE");
+    expect(classifyNativeRoomMutationLock("{bad-json", "player-002", "req-other-001", "MINE", 11000)).toBe("STALE");
   });
   it("converts expired or malformed locks into a resync-required state",()=>{
     expect(classifyNativeMutationLock(JSON.stringify(lock()),"player-001","req-sell-002","SELL",50000)).toBe("STALE");

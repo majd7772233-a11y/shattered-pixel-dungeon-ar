@@ -3993,6 +3993,31 @@ describe("Phase 11-A event ordering and replay characterization", () => {
     expect(fixture.room.currentSequence).toBe(12);
   });
 
+  it("returns a correlated error when replaying a native mutation cancelled by publisher handoff", () => {
+    const fixture = makeNonlethalPoisonFixture();
+    const requestId = "phase21c1i-cancelled-native-request";
+    const original = actionMessage(requestId, {
+      action: "INTERACT", data: { from: 9, targetPos: 17 }, heroStateJson: "{}"
+    });
+    fixture.sql.processedActions.set(requestId, {
+      request_id: requestId, player_id: PLAYER_ID, sequence: 7,
+      result_json: JSON.stringify({
+        status: "CANCELLED", sequence: 7, error: "NATIVE_MUTATION_PUBLISHER_CHANGED"
+      }),
+      request_fingerprint: requestPayloadFingerprint(original.payloadJson)
+    });
+    fixture.room.currentSequence = 12;
+
+    (fixture.room as any).handleActionInTransaction(fixture.ws, original, fixture.session);
+
+    const response = JSON.parse(String(fixture.ws.send.mock.calls[0][0]));
+    expect(response.messageType).toBe("ERROR");
+    expect(response.requestId).toBe(requestId);
+    expect(response.sequence).toBe(12);
+    expect(JSON.parse(String(response.payloadJson)).error).toBe("NATIVE_MUTATION_PUBLISHER_CHANGED");
+    expect(fixture.sql.events).toHaveLength(0);
+    expect(fixture.room.currentSequence).toBe(12);
+  });
   it("migrates processed action fingerprints idempotently without dropping legacy receipts", () => {
     const fixture = makeNonlethalPoisonFixture();
     fixture.sql.processedActions.set("legacy-request-001", {

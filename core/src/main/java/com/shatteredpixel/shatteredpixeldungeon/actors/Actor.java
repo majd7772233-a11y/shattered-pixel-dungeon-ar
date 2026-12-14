@@ -39,7 +39,7 @@ import com.watabou.utils.SparseArray;
 import java.util.HashSet;
 
 public abstract class Actor implements Bundlable {
-	
+
 	public static final float TICK	= 1f;
 
 	private float time;
@@ -82,7 +82,7 @@ public abstract class Actor implements Bundlable {
 	public void spendToWhole(){
 		time = (float)Math.ceil(time);
 	}
-	
+
 	protected void postpone( float time ) {
 		if (this.time < now + time) {
 			this.time = now + time;
@@ -93,7 +93,7 @@ public abstract class Actor implements Bundlable {
 			}
 		}
 	}
-	
+
 	public float cooldown() {
 		return time - now;
 	}
@@ -115,13 +115,13 @@ public abstract class Actor implements Bundlable {
 	public void restoreMultiplayerCooldown(float remaining) {
 		time = now + Math.max(0f, remaining);
 	}
-	
+
 	protected void diactivate() {
 		time = Float.MAX_VALUE;
 	}
-	
+
 	protected void onAdd() {}
-	
+
 	protected void onRemove() {}
 
 	private static final String TIME    = "time";
@@ -186,10 +186,11 @@ public abstract class Actor implements Bundlable {
 	// **********************
 	// *** Static members ***
 	// **********************
-	
+
 	private static HashSet<Actor> all = new HashSet<>();
 	private static HashSet<Char> chars = new HashSet<>();
 	private static volatile Actor current;
+    private static volatile Thread actorProcessingThread;
 	private static volatile Actor pendingMultiplayerSharedActorResult;
 
     private static volatile NativeActorCommandMailbox nativeActorCommandMailbox;
@@ -199,13 +200,13 @@ public abstract class Actor implements Bundlable {
 	private static int nextID = 1;
 
 	private static float now = 0;
-	
+
 	public static float now(){
 		return now;
 	}
-	
+
 	public static synchronized void clear() {
-		
+
 		now = 0;
 		pendingMultiplayerSharedActorResult = null;
 
@@ -216,9 +217,9 @@ public abstract class Actor implements Bundlable {
 	}
 
 	public static synchronized void fixTime() {
-		
+
 		if (all.isEmpty()) return;
-		
+
 		float min = Float.MAX_VALUE;
 		for (Actor a : all) {
 			if (a.time < min) {
@@ -238,11 +239,11 @@ public abstract class Actor implements Bundlable {
 		}
 		now -= min;
 	}
-	
+
 	public static void init() {
-		
+
 		add( Dungeon.hero );
-		
+
 		for (Mob mob : Dungeon.level.mobs) {
 			add( mob );
 		}
@@ -251,11 +252,11 @@ public abstract class Actor implements Bundlable {
 		for (Mob mob : Dungeon.level.mobs) {
 			mob.restoreEnemy();
 		}
-		
+
 		for (Blob blob : Dungeon.level.blobs.values()) {
 			add( blob );
 		}
-		
+
 		current = null;
 	}
 
@@ -284,6 +285,90 @@ public abstract class Actor implements Bundlable {
         nativeActorCommandMailbox = mailbox;
     }
 
+    /**
+     * Queues a native operation for the exact RemoteHero scheduler turn.
+     * The mailbox keeps Actor scheduling paused until the render-thread completion returns.
+     */
+    public static <T> boolean submitNativeActorCommand(
+            RemoteHero actor,
+            java.util.concurrent.Callable<T> operation,
+            java.util.function.BiConsumer<? super T, ? super Throwable> completion) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submit(actor, operation, completion);
+    }
+
+    /**
+     * Queues a native operation with an owner-Actor-thread continuation after Render validation.
+     * The mailbox keeps the per-RemoteHero reservation until that continuation returns.
+     */
+    public static <T> boolean submitNativeActorCommand(
+            RemoteHero actor,
+            java.util.concurrent.Callable<T> operation,
+            java.util.function.BiConsumer<? super T, ? super Throwable> completion,
+            java.util.function.BiConsumer<? super T, ? super Throwable> actorContinuation) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submit(actor, operation, completion, actorContinuation);
+    }
+    /**
+     * Queues an Actor-owned operation whose Render phase completes asynchronously.
+     * The per-hero reservation remains held until the returned CompletionStage completes
+     * and the owner Actor continuation has finished.
+     */
+    public static <T> boolean submitNativeActorCommandAsync(
+            RemoteHero actor,
+            java.util.concurrent.Callable<T> operation,
+            NativeActorCommandMailbox.AsyncRenderCompletion<? super T> renderCompletion,
+            java.util.function.BiConsumer<? super T, ? super Throwable> actorContinuation) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submitAsync(actor, operation, renderCompletion, actorContinuation);
+    }
+
+    /**
+     * Queues an asynchronous Actor command with a final Render-thread handoff after the
+     * Actor continuation has completed. The scheduler remains held until that finalizer returns.
+     */
+    public static <T> boolean submitNativeActorCommandAsync(
+            RemoteHero actor,
+            java.util.concurrent.Callable<T> operation,
+            NativeActorCommandMailbox.AsyncRenderCompletion<? super T> renderCompletion,
+            java.util.function.BiConsumer<? super T, ? super Throwable> actorContinuation,
+            NativeActorCommandMailbox.RenderFinalizer renderFinalizer) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submitAsync(
+                actor, operation, renderCompletion, actorContinuation, renderFinalizer);
+    }
+
+    /**
+     * Queues one asynchronous Host-local MOVE for the exact current Dungeon.hero turn.
+     * The mailbox rechecks actor/action identity before running and requires a Render
+     * finalizer for lease cleanup. This does not itself mutate the Hero or world.
+     */
+    public static <T> boolean submitNativeLocalHeroCommandAsync(
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor,
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move moveAction,
+            java.util.concurrent.Callable<T> operation,
+            NativeActorCommandMailbox.AsyncRenderCompletion<? super T> renderCompletion,
+            java.util.function.BiConsumer<? super T, ? super Throwable> actorContinuation,
+            NativeActorCommandMailbox.RenderFinalizer renderFinalizer) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submitLocalHeroAsync(
+                actor, moveAction, operation, renderCompletion, actorContinuation, renderFinalizer);
+    }
+    /** Queues a local Hero command with Render admission before Actor-thread preparation. */
+    public static <T> boolean submitNativeLocalHeroCommandAsyncWithRenderAdmission(
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor,
+            com.shatteredpixel.shatteredpixeldungeon.actors.hero.HeroAction.Move moveAction,
+            NativeActorCommandMailbox.AsyncRenderAdmission renderAdmission,
+            java.util.concurrent.Callable<T> operation,
+            NativeActorCommandMailbox.AsyncRenderCompletion<? super T> renderCompletion,
+            java.util.function.BiConsumer<? super T, ? super Throwable> actorContinuation,
+            NativeActorCommandMailbox.RenderFinalizer renderFinalizer) {
+        NativeActorCommandMailbox mailbox = nativeActorCommandMailbox;
+        return mailbox != null && mailbox.submitLocalHeroAsyncWithRenderAdmission(
+                actor, moveAction, renderAdmission, operation, renderCompletion,
+                actorContinuation, renderFinalizer);
+    }
+
     public static boolean hasNativeActorSchedulerFailure() {
         return nativeActorSchedulerFailure != null;
     }
@@ -303,13 +388,46 @@ public abstract class Actor implements Bundlable {
     public static boolean processing(){
 		return current != null;
 	}
+    /** True only while the exact actor is executing on its owning Actor.process thread. */
+    public static boolean isCurrentActorTurn(Actor actor) {
+        return actor != null && current == actor
+                && actorProcessingThread == Thread.currentThread();
+    }
+
+    /**
+     * Spends action time without yielding the Actor scheduler. Native MOVE uses this while
+     * its mailbox owns the current turn; unlike spendAndNext(), it never calls next().
+     */
+    public final void spendNativeActorTime(float time) {
+        if (!Float.isFinite(time) || time <= 0f) {
+            throw new IllegalArgumentException("NATIVE_ACTOR_ACTION_COST_INVALID");
+        }
+        if (!isCurrentActorTurn(this)) {
+            throw new IllegalStateException("NATIVE_ACTOR_ACTION_COST_WRONG_TURN");
+        }
+        spend(time);
+    }
+
+    /** Restores an exact Actor-clock remainder while its own scheduler turn is held. */
+    public final void restoreNativeActorCooldown(float remaining) {
+        if (!Float.isFinite(remaining)) {
+            throw new IllegalArgumentException("NATIVE_ACTOR_COOLDOWN_INVALID");
+        }
+        if (!isCurrentActorTurn(this)) {
+            throw new IllegalStateException("NATIVE_ACTOR_COOLDOWN_WRONG_TURN");
+        }
+        time = now + remaining;
+        if (Float.floatToIntBits(cooldown()) != Float.floatToIntBits(remaining)) {
+            throw new IllegalStateException("NATIVE_ACTOR_COOLDOWN_RESTORE_MISMATCH");
+        }
+    }
 
 	public static int curActorPriority() {
 		return current != null ? current.actPriority : HERO_PRIO;
 	}
-	
+
 	public static boolean keepActorThreadAlive = true;
-	
+
     /**
      * Shared native-world actors execute on the level publisher only. Other clients retain
      * these actors for collision/FOV and snapshot reconciliation, but do not run a second AI.
@@ -367,8 +485,10 @@ public abstract class Actor implements Bundlable {
 
     public static void process() {
 
+        final Thread processThread = Thread.currentThread();
+        actorProcessingThread = processThread;
         final NativeActorCommandMailbox actorCommandMailbox = nativeActorCommandMailbox;
-        RemoteHero awaitingNativeCommandCompletion = null;
+        Actor awaitingNativeCommandCompletion = null;
         boolean interrupted = false;
 
         try {
@@ -385,6 +505,16 @@ public abstract class Actor implements Bundlable {
                             awaitingNativeCommandCompletion = null;
                             current = null;
                             completedMailboxTurn = true;
+                        } else {
+                            Actor staleLocalHeroCommand = actorCommandMailbox.consumeStaleLocalHeroCommand();
+                            if (staleLocalHeroCommand != null) {
+                                awaitingNativeCommandCompletion = staleLocalHeroCommand;
+                                current = staleLocalHeroCommand;
+                                actorCommandMailbox.awaitRenderCompletion(staleLocalHeroCommand);
+                                awaitingNativeCommandCompletion = null;
+                                current = null;
+                                completedMailboxTurn = true;
+                            }
                         }
                     } catch (InterruptedException waitInterrupted) {
                         Thread.interrupted();
@@ -481,6 +611,32 @@ public abstract class Actor implements Bundlable {
                                 current = null;
                                 doNext = false;
                             }
+                        } else if (!doNext && keepActorThreadAlive && actorCommandMailbox != null
+                                && acting == Dungeon.hero
+                                && acting instanceof com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero
+                                && !(acting instanceof RemoteHero)
+                                && ((com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero) acting).isAlive()) {
+                            // Host Hero.act() returns false when a Native MOVE is intercepted.
+                            // Consume only that exact local Hero's Move command before the
+                            // scheduler sleeps or chooses another Actor.
+                            try {
+                                if (actorCommandMailbox.runForActor(acting)) {
+                                    awaitingNativeCommandCompletion = acting;
+                                    current = acting;
+                                    actorCommandMailbox.awaitRenderCompletion(acting);
+                                    awaitingNativeCommandCompletion = null;
+                                    current = null;
+                                    doNext = false;
+                                }
+                            } catch (InterruptedException waitInterrupted) {
+                                Thread.interrupted();
+                                doNext = false;
+                            } catch (IllegalStateException mailboxFailure) {
+                                stopNativeActorScheduler(mailboxFailure);
+                                awaitingNativeCommandCompletion = null;
+                                current = null;
+                                doNext = false;
+                            }
                         }
                     }
                 }
@@ -515,6 +671,7 @@ public abstract class Actor implements Bundlable {
         } finally {
             awaitingNativeCommandCompletion = null;
             current = null;
+            if (actorProcessingThread == processThread) actorProcessingThread = null;
             synchronized (Thread.currentThread()) {
                 Thread.currentThread().notifyAll();
             }
@@ -525,13 +682,13 @@ public abstract class Actor implements Bundlable {
 	public static void add( Actor actor ) {
 		add( actor, now );
 	}
-	
+
 	public static void addDelayed( Actor actor, float delay ) {
 		add( actor, now + Math.max(delay, 0) );
 	}
-	
+
 	private static synchronized void add( Actor actor, float time ) {
-		
+
 		if (all.contains( actor )) {
 			return;
 		}
@@ -541,7 +698,7 @@ public abstract class Actor implements Bundlable {
 		all.add( actor );
 		actor.time += time;
 		actor.onAdd();
-		
+
 		if (actor instanceof Char) {
 			Char ch = (Char)actor;
 			chars.add( ch );
@@ -550,9 +707,9 @@ public abstract class Actor implements Bundlable {
 			}
 		}
 	}
-	
+
 	public static synchronized void remove( Actor actor ) {
-		
+
 		if (actor != null) {
 			all.remove( actor );
 			chars.remove( actor );
@@ -572,7 +729,7 @@ public abstract class Actor implements Bundlable {
 			b.spendConstant(time);
 		}
 	}
-	
+
 	public static synchronized Char findChar( int pos ) {
 		for (Char ch : chars){
 			if (ch.pos == pos)

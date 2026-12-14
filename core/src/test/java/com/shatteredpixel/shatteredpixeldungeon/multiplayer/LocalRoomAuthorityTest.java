@@ -718,6 +718,603 @@ public class LocalRoomAuthorityTest {
                         LocalRoomAuthority.createResumeProof(rotatedCredential, playerId, expiredCurrentChallenge)));
     }
 
+    @Test
+    public void authenticatedRemoteMoveAdmissionBindsGuestAndAcquiresOneRoomLease() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "move-admission");
+        NetworkMessage move = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":444,\"expectedDepth\":1,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":3,\"targetPosition\":4}");
+        move.requestId = "move-admission-1";
+        move.senderId = guest.getPlayerId();
+        move.sequence = port.world.sequence;
+
+        LocalRoomAuthority.NativeMoveAdmission admission =
+                authority.admitRemoteNativeMoveRequest(guest, move);
+        Assert.assertTrue(admission.getErrorCode(), admission.isAdmitted());
+        Assert.assertEquals(guest.getPlayerId(), admission.getRequest().playerId);
+        Assert.assertEquals(444L, admission.getRequest().expectedLevelSeed);
+        Assert.assertEquals(guest.getPlayerId(), admission.getLease().getPlayerId());
+        Assert.assertEquals(move.requestId, admission.getLease().getRequestId());
+        Assert.assertTrue(admission.getLease().isCurrentOnGameThread());
+
+        NetworkMessage second = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST, move.payloadJson);
+        second.requestId = "move-admission-2";
+        second.senderId = guest.getPlayerId();
+        second.sequence = move.sequence;
+        LocalRoomAuthority.NativeMoveAdmission busy = authority.admitRemoteNativeMoveRequest(guest, second);
+        Assert.assertFalse(busy.isAdmitted());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", busy.getErrorCode());
+
+        NetworkMessage hostMove = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST, move.payloadJson);
+        hostMove.requestId = "host-local-move";
+        hostMove.senderId = "host-player";
+        hostMove.sequence = move.sequence;
+        LocalRoomAuthority.NativeMoveAdmission hostAdmission =
+                authority.admitRemoteNativeMoveRequest(authority.getHostSession(), hostMove);
+        Assert.assertFalse(hostAdmission.isAdmitted());
+        Assert.assertEquals("NATIVE_MOVE_LOCAL_HERO_PATH_UNAVAILABLE", hostAdmission.getErrorCode());
+
+        Assert.assertTrue(admission.getLease().release());
+    }
+    @Test
+    public void finalizedNativeMoveCommitsHostSequenceBeforeCachingReceipt() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "move-local-sequence");
+        String requestId = "move-local-sequence-request";
+        NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), requestId, port.world.seed, 444L, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm, 3, 4);
+        NetworkMessage wire = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":444,\"expectedDepth\":1,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":3,\"targetPosition\":4}");
+        wire.requestId = requestId;
+        wire.senderId = guest.getPlayerId();
+        wire.sequence = port.world.sequence;
+
+        LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                guest, requestId, request.expectedSeed, request.expectedSequence,
+                request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+
+        NativeMoveTransaction.Commit commit = NativeMoveTransactionTest.validCommitFor(request);
+        Assert.assertTrue("Test commit must satisfy the real move result validator", commit.isValidFor(request));
+        LocalRoomAuthority.Result finalized =
+                authority.finalizeNativeMoveCommit(acquired.getLease(), request, wire, commit);
+
+        Assert.assertTrue(finalized.getErrorCode(), finalized.isAccepted());
+        Assert.assertEquals(1, port.localSequenceCommitCalls);
+        Assert.assertEquals(7L, port.lastExpectedLocalSequence);
+        Assert.assertEquals(8L, port.lastCommittedLocalSequence);
+        Assert.assertEquals(8L, port.world.sequence);
+        Assert.assertTrue(hasDirectMessage(finalized, MessageType.ACTION_ACCEPTED, guest.getPlayerId()));
+        Assert.assertTrue(hasMessage(finalized, MessageType.EVENT_BATCH));
+        Assert.assertTrue(hasMessage(finalized, MessageType.SNAPSHOT));
+        Assert.assertTrue("The Render finalizer still owns the lease until delivery completes",
+                acquired.getLease().isOpenForActorContinuation());
+
+        LocalRoomAuthority.Result retry = authority.replayProcessedNativeMoveRequest(guest, wire);
+        Assert.assertNotNull("Exact retry must replay the cached receipt", retry);
+        Assert.assertTrue(retry.isAccepted());
+        Assert.assertTrue(hasDirectMessage(retry, MessageType.ACTION_ACCEPTED, guest.getPlayerId()));
+        Assert.assertFalse("Retry must not fan out the EVENT_BATCH again", hasMessage(retry, MessageType.EVENT_BATCH));
+        Assert.assertFalse("Retry must not fan out the post-action snapshot again", hasMessage(retry, MessageType.SNAPSHOT));
+        Assert.assertTrue(acquired.getLease().release());
+    }
+
+    @Test
+    public void localSequenceCommitFailureEscapesFinalizerAndDoesNotCacheReceipt() {
+        FakeNativePort port = new FakeNativePort();
+        port.allowLocalNativeMoveSequenceCommit = false;
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "move-local-sequence-fail");
+        String requestId = "move-local-sequence-fail-request";
+        NativeMoveTransaction.Request request = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), requestId, port.world.seed, 444L, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm, 3, 4);
+        NetworkMessage wire = new NetworkMessage(MessageType.NATIVE_MOVE_REQUEST,
+                "{\"expectedSeed\":1234,\"expectedLevelSeed\":444,\"expectedDepth\":1,"
+                        + "\"expectedBranch\":0,\"expectedPublisherId\":\"host-player\","
+                        + "\"expectedPublisherTerm\":1,\"fromPosition\":3,\"targetPosition\":4}");
+        wire.requestId = requestId;
+        wire.senderId = guest.getPlayerId();
+        wire.sequence = port.world.sequence;
+        LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                guest, requestId, request.expectedSeed, request.expectedSequence,
+                request.expectedDepth, request.expectedBranch,
+                request.expectedPublisherId, request.expectedPublisherTerm);
+        Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+
+        try {
+            authority.finalizeNativeMoveCommit(acquired.getLease(), request, wire,
+                    NativeMoveTransactionTest.validCommitFor(request));
+            Assert.fail("Committed Actor move must not turn a local sequence failure into a normal denial");
+        } catch (IllegalStateException expected) {
+            Assert.assertEquals("ROOM_NATIVE_MOVE_FINALIZATION_FAILED", expected.getMessage());
+            Assert.assertEquals("ROOM_NATIVE_MOVE_LOCAL_SEQUENCE_COMMIT_FAILED",
+                    expected.getCause().getMessage());
+        }
+
+        Assert.assertEquals(1, port.localSequenceCommitCalls);
+        Assert.assertEquals(7L, port.world.sequence);
+        Assert.assertNull("Failure must not cache a receipt", authority.replayProcessedNativeMoveRequest(guest, wire));
+        Assert.assertTrue("Failed finalization must retain the room-wide lease",
+                acquired.getLease().isOpenForActorContinuation());
+        Assert.assertTrue("The Render finalizer must quarantine the ambiguous committed world",
+                acquired.getLease().quarantineAfterRollbackFailure());
+        Assert.assertTrue(acquired.getLease().isQuarantined());
+    }
+
+    @Test
+    public void nativeMutationLeaseIsExclusiveAcrossMembersAndBlocksLifecycleUntilReleased() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "lease-exclusive");
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        LocalRoomAuthority.NativeMutationLeaseResult hostResult = authority.acquireNativeMutationLease(
+                host, "move-host-1", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertTrue(hostResult.getErrorCode(), hostResult.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = hostResult.getLease();
+        Assert.assertEquals("host-player", lease.getPlayerId());
+        Assert.assertEquals("move-host-1", lease.getRequestId());
+        Assert.assertTrue(lease.isOpenForActorContinuation());
+        Assert.assertTrue(lease.isCurrentOnGameThread());
+
+        LocalRoomAuthority.NativeMutationLeaseResult guestBusy = authority.acquireNativeMutationLease(
+                guest, "move-guest-1", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertFalse(guestBusy.isAcquired());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", guestBusy.getErrorCode());
+
+        LocalRoomAuthority.Result leave = authority.handle(guest,
+                command(MessageType.LEAVE, "{}", "leave-during-native-mutation", guest.getPlayerId()));
+        Assert.assertFalse(leave.isAccepted());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", leave.getErrorCode());
+        Assert.assertEquals("A rejected leave must not run Native cleanup", 0, port.playerLeaveCalls);
+
+        port.onGameThread = false;
+        Assert.assertFalse("Release must be performed on the game thread", lease.release());
+        Assert.assertTrue("Wrong-thread release must retain the reservation",
+                lease.isOpenForActorContinuation());
+        port.onGameThread = true;
+        Assert.assertTrue(lease.release());
+        Assert.assertFalse(lease.release());
+        Assert.assertFalse(lease.isOpenForActorContinuation());
+
+        LocalRoomAuthority.NativeMutationLeaseResult guestAfterRelease = authority.acquireNativeMutationLease(
+                guest, "move-guest-2", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertTrue(guestAfterRelease.getErrorCode(), guestAfterRelease.isAcquired());
+        Assert.assertTrue(guestAfterRelease.getLease().release());
+    }
+
+
+    @Test
+    public void nativeMutationLeaseBindsOneExactAuthenticatedMoveEnvelopeAndRemoteHero() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "lease-actor-binding");
+        String requestId = "lease-bound-request";
+        LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                guest, requestId, port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, port.world.publisherPlayerId, port.world.publisherTerm);
+        Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = acquired.getLease();
+
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero();
+        port.boundRemoteHero = actor;
+        port.boundRemotePlayerId = guest.getPlayerId();
+        NativeMoveTransaction.Request matching = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), requestId, port.world.seed, 901L, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm, 10, 11);
+
+        Assert.assertTrue(NativeMoveStepMailboxTransaction.leaseMatchesRequest(
+                lease, guest.getPlayerId(), matching));
+        Assert.assertFalse("The lease must bind the exact RemoteHero registered for its member",
+                lease.isBoundToRemoteHeroOnGameThread(
+                        new com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero()));
+        Assert.assertTrue(lease.isBoundToRemoteHeroOnGameThread(actor));
+        Assert.assertSame(actor, lease.resolveRemoteHeroOnGameThread());
+        port.boundRemotePlayerId = "different-player";
+        Assert.assertNull(lease.resolveRemoteHeroOnGameThread());
+        port.boundRemotePlayerId = guest.getPlayerId();
+
+        NativeMoveTransaction.Request wrongRequest = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), "different-request", port.world.seed, 901L, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm, 10, 11);
+        Assert.assertFalse(NativeMoveStepMailboxTransaction.leaseMatchesRequest(
+                lease, guest.getPlayerId(), wrongRequest));
+
+        NativeMoveTransaction.Request wrongPublisher = new NativeMoveTransaction.Request(
+                guest.getPlayerId(), requestId, port.world.seed, 901L, port.world.sequence,
+                port.world.depth, port.world.branch, "different-publisher",
+                port.world.publisherTerm, 10, 11);
+        Assert.assertFalse(NativeMoveStepMailboxTransaction.leaseMatchesRequest(
+                lease, guest.getPlayerId(), wrongPublisher));
+
+        Assert.assertTrue(lease.release());
+    }
+
+    @Test
+    public void nativeMutationLeaseBindsHostOnlyToExactLocalHero() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "lease-local-hero-binding");
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        LocalRoomAuthority.NativeMutationLeaseResult hostResult = authority.acquireNativeMutationLease(
+                host, "host-local-hero-request", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, port.world.publisherPlayerId, port.world.publisherTerm);
+        Assert.assertTrue(hostResult.getErrorCode(), hostResult.isAcquired());
+        LocalRoomAuthority.NativeMutationLease hostLease = hostResult.getLease();
+
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero localHero =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero();
+        port.boundLocalHero = localHero;
+        port.boundLocalPlayerId = host.getPlayerId();
+
+        Assert.assertTrue(hostLease.isBoundToLocalHeroOnGameThread(localHero));
+        Assert.assertSame(localHero, hostLease.resolveLocalHeroOnGameThread());
+        Assert.assertFalse(hostLease.isBoundToLocalHeroOnGameThread(
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero()));
+
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero remoteHero =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero();
+        port.boundRemoteHero = remoteHero;
+        port.boundRemotePlayerId = host.getPlayerId();
+        Assert.assertFalse("A HOST lease must not resolve a RemoteHero",
+                hostLease.isBoundToRemoteHeroOnGameThread(remoteHero));
+        Assert.assertNull(hostLease.resolveRemoteHeroOnGameThread());
+
+        port.boundLocalPlayerId = "different-player";
+        Assert.assertFalse(hostLease.isBoundToLocalHeroOnGameThread(localHero));
+        Assert.assertNull(hostLease.resolveLocalHeroOnGameThread());
+        Assert.assertTrue(hostLease.release());
+
+        LocalRoomAuthority.NativeMutationLeaseResult guestResult = authority.acquireNativeMutationLease(
+                guest, "guest-local-hero-request", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, port.world.publisherPlayerId, port.world.publisherTerm);
+        Assert.assertTrue(guestResult.getErrorCode(), guestResult.isAcquired());
+        LocalRoomAuthority.NativeMutationLease guestLease = guestResult.getLease();
+        port.boundLocalPlayerId = guest.getPlayerId();
+        Assert.assertFalse("A GUEST lease must not bind the host-local Hero",
+                guestLease.isBoundToLocalHeroOnGameThread(localHero));
+        Assert.assertNull(guestLease.resolveLocalHeroOnGameThread());
+        Assert.assertTrue(guestLease.release());
+    }
+    @Test
+    public void localHostNativeMoveAdmissionBuildsTrustedRequestAndBindsOnlyLocalHero() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "host-native-admission", 3);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero localHero =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero();
+        port.boundLocalHero = localHero;
+        port.boundLocalPlayerId = host.getPlayerId();
+
+        LocalRoomAuthority.NativeMoveAdmission guestAttempt = authority.admitLocalHostNativeMoveRequest(
+                guest, "host-admission-guest", 3, 4, 444L);
+        Assert.assertFalse(guestAttempt.isAdmitted());
+        Assert.assertEquals("NATIVE_MOVE_HOST_SESSION_REQUIRED", guestAttempt.getErrorCode());
+
+        LocalRoomAuthority.NativeMoveAdmission wrongSource = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-source", 2, 4, 444L);
+        Assert.assertFalse(wrongSource.isAdmitted());
+        Assert.assertEquals("NATIVE_MOVE_SOURCE_POSITION_MISMATCH", wrongSource.getErrorCode());
+
+        LocalRoomAuthority.NativeMoveAdmission wrongLevelSeed = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-level-seed", 3, 4, 445L);
+        Assert.assertFalse(wrongLevelSeed.isAdmitted());
+        Assert.assertEquals("ROOM_WORLD_NOT_SYNCHRONIZED", wrongLevelSeed.getErrorCode());
+
+        port.boundLocalHero = null;
+        LocalRoomAuthority.NativeMoveAdmission missingHero = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-no-hero", 3, 4, 444L);
+        Assert.assertFalse(missingHero.isAdmitted());
+        Assert.assertEquals("NATIVE_MOVE_LOCAL_HERO_IDENTITY_REQUIRED", missingHero.getErrorCode());
+
+        port.boundLocalHero = new com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero();
+        LocalRoomAuthority.NativeMoveAdmission remoteHeroAsLocal = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-remote-hero", 3, 4, 444L);
+        Assert.assertFalse(remoteHeroAsLocal.isAdmitted());
+        Assert.assertEquals("NATIVE_MOVE_LOCAL_HERO_IDENTITY_REQUIRED", remoteHeroAsLocal.getErrorCode());
+
+        port.boundLocalHero = localHero;
+        port.onGameThread = false;
+        LocalRoomAuthority.NativeMoveAdmission wrongThread = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-wrong-thread", 3, 4, 444L);
+        Assert.assertFalse(wrongThread.isAdmitted());
+        Assert.assertEquals("ROOM_AUTHORITY_WRONG_THREAD", wrongThread.getErrorCode());
+        port.onGameThread = true;
+
+        LocalRoomAuthority.NativeMoveAdmission accepted = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-valid", 3, 4, 444L);
+        Assert.assertTrue(accepted.getErrorCode(), accepted.isAdmitted());
+        Assert.assertEquals(host.getPlayerId(), accepted.getRequest().playerId);
+        Assert.assertEquals("host-admission-valid", accepted.getRequest().requestId);
+        Assert.assertEquals(port.world.seed, accepted.getRequest().expectedSeed);
+        Assert.assertEquals(444L, accepted.getRequest().expectedLevelSeed);
+        Assert.assertEquals(port.world.sequence, accepted.getRequest().expectedSequence);
+        Assert.assertEquals(3, accepted.getRequest().fromPosition);
+        Assert.assertEquals(4, accepted.getRequest().targetPosition);
+        Assert.assertTrue(accepted.getLease().isBoundToLocalHeroOnGameThread(localHero));
+        Assert.assertSame(localHero, accepted.getLease().resolveLocalHeroOnGameThread());
+        Assert.assertFalse(accepted.getLease().isBoundToRemoteHeroOnGameThread(
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero()));
+
+        LocalRoomAuthority.NativeMoveAdmission competing = authority.admitLocalHostNativeMoveRequest(
+                host, "host-admission-competing", 3, 4, 444L);
+        Assert.assertFalse(competing.isAdmitted());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", competing.getErrorCode());
+        Assert.assertTrue(accepted.getLease().release());
+    }
+    @Test
+    public void localHostNativeMoveFinalizationBuildsRecipientBoundCommitAndCachesRequestId() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        startTwoPlayerCoopMatch(authority, "host-native-finalize", 3);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero localHero =
+                new com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero();
+        port.boundLocalHero = localHero;
+        port.boundLocalPlayerId = host.getPlayerId();
+
+        LocalRoomAuthority.NativeMoveAdmission admission = authority.admitLocalHostNativeMoveRequest(
+                host, "host-finalize-once", 3, 4, 444L);
+        Assert.assertTrue(admission.getErrorCode(), admission.isAdmitted());
+        NativeMoveTransaction.Request request = admission.getRequest();
+        NativeMoveTransaction.Commit commit = NativeMoveTransactionTest.validCommitFor(request);
+        Assert.assertTrue(commit.isValidFor(request));
+
+        LocalRoomAuthority.Result finalized = authority.finalizeLocalHostNativeMoveCommit(
+                admission.getLease(), request, commit);
+        Assert.assertTrue(finalized.getErrorCode(), finalized.isAccepted());
+        Assert.assertTrue(hasDirectMessage(finalized, MessageType.ACTION_ACCEPTED, host.getPlayerId()));
+        Assert.assertTrue(hasMessage(finalized, MessageType.EVENT_BATCH));
+        Assert.assertTrue(hasMessage(finalized, MessageType.SNAPSHOT));
+        Assert.assertTrue(admission.getLease().isOpenForActorContinuation());
+        Assert.assertEquals(1, port.localSequenceCommitCalls);
+        Assert.assertEquals(7L, port.lastExpectedLocalSequence);
+        Assert.assertEquals(8L, port.lastCommittedLocalSequence);
+        Assert.assertEquals(8L, port.world.sequence);
+        Assert.assertTrue(admission.getLease().release());
+
+        LocalRoomAuthority.NativeMoveAdmission reusedId = authority.admitLocalHostNativeMoveRequest(
+                host, "host-finalize-once", 4, 5, 444L);
+        Assert.assertFalse("A processed Host request ID is rejected before a second lease is created",
+                reusedId.isAdmitted());
+        Assert.assertEquals("ROOM_REQUEST_ID_REUSED", reusedId.getErrorCode());
+        Assert.assertEquals(1, port.localSequenceCommitCalls);
+        Assert.assertEquals(8L, port.world.sequence);
+    }
+
+    @Test
+    public void nativeMutationLeaseQuarantinesRoomAfterNativeRollbackFailure() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        startTwoPlayerCoopMatch(authority, "lease-rollback-quarantine");
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                host, "move-rollback-failed", port.world.seed, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm);
+        Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = acquired.getLease();
+
+        port.onGameThread = false;
+        Assert.assertFalse("Quarantine is game-thread-owned", lease.quarantineAfterRollbackFailure());
+        Assert.assertFalse(lease.isQuarantined());
+        Assert.assertTrue(lease.isOpenForActorContinuation());
+
+        port.onGameThread = true;
+        Assert.assertTrue(lease.quarantineAfterRollbackFailure());
+        Assert.assertTrue(lease.isRevoked());
+        Assert.assertTrue(lease.isQuarantined());
+        Assert.assertFalse(lease.isReleased());
+        Assert.assertFalse(lease.isOpenForActorContinuation());
+        Assert.assertFalse("A quarantined lease cannot be released as if rollback succeeded",
+                lease.release());
+
+        LocalRoomAuthority.NativeMutationLeaseResult blocked = authority.acquireNativeMutationLease(
+                host, "move-after-rollback-failed", port.world.seed, port.world.sequence,
+                port.world.depth, port.world.branch, port.world.publisherPlayerId,
+                port.world.publisherTerm);
+        Assert.assertFalse(blocked.isAcquired());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", blocked.getErrorCode());
+    }
+
+    @Test
+    public void nativeMutationLeaseRequiresPlayingCurrentSupportedWorldAndPublisher() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        LocalRoomAuthority.NativeMutationLeaseResult lobby = authority.acquireNativeMutationLease(
+                host, "move-before-start", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", 1L);
+        Assert.assertFalse(lobby.isAcquired());
+        Assert.assertEquals("ROOM_MATCH_NOT_PLAYING", lobby.getErrorCode());
+
+        startTwoPlayerCoopMatch(authority, "lease-current");
+        port.onGameThread = false;
+        LocalRoomAuthority.NativeMutationLeaseResult wrongThread = authority.acquireNativeMutationLease(
+                host, "move-wrong-thread", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertFalse(wrongThread.isAcquired());
+        Assert.assertEquals("ROOM_AUTHORITY_WRONG_THREAD", wrongThread.getErrorCode());
+        port.onGameThread = true;
+
+        LocalRoomAuthority.NativeMutationLeaseResult staleSequence = authority.acquireNativeMutationLease(
+                host, "move-stale-sequence", port.world.seed, port.world.sequence - 1L,
+                port.world.depth, port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertFalse(staleSequence.isAcquired());
+        Assert.assertEquals("ROOM_WORLD_NOT_SYNCHRONIZED", staleSequence.getErrorCode());
+
+        LocalRoomAuthority.NativeMutationLeaseResult wrongPublisher = authority.acquireNativeMutationLease(
+                host, "move-wrong-publisher", port.world.seed, port.world.sequence,
+                port.world.depth, port.world.branch, "another-player", port.world.publisherTerm);
+        Assert.assertFalse(wrongPublisher.isAcquired());
+        Assert.assertEquals("ROOM_WORLD_NOT_SYNCHRONIZED", wrongPublisher.getErrorCode());
+
+        LocalRoomAuthority.NativeMutationLeaseResult valid = authority.acquireNativeMutationLease(
+                host, "move-valid", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertTrue(valid.getErrorCode(), valid.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = valid.getLease();
+
+        port.world = new LocalRoomAuthority.WorldState(port.world.seed, port.world.sequence + 1L,
+                port.world.depth, port.world.branch, true, port.world.publisherPlayerId,
+                port.world.publisherTerm, true, false);
+        Assert.assertFalse("A sequence change must invalidate the lease context",
+                lease.isCurrentOnGameThread());
+        Assert.assertTrue("A stale lease still owns the room slot until released",
+                lease.isOpenForActorContinuation());
+        Assert.assertTrue(lease.release());
+    }
+
+    @Test
+    public void disconnectIsDeferredUntilNativeLeaseIsReleasedAfterActorUnwind() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session guest = startTwoPlayerCoopMatch(authority, "lease-disconnect");
+        LocalRoomAuthority.Session host = authority.getHostSession();
+
+        LocalRoomAuthority.NativeMutationLeaseResult acquired = authority.acquireNativeMutationLease(
+                host, "move-before-disconnect", port.world.seed, port.world.sequence, port.world.depth,
+                port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertTrue(acquired.getErrorCode(), acquired.isAcquired());
+        LocalRoomAuthority.NativeMutationLease lease = acquired.getLease();
+
+        LocalRoomAuthority.Result synchronous = authority.disconnect(guest);
+        Assert.assertFalse(synchronous.isAccepted());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", synchronous.getErrorCode());
+        Assert.assertTrue(lease.isRevoked());
+        Assert.assertFalse(lease.isOpenForActorContinuation());
+        Assert.assertFalse(lease.isCurrentOnGameThread());
+        Assert.assertTrue("The exact authenticated Session remains current until deferred effects run",
+                authority.isCurrentSession(guest));
+
+        java.util.concurrent.CompletionStage<LocalRoomAuthority.Result> deferred =
+                authority.disconnectAsync(guest);
+        Assert.assertFalse("Disconnect effects must wait for Actor rollback/unwind",
+                deferred.toCompletableFuture().isDone());
+        Assert.assertSame("Repeated disconnect notifications must share one completion",
+                deferred, authority.disconnectAsync(guest));
+
+        LocalRoomAuthority.NativeMutationLeaseResult blocked = authority.acquireNativeMutationLease(
+                host, "move-after-disconnect-before-unwind", port.world.seed, port.world.sequence,
+                port.world.depth, port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertFalse(blocked.isAcquired());
+        Assert.assertEquals("ROOM_NATIVE_MUTATION_IN_PROGRESS", blocked.getErrorCode());
+
+        port.onGameThread = false;
+        Assert.assertFalse("The lease must only release on the game thread", lease.release());
+        Assert.assertFalse("Wrong-thread release must not run deferred disconnect effects",
+                deferred.toCompletableFuture().isDone());
+        port.onGameThread = true;
+
+        Assert.assertTrue("The owner releases only after transaction rollback/unwind", lease.release());
+        Assert.assertFalse(lease.release());
+        Assert.assertTrue("Deferred disconnect completes after lease release",
+                deferred.toCompletableFuture().isDone());
+        LocalRoomAuthority.Result completed = deferred.toCompletableFuture().join();
+        Assert.assertTrue(completed.getErrorCode(), completed.isAccepted());
+        Assert.assertFalse("The disconnected Session is invalidated only after deferred effects",
+                authority.isCurrentSession(guest));
+
+        LocalRoomAuthority.NativeMutationLeaseResult belowConnectedMinimum =
+                authority.acquireNativeMutationLease(host, "move-after-disconnect-release",
+                        port.world.seed, port.world.sequence, port.world.depth,
+                        port.world.branch, "host-player", port.world.publisherTerm);
+        Assert.assertFalse(belowConnectedMinimum.isAcquired());
+        Assert.assertEquals("ROOM_NOT_ENOUGH_PLAYERS", belowConnectedMinimum.getErrorCode());
+    }
+    @Test
+    public void handleAsyncDispatchesToGameThreadWithoutBlockingWorkerCaller() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        NetworkMessage create = command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "async-create-room", null);
+        java.util.concurrent.atomic.AtomicReference<Runnable> posted =
+                new java.util.concurrent.atomic.AtomicReference<>();
+
+        port.onGameThread = false;
+        java.util.concurrent.CompletionStage<LocalRoomAuthority.Result> pending =
+                authority.handleAsync(host, create, posted::set);
+        Assert.assertFalse("The worker caller must not wait for the game thread",
+                pending.toCompletableFuture().isDone());
+        Assert.assertNotNull("The command must be posted to the supplied game-thread executor",
+                posted.get());
+
+        port.onGameThread = true;
+        posted.get().run();
+        Assert.assertTrue(pending.toCompletableFuture().isDone());
+        LocalRoomAuthority.Result result = pending.toCompletableFuture().join();
+        Assert.assertTrue(result.getErrorCode(), result.isAccepted());
+        Assert.assertNotNull(authority.createInvitation(host));
+    }
+
+    @Test
+    public void handleAsyncRejectsExecutorsThatRunOnWrongThreadOrCannotPost() {
+        FakeNativePort port = new FakeNativePort();
+        LocalRoomAuthority authority = new LocalRoomAuthority("host-player", "host-connection", port);
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        NetworkMessage create = command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", "async-wrong-executor", null);
+
+        port.onGameThread = false;
+        java.util.concurrent.CompletionStage<LocalRoomAuthority.Result> wrongThread =
+                authority.handleAsync(host, create, Runnable::run);
+        Assert.assertTrue(wrongThread.toCompletableFuture().isDone());
+        Assert.assertEquals("ROOM_AUTHORITY_WRONG_THREAD",
+                wrongThread.toCompletableFuture().join().getErrorCode());
+
+        java.util.concurrent.CompletionStage<LocalRoomAuthority.Result> rejected =
+                authority.handleAsync(host, create, task -> {
+                    throw new java.util.concurrent.RejectedExecutionException("dispatcher closed");
+                });
+        Assert.assertTrue(rejected.toCompletableFuture().isDone());
+        Assert.assertEquals("ROOM_AUTHORITY_DISPATCH_FAILED",
+                rejected.toCompletableFuture().join().getErrorCode());
+        Assert.assertFalse("No room mutation is allowed on the worker thread", authority.isCurrentSession(null));
+    }
+    static LocalRoomAuthority.Session startTwoPlayerCoopMatch(
+            LocalRoomAuthority authority, String suffix) {
+        return startTwoPlayerCoopMatch(authority, suffix, 3);
+    }
+
+    static LocalRoomAuthority.Session startTwoPlayerCoopMatch(
+            LocalRoomAuthority authority, String suffix, int readyPosition) {
+        LocalRoomAuthority.Session host = authority.getHostSession();
+        Assert.assertTrue(authority.handle(host, command(MessageType.CREATE_ROOM,
+                "{\"gameMode\":\"COOP_DUNGEON\"}", suffix + "-create", null)).isAccepted());
+        LocalRoomAuthority.Session guest = connectGuest(authority, host, suffix + "-guest");
+        Assert.assertNotNull(guest);
+        Assert.assertTrue(authority.handle(guest,
+                command(MessageType.JOIN_ROOM, "{}", suffix + "-join", null)).isAccepted());
+        Assert.assertTrue(authority.handle(host, readyCommand(
+                suffix + "-host-ready", null, 7, readyPosition)).isAccepted());
+        Assert.assertTrue(authority.handle(guest, readyCommand(
+                suffix + "-guest-ready", null, 7, readyPosition)).isAccepted());
+        Assert.assertTrue(authority.handle(host, command(MessageType.MATCH_START,
+                "{\"operation\":\"START\",\"seed\":1234,\"sequence\":7}",
+                suffix + "-start", null)).isAccepted());
+        return guest;
+    }
     private static final class FakeTimeSource implements LocalRoomAuthority.TimeSource {
         private long now = 100000L;
         @Override public long nowMillis() { return now; }
@@ -741,8 +1338,14 @@ public class LocalRoomAuthorityTest {
     }
 
     private static NetworkMessage readyCommand(String requestId, String senderId, long proofSequence) {
+        return readyCommand(requestId, senderId, proofSequence, 3);
+    }
+
+    private static NetworkMessage readyCommand(String requestId, String senderId,
+                                                long proofSequence, int position) {
         String payload = "{\"ready\":true,\"seed\":1234,\"sequence\":" + proofSequence
-                + ",\"className\":\"WARRIOR\",\"heroStateJson\":\"{\\\"hp\\\":20,\\\"ht\\\":20,\\\"pos\\\":3,\\\"shielding\\\":0}\"}";
+                + ",\"className\":\"WARRIOR\",\"heroStateJson\":\"{\\\"hp\\\":20,\\\"ht\\\":20,\\\"pos\\\":"
+                + position + ",\\\"shielding\\\":0}\"}";
         return command(MessageType.READY, payload, requestId, senderId);
     }
 
@@ -802,20 +1405,63 @@ public class LocalRoomAuthorityTest {
         Assert.assertEquals(1, payload.getInt("lifecycleVersion"));
     }
 
-    private static final class FakeNativePort implements LocalRoomAuthority.NativeRoomAuthorityPort {
+    static final class FakeNativePort implements LocalRoomAuthority.NativeRoomAuthorityPort {
         LocalRoomAuthority.WorldState world = new LocalRoomAuthority.WorldState(
                 1234L, 7L, 1, 0, true, null, -1L, false, false);
         boolean onGameThread = true;
         boolean allowStart = true;
         int claimPublisherCalls;
         int playerLeaveCalls;
+        boolean allowLocalNativeMoveSequenceCommit = true;
+        int localSequenceCommitCalls;
+        long lastExpectedLocalSequence = -1L;
+        long lastCommittedLocalSequence = -1L;
         String lastLeavingPlayerId;
         boolean lastLeaveInMatch;
         boolean allowPublisherElection = true;
         boolean supportSurvival;
+        Thread requiredGameThread;
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero boundRemoteHero;
+        String boundRemotePlayerId;
+        com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero boundLocalHero;
+        String boundLocalPlayerId;
 
-        @Override public boolean isOnGameThread() { return onGameThread; }
+        @Override public boolean isOnGameThread() {
+            return onGameThread && (requiredGameThread == null
+                    || Thread.currentThread() == requiredGameThread);
+        }
         @Override public LocalRoomAuthority.WorldState currentWorld() { return world; }
+        @Override public Long currentLevelSeed() { return 444L; }
+        @Override public boolean commitLocalNativeMoveSequence(long expectedSequence, long committedSequence) {
+            localSequenceCommitCalls++;
+            lastExpectedLocalSequence = expectedSequence;
+            lastCommittedLocalSequence = committedSequence;
+            if (!allowLocalNativeMoveSequenceCommit || !isOnGameThread()
+                    || world.sequence != expectedSequence || committedSequence != expectedSequence + 1L) {
+                return false;
+            }
+            world = new LocalRoomAuthority.WorldState(world.seed, committedSequence,
+                    world.depth, world.branch, world.completeSnapshot, world.publisherPlayerId,
+                    world.publisherTerm, world.publisherReady, world.transitionPending);
+            return true;
+        }
+        @Override public boolean isBoundToAuthenticatedActor(
+                String playerId, com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero actor) {
+            return isOnGameThread() && playerId != null && playerId.equals(boundRemotePlayerId) && actor != null && actor == boundRemoteHero;
+        }
+        @Override public com.shatteredpixel.shatteredpixeldungeon.actors.hero.RemoteHero resolveAuthenticatedRemoteHero(String playerId) {
+            return isOnGameThread() && playerId != null && playerId.equals(boundRemotePlayerId) ? boundRemoteHero : null;
+        }
+        @Override public boolean isBoundToAuthenticatedLocalHero(
+                String playerId, com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero actor) {
+            return isOnGameThread() && playerId != null && playerId.equals(boundLocalPlayerId)
+                    && actor != null && actor == boundLocalHero;
+        }
+        @Override public com.shatteredpixel.shatteredpixeldungeon.actors.hero.Hero resolveAuthenticatedLocalHero(
+                String playerId) {
+            return isOnGameThread() && playerId != null && playerId.equals(boundLocalPlayerId)
+                    ? boundLocalHero : null;
+        }
         @Override public boolean supportsGameMode(String mode) {
             return "COOP_DUNGEON".equals(mode) || "PVP_ARENA".equals(mode)
                     || (supportSurvival && "SURVIVAL".equals(mode));
@@ -835,7 +1481,14 @@ public class LocalRoomAuthorityTest {
                 String playerId, String className, String heroStateJson, long seed, long sequence) {
             if (seed != world.seed || sequence != world.sequence
                     || !heroStateJson.contains("\"hp\":20")) return null;
-            return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE", 20, 20, 3, 0);
+            int position;
+            try {
+                position = new com.badlogic.gdx.utils.JsonReader().parse(heroStateJson).getInt("pos");
+            } catch (RuntimeException malformedHeroState) {
+                return null;
+            }
+            if (position < 0) return null;
+            return new LocalRoomAuthority.ValidatedHeroState(className, "ALIVE", 20, 20, position, 0);
         }
 
         @Override

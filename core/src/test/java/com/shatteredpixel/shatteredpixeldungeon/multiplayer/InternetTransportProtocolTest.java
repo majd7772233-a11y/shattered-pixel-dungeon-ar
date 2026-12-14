@@ -524,6 +524,7 @@ public class InternetTransportProtocolTest {
         peerThread.start();
 
         InternetTransport transport = new InternetTransport();
+        transport.setSocketSendBufferSizeForTests(1024);
         transport.connect("ws://127.0.0.1:" + server.getLocalPort() + "/room/BACKPRESSURE/websocket",
                 new TransportCallback() {
                     @Override public void onConnected() { connected.countDown(); }

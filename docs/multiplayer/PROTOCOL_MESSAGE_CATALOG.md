@@ -23,34 +23,41 @@ NetworkMessage.java does not default an invalid or missing discriminator to ACTI
 
 ## 2. Outer message-type enum
 
-The Java MessageType enum and schema messageType enum currently contain **25 outer message names**:
+The Java MessageType enum and schema messageType enum currently contain **32 outer message names**:
 
 | Message type | Intended direction / observed use |
 |---|---|
-| HELLO | Schema/enum message; no explicit top-level Worker inbound route identified |
+| HELLO | Legacy transport greeting; known to the canonical envelope but not an implemented Worker inbound route |
 | SESSION | Server → client initial session response; carries player/session token, sequence and publisher status |
-| CREATE_ROOM | Schema/enum entry; no explicit top-level Worker inbound route identified |
-| JOIN_ROOM | Schema/enum entry; no explicit top-level Worker inbound route identified |
-| ROOM_STATE | Schema/enum entry; no explicit top-level Worker inbound route identified |
+| ROOM_AUTH_CHALLENGE | LAN host → peer challenge for invitation-derived peer authentication |
+| ROOM_AUTH_RESPONSE | LAN peer → host HMAC response bound to the current transport connection |
+| ROOM_AUTH_ACCEPTED | LAN host → authenticated peer confirmation |
+| ROOM_AUTHENTICATED_FRAME | LAN peer → host wrapper for one authenticated command; verified before the inner message is routed |
+| ROOM_AUTHENTICATED_DELIVERY | LAN host → peer recipient-bound authenticated authority delivery; inner sender/request/sequence metadata is preserved |
+| CREATE_ROOM | LAN/local room-authority lifecycle command; not an implemented Worker inbound route |
+| JOIN_ROOM | LAN/local room-authority lifecycle command; not an implemented Worker inbound route |
+| HERO_SELECT | LAN/local room-authority hero-selection command; not an implemented Worker inbound route |
+| ROOM_STATE | Server → clients authoritative room roster/lifecycle projection |
 | PLAYER_JOINED | Server → room peers on a player joining |
-| PLAYER_LEFT | Server → room peers when a WebSocket closes |
+| PLAYER_LEFT | Server → room peers when a peer leaves or a WebSocket closes |
 | READY | Client → server readiness; server marks the player ready and broadcasts readiness |
-| MATCH_START | Schema/enum entry; no explicit top-level Worker inbound route identified |
-| ACTION | Client → server gameplay request; payload includes action/action data and native state when required |
+| MATCH_START | LAN/local room-authority lifecycle command; Worker ingress does not accept it as a standalone message |
+| ACTION | Internet Worker client → server action envelope; selected action types have typed server handlers while raw/unimplemented actions fail closed |
+| NATIVE_MOVE_REQUEST | LAN peer → host only; strict Native MOVE payload carried inside ROOM_AUTHENTICATED_FRAME, admitted by the exact LocalRoomAuthority session and never accepted by Internet Worker ingress |
 | LEVEL_DATA | Client → server native level snapshot or accepted native mutation snapshot |
 | LEVEL_READY | Client → server destination-floor readiness report |
 | LEVEL_PUBLISHER_CHANGED | Server → room peers after assignment/handoff; carries publisherId (or null), monotonic term and reason |
 | ACTION_ACCEPTED | Server → requesting client after an accepted action; includes requestId and sequence |
-| COMBAT_REQUEST | Server/client native authority request path supported by Java routing; no explicit inbound Worker branch at the baseline |
+| COMBAT_REQUEST | LAN/local native authority request path; not an Internet Worker inbound route |
 | EVENT_BATCH | Server → clients with ordered event records; message.sequence accompanies payload records |
 | SNAPSHOT | Server → client full authoritative room/level state |
 | ACK | Server → client acknowledgement, including stable entity mapping acknowledgements |
 | RESYNC | Client → server request for a full authoritative snapshot |
 | RECONNECT | Client → server last-applied-sequence recovery request; session credential is authenticated separately in the secure WebSocket Authorization header |
-| MATCH_END | Schema/enum entry; current Worker usually sends match end inside an EVENT_BATCH event record |
-| LEAVE | Schema/enum entry; no explicit top-level Worker inbound route identified |
-| PING | Client/server liveness message |
-| CHAT | Client → server; server broadcasts the chat envelope |
+| MATCH_END | Server-authored terminal match event; Worker usually carries it inside an EVENT_BATCH event record |
+| LEAVE | LAN/local room-authority lifecycle command; not an implemented Worker inbound route |
+| PING | Client → server liveness ping; Worker returns a transport-only pong |
+| CHAT | Client → server; Worker broadcasts the chat envelope, but the current Android client has no chat surface |
 | ERROR | Server → client rejection or invalid-input response |
 
 The following distinction is essential: a message being present in both enum and JSON Schema proves that a name is recognized by the contract, not that the Worker handles it in both directions or that a client path is complete.
@@ -65,7 +72,7 @@ These fields support Phase 9 authority handoff. Phase 10's enum/schema/handler r
 
 ## 3. Explicit Worker inbound routes
 
-MatchRoom.webSocketMessage() explicitly branches on these eight outer types:
+MatchRoom.webSocketMessage() explicitly admits and routes these twelve Worker inbound outer types:
 1. RECONNECT
 2. LEVEL_DATA
 3. LEVEL_READY
@@ -74,8 +81,12 @@ MatchRoom.webSocketMessage() explicitly branches on these eight outer types:
 6. RESYNC
 7. PING
 8. CHAT
+9. CREATE_ROOM
+10. JOIN_ROOM
+11. MATCH_START
+12. LEAVE
 
-The remaining values are used as server outputs, client-handled messages, schema/legacy entries, or authority-routing concepts. Do not add a message without defining its sender, exact envelope, body schema, authorization, sequence behavior, persistence, client handler, malformed behavior and tests.
+All remaining values are explicitly classified as known non-inbound by the Worker. In particular, NATIVE_MOVE_REQUEST is LAN-only and must remain outside Worker admission; it is handled solely by the authenticated LAN peer listener. Do not add an Internet route without separately defining its sender, exact envelope, body schema, authorization, sequence behavior, persistence, client handler, malformed behavior and tests.
 
 ## 4. Outer-message processing on Android
 
@@ -333,11 +344,11 @@ All actions travel inside the outer ACTION envelope unless noted otherwise. `Mul
 
 **Important distinctions:** the 23 rows establish explicit Worker ACTION branches and the validators they call; they do not promise every item, NPC, Buff, class ability, weapon mode or native side effect is supported. The Java source gates unsupported subcases; the server must continue to reject them. The HeroAction bridge now fails closed with Optional.empty() for unmapped classes, but other action families have distinct native publishers; a Worker branch does not establish a legitimate producer or full subcase support.
 
-### 11.4 Phase 10-B implementation and remaining client parity
+### 11.4 Historical Phase 10-B baseline (superseded by the current typed routing contract)
 
-The Worker admission gate is implemented in `server/src/protocol/message-admission.ts` and applied at the top of `MatchRoomMessages.webSocketMessage`. `server/scripts/validate-phase10-routing.mjs` and `message-admission.test.ts` verify the 25-way message classification, exact eight Worker route branches, all 23 explicit Worker action branch names and rejection behavior for malformed/unsupported/unknown envelopes.
+The Worker admission gate is implemented in `server/src/protocol/message-admission.ts` and applied at the top of `MatchRoomMessages.webSocketMessage`. `server/scripts/validate-phase10-routing.mjs` and `message-admission.test.ts` verify the 32-way message classification, exact twelve Worker route branches, all 23 explicit Worker action branch names and rejection behavior for malformed/unsupported/unknown envelopes.
 
-This does **not** complete consolidation of the client path. The real PLAYER_LEFT output from `MatchRoomBase.webSocketClose` has a typed MessageRouter render-thread route, with the old full cleanup contract proven before migration and retained afterward. Direct legacy PLAYER_LEFT delivery refuses reapplication and requests the existing recovery path. `MessageRouter` still has a default route to `RemotePlayerActionReceiver` for remaining kinds; PLAYER_JOINED is a confirmed actual Worker output still handled there. EVENT_BATCH remains typed and its receiver guard is unchanged. The strict Android parser, scoped LAN/Bluetooth compatibility and fail-closed HeroAction mapping remain complete. Keep the receiver for its remaining behavior, migrate only one proven cohesive unit at a time, and do not change replay/resync semantics.
+At this historical baseline, client receiver consolidation was incomplete. The current router has since been reconciled against all 32 Java MessageType values, with exactly one explicit route decision per type; NATIVE_MOVE_REQUEST is explicitly discarded by the general client router and is consumed only by the authenticated LAN peer listener after HMAC/session binding. This historical paragraph is retained to explain the earlier migration state, not to describe the current source.
 
 
 

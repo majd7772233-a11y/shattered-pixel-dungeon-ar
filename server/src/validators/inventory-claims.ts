@@ -90,9 +90,9 @@ export function isNativeLootClaimConflict(claimValue: unknown, playerIdValue: un
 
 export type NativeMutationLockStatus = "FREE" | "OWNED" | "PENDING" | "STALE";
 
-/** Native inventory/economy writes cannot overlap before the previous post-state commits. */
+/** Native full-world mutations cannot overlap before the previous post-state commits. */
 export function requiresNativeMutationSnapshot(actionValue: unknown): boolean {
-  return ["UNLOCK", "MINE", "OPEN_CHEST", "PICKUP", "DROP", "EQUIP", "UNEQUIP",
+  return ["MOVE", "UNLOCK", "MINE", "INTERACT", "OPEN_CHEST", "PICKUP", "DROP", "EQUIP", "UNEQUIP",
     "BUY", "BUYBACK", "SELL", "USE_ITEM", "THROW", "ALCHEMY", "USE_ABILITY"].includes(String(actionValue || ""));
 }
 
@@ -136,6 +136,32 @@ export function classifyNativeMutationLock(lockValue: unknown, playerIdValue: un
   return String(lock.requestId || "") === requestId && String(lock.actionType) === action ? "OWNED" : "PENDING";
 }
 
+/** Classifies the room-wide snapshot reservation; a different player is pending, not stale. */
+export function classifyNativeRoomMutationLock(lockValue: unknown, playerIdValue: unknown,
+  requestIdValue: unknown, actionValue: unknown, nowValue: unknown = Date.now(),
+  staleAfterValue: unknown = 30000): NativeMutationLockStatus {
+  if (lockValue == null || lockValue === "") return "FREE";
+  let lock: any = lockValue;
+  if (typeof lockValue === "string") {
+    try { lock = JSON.parse(lockValue); } catch (_) { return "STALE"; }
+  }
+  if (!lock || typeof lock !== "object" || Array.isArray(lock)) return "STALE";
+  const ownerId = String(lock.playerId || "");
+  const ownerRequestId = String(lock.requestId || "");
+  const action = String(lock.actionType || "");
+  const createdAt = Number(lock.createdAt);
+  const now = Number(nowValue), staleAfter = Number(staleAfterValue);
+  if (!ownerId || ownerId.length > 128 || ownerRequestId.length < 1 || ownerRequestId.length > 128
+      || !/^[A-Za-z0-9._:-]+$/.test(ownerRequestId) || !requiresNativeMutationSnapshot(action)
+      || !Number.isInteger(lock.depth) || lock.depth < 1 || lock.depth > 100
+      || !Number.isFinite(createdAt) || createdAt <= 0
+      || !Number.isFinite(now) || now < createdAt
+      || !Number.isFinite(staleAfter) || staleAfter < 1000 || staleAfter > 300000
+      || now - createdAt > staleAfter) return "STALE";
+  return ownerId === String(playerIdValue || "")
+      && ownerRequestId === String(requestIdValue || "")
+      && action === String(actionValue || "") ? "OWNED" : "PENDING";
+}
 export const NATIVE_MULTIPLAYER_BAG_CLASSES = new Set([
   "com.shatteredpixel.shatteredpixeldungeon.items.bags.ScrollHolder",
   "com.shatteredpixel.shatteredpixeldungeon.items.bags.PotionBandolier",

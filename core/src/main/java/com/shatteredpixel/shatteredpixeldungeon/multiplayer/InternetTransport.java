@@ -49,6 +49,8 @@ public class InternetTransport implements NetworkTransport {
     /** Incremented whenever an attempt is started or cancelled; stale workers cannot own state. */
     private long connectionGeneration;
     private boolean connectionAttemptActive;
+    // Optional socket constraint used only by deterministic transport tests; zero keeps OS defaults.
+    private int socketSendBufferSizeForTests;
     private volatile long lastInboundNanos;
     private volatile int heartbeatRunCount;
     private volatile long lastHeartbeatIdleMs;
@@ -71,6 +73,13 @@ public class InternetTransport implements NetworkTransport {
         heartbeatTimeoutMs = Math.max(heartbeatIntervalMs, timeoutMs);
     }
 
+    synchronized void setSocketSendBufferSizeForTests(int bytes) {
+        if (connectionAttemptActive) {
+            throw new IllegalStateException("Cannot change socket options while connected");
+        }
+        if (bytes < 1) throw new IllegalArgumentException("A positive send buffer size is required");
+        socketSendBufferSizeForTests = bytes;
+    }
     @Override
     public void connect(String endpoint, TransportCallback callback) throws Exception {
         connect(endpoint, callback, null);
@@ -129,6 +138,13 @@ public class InternetTransport implements NetworkTransport {
                                String clientKey, long generation) {
         try {
             Socket rawSocket = new Socket();
+            int requestedSendBufferSize;
+            synchronized (this) {
+                requestedSendBufferSize = socketSendBufferSizeForTests;
+            }
+            if (requestedSendBufferSize > 0) {
+                rawSocket.setSendBufferSize(requestedSendBufferSize);
+            }
             if (!installSocket(generation, rawSocket)) {
                 closeQuietly(rawSocket);
                 return;

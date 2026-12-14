@@ -166,7 +166,7 @@ public final class LocalRoomPeerClientSession implements AutoCloseable {
     /** Assigns the authority-owned player identity before signing the command for transport. */
     public synchronized NetworkMessage wrapCommand(NetworkMessage command) {
         if (!isAuthenticated()) throw new IllegalStateException("ROOM_GUEST_NOT_AUTHENTICATED");
-        if (command == null || !RoomAuthorityProtocol.isClientCommand(command.messageType)) {
+        if (command == null || !RoomAuthorityProtocol.isAuthenticatedClientFrameCommand(command.messageType)) {
             throw new IllegalArgumentException("ROOM_AUTH_COMMAND_REQUIRED");
         }
         NetworkMessage signedCommand = NetworkMessage.parseJson(command.toJson());
