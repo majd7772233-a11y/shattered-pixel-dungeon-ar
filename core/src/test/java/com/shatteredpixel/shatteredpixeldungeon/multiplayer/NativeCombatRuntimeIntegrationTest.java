@@ -1076,6 +1076,15 @@ public class NativeCombatRuntimeIntegrationTest {
                     renderAuthorityCommit);
             renderAuthorityCommit.run();
 
+            // Completing the authority CompletionStage itself posts a second Render handoff.
+            // The Actor continuation cannot run, and the mandatory Host finalizer cannot be
+            // queued, until this completion callback has returned to the Render dispatcher.
+            Runnable authorityCompletion = renderQueue.poll(5, TimeUnit.SECONDS);
+            Assert.assertNotNull(
+                    "The completed authority stage must pass through its second Render handoff",
+                    authorityCompletion);
+            authorityCompletion.run();
+
             Runnable renderFinalizer = renderQueue.poll(5, TimeUnit.SECONDS);
             Assert.assertNotNull(
                     "Actor commit must return to the mandatory Host Render finalizer",
@@ -1099,21 +1108,11 @@ public class NativeCombatRuntimeIntegrationTest {
                     + "; rollbackCapture=" + WorldSnapshot.lastRollbackCaptureDiagnostic()
                     + "; snapshotRestore=" + WorldSnapshot.lastRestoreDiagnostic()
                     + "; roomSnapshotReady=" + manager.isRoomSnapshotReady()
-                    + "; activeTransportMatchesHost=" + (readPrivateField(manager, "activeTransport") == readPrivateField(manager, "localLanHostTransport"))
-                    + "; activeAuthorityMatchesHost=" + (readPrivateField(manager, "localLanHostAuthority") == authority)
-                    + "; hostAuthorityDeliveryCount=" + readPrivateField(peerListener, "hostAuthorityDeliveryCount")
-                    + "; lastHostAuthorityDelivery=" + readPrivateField(peerListener, "lastHostAuthorityDelivery")
-                    + "; hostSnapshotDeliveryCount=" + readPrivateField(peerListener, "hostSnapshotDeliveryCount")
-                    + "; lastHostSnapshotDeliverySequence=" + readPrivateField(peerListener, "lastHostSnapshotDeliverySequence")
-                    + "; hostMultiplayerActive=" + manager.isMultiplayerActive()
-                    + "; hostSessionCurrent=" + manager.isSessionGenerationCurrent(manager.getSessionGeneration())
-                    + "; hostAuthorityDeliveryFailure=" + readPrivateField(peerListener, "lastHostAuthorityDeliveryFailure")
-                    + "; snapshotRoute=" + MessageRouter.lastSnapshotRouteDiagnostic()
-                    + "; snapshotRouteCount=" + MessageRouter.snapshotRouteCount()
                     + "; heroPosition=" + localHero.pos
                     + "; pendingHostMove=" + readPrivateField(manager, "pendingLocalLanHostNativeMove")
                     + "; mailboxPending=" + mailbox.pendingCount()
                     + "; mailboxInFlight=" + mailbox.inFlightCount()
+                    + "; renderQueuePending=" + renderQueue.size()
                     + "; schedulerFailure=" + schedulerFailure.get()
                     + "; actorThreadState=" + actorThread.getState(),
                     0L, hostActionResumedAfterSnapshot.getCount());
