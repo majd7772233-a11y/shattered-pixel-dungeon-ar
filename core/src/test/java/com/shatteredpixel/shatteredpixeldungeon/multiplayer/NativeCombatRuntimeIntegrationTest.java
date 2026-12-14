@@ -1107,6 +1107,7 @@ public class NativeCombatRuntimeIntegrationTest {
             }
             Assert.assertTrue("The queued Host Render finalizer must be processed",
                     renderCallbacksProcessed > 0);
+            // On failure, retain enough evidence to distinguish authority fanout from client-side Snapshot reconciliation.
             Assert.assertEquals("Hero.act must resume only after the Host authoritative Snapshot is reconciled"
                     + "; sequence=" + manager.getLastSequence()
                     + "; lifecycleError=" + manager.getRoomLifecycleError()
