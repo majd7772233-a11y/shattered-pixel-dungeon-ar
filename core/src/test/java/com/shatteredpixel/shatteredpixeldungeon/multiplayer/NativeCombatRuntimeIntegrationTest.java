@@ -887,8 +887,10 @@ public class NativeCombatRuntimeIntegrationTest {
             Arrays.fill(level.visited, true);
             Arrays.fill(level.mapped, true);
 
-            seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
-            seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
+            // HeroSprite's run animation addresses atlas frames 2..7. The ordinary
+            // single-column headless placeholder lets idle() work but leaves those frames null;
+            // rebuild a complete 8-frame tier strip before exercising the production tween.
+            seedHeadlessHeroAnimationAtlases(localHero);
             com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
             com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion.initColors();
             com.shatteredpixel.shatteredpixeldungeon.items.scrolls.Scroll.initLabels();
@@ -3814,6 +3816,45 @@ Assert.assertTrue(room.lease.isReleased());
             manager.endSession();
         }
     }
+    private static void ensureHeadlessTextureAtLeast(Object key, int width, int height) {
+        if (com.watabou.gltextures.TextureCache.contains(key)) {
+            com.watabou.gltextures.SmartTexture existing =
+                    com.watabou.gltextures.TextureCache.get(key);
+            if (existing.width >= width && existing.height >= height) return;
+            com.watabou.gltextures.TextureCache.remove(key);
+        }
+        com.watabou.gltextures.TextureCache.create(key, width, height);
+    }
+
+    private static void seedHeadlessHeroAnimationAtlases(Hero owner) throws Exception {
+        final int frameWidth = 12;
+        final int frameHeight = 15;
+        final int framesPerTier = 8;
+        final int tierCount = 8;
+        final int atlasWidth = frameWidth * framesPerTier;
+        final int atlasHeight = frameHeight * tierCount;
+
+        ensureHeadlessTextureAtLeast(
+                com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE,
+                atlasWidth, atlasHeight);
+        ensureHeadlessTextureAtLeast(
+                HeroClass.WARRIOR.spritesheet(), atlasWidth, atlasHeight);
+
+        // HeroSprite caches its tier film statically. Rebuild it after ensuring the complete
+        // headless atlas so earlier single-column fixtures cannot leak missing run frames here.
+        java.lang.reflect.Field tiersField = HeroSprite.class.getDeclaredField("tiers");
+        tiersField.setAccessible(true);
+        tiersField.set(null, null);
+
+        com.watabou.noosa.TextureFilm atlas = HeroSprite.tiers();
+        com.watabou.noosa.TextureFilm tierFrames =
+                new com.watabou.noosa.TextureFilm(atlas, owner.tier(), frameWidth, frameHeight);
+        for (int frame = 2; frame < framesPerTier; frame++) {
+            Assert.assertNotNull("Headless HeroSprite atlas must contain run frame " + frame,
+                    tierFrames.get(frame));
+        }
+    }
+
     private static void seedHeadlessTexture(Object key, int width, int height) {
         if (!com.watabou.gltextures.TextureCache.contains(key)) {
             com.watabou.gltextures.TextureCache.create(key, width, height);
