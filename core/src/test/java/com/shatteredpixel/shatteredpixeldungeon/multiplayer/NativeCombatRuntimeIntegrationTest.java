@@ -1088,22 +1088,25 @@ public class NativeCombatRuntimeIntegrationTest {
                     "The exact Host Actor reservation must stay held until its mandatory Render finalizer",
                     1, mailbox.inFlightCount());
 
-            Runnable renderFinalizer = renderQueue.poll(5, TimeUnit.SECONDS);
-            Assert.assertNotNull(
-                    "Actor commit must return to the mandatory Host Render finalizer",
-                    renderFinalizer);
-            renderFinalizer.run();
-
-            // GameScene.update() wakes Actor.process() periodically after Hero.next().
-            // The headless test has no render loop, so provide the same scheduler pulse.
+            // GameScene.update() drains Render callbacks and wakes Actor.process() periodically.
+            // The headless test has no render loop, so pump every queued handoff (including the
+            // mandatory post-Actor finalizer) while providing the same scheduler pulse.
+            int renderCallbacksProcessed = 0;
             long resumeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (hostActionResumedAfterSnapshot.getCount() > 0L
                     && System.nanoTime() < resumeDeadline) {
+                Runnable renderCallback = renderQueue.poll(16L, TimeUnit.MILLISECONDS);
+                if (renderCallback != null) {
+                    renderCallback.run();
+                    renderCallbacksProcessed++;
+                }
                 synchronized (actorThread) {
-                    actorThread.notify();
+                    actorThread.notifyAll();
                 }
                 hostActionResumedAfterSnapshot.await(16L, TimeUnit.MILLISECONDS);
             }
+            Assert.assertTrue("The queued Host Render finalizer must be processed",
+                    renderCallbacksProcessed > 0);
             Assert.assertEquals("Hero.act must resume only after the Host authoritative Snapshot is reconciled"
                     + "; sequence=" + manager.getLastSequence()
                     + "; lifecycleError=" + manager.getRoomLifecycleError()
@@ -1116,6 +1119,7 @@ public class NativeCombatRuntimeIntegrationTest {
                     + "; mailboxPending=" + mailbox.pendingCount()
                     + "; mailboxInFlight=" + mailbox.inFlightCount()
                     + "; renderQueuePending=" + renderQueue.size()
+                    + "; renderCallbacksProcessed=" + renderCallbacksProcessed
                     + "; schedulerFailure=" + schedulerFailure.get()
                     + "; actorThreadState=" + actorThread.getState(),
                     0L, hostActionResumedAfterSnapshot.getCount());
