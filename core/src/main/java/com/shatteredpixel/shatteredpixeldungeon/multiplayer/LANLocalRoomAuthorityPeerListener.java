@@ -90,6 +90,9 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
     private final LocalRoomAuthority authority;
     // Retained only as a diagnostic for local Host deliveries; failures must not be attributed to a Guest.
     private int hostAuthorityDeliveryCount;
+    private int hostSnapshotDeliveryCount;
+    private long lastHostSnapshotDeliverySequence = -1L;
+    private String lastHostAuthorityDelivery;
     private String lastHostAuthorityDeliveryFailure;
     private final ConnectionControl connections;
     private final String hostTransportPlayerId;
@@ -461,9 +464,15 @@ public final class LANLocalRoomAuthorityPeerListener implements LANTransport.Pee
 
         String hostPlayerId = authority.getHostSession().getPlayerId();
         if (hostPlayerId.equals(recipientPlayerId)) {
+            NetworkMessage hostMessage = delivery.getMessage();
             hostAuthorityDeliveryCount++;
+            lastHostAuthorityDelivery = hostMessage.messageType + "@" + hostMessage.sequence;
+            if (hostMessage.messageType == MessageType.SNAPSHOT) {
+                hostSnapshotDeliveryCount++;
+                lastHostSnapshotDeliverySequence = hostMessage.sequence;
+            }
             try {
-                eventHandler.onHostAuthorityDelivery(delivery.getMessage());
+                eventHandler.onHostAuthorityDelivery(hostMessage);
                 lastHostAuthorityDeliveryFailure = null;
             } catch (RuntimeException localDeliveryFailure) {
                 // A local UI/router callback failure must not misattribute failure to a guest.

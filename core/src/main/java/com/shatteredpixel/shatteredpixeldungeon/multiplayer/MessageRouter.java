@@ -22,9 +22,14 @@ public final class MessageRouter {
     private MessageRouter() {}
 
     private static volatile String lastSnapshotRouteDiagnostic = "not-routed";
+    private static volatile int snapshotRouteCount;
 
     static String lastSnapshotRouteDiagnostic() {
         return lastSnapshotRouteDiagnostic;
+    }
+
+    static int snapshotRouteCount() {
+        return snapshotRouteCount;
     }
 
     private static void runOnCurrentSessionRenderThread(MultiplayerManager manager, Runnable action) {
@@ -69,9 +74,11 @@ public final class MessageRouter {
                 // The session baseline is installed by MultiplayerManager before routing.
                 break;
             case SNAPSHOT:
+                snapshotRouteCount++;
                 lastSnapshotRouteDiagnostic = "routed sequence=" + message.sequence
                         + " active=" + manager.isMultiplayerActive()
-                        + " generation=" + manager.getSessionGeneration();
+                        + " generation=" + manager.getSessionGeneration()
+                        + " routeCount=" + snapshotRouteCount;
                 handleSnapshotMessage(message);
                 break;
             case EVENT_BATCH:
