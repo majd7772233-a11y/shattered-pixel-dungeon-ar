@@ -1755,7 +1755,9 @@ public class GameScene extends PixelScene {
 	}
 	
 	public static void checkKeyHold(){
-		cellSelector.processKeyHold();
+		// Native headless authority and early scene transitions can complete a Hero move
+		// before GameScene installs its input selector; there is no key-hold UI to process then.
+		if (cellSelector != null) cellSelector.processKeyHold();
 	}
 	
 	public static void resetKeyHold(){
