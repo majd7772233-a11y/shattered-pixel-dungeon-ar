@@ -1084,6 +1084,9 @@ public class NativeCombatRuntimeIntegrationTest {
                     "The completed authority stage must pass through its second Render handoff",
                     authorityCompletion);
             authorityCompletion.run();
+            Assert.assertEquals(
+                    "The exact Host Actor reservation must stay held until its mandatory Render finalizer",
+                    1, mailbox.inFlightCount());
 
             Runnable renderFinalizer = renderQueue.poll(5, TimeUnit.SECONDS);
             Assert.assertNotNull(
