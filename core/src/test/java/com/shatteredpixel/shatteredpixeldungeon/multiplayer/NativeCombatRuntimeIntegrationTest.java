@@ -1095,6 +1095,11 @@ public class NativeCombatRuntimeIntegrationTest {
             Assert.assertEquals("Hero.act must resume only after the Host authoritative Snapshot is reconciled"
                     + "; sequence=" + manager.getLastSequence()
                     + "; lifecycleError=" + manager.getRoomLifecycleError()
+                    + "; pendingResync=" + manager.hasPendingResync()
+                    + "; rollbackCapture=" + WorldSnapshot.lastRollbackCaptureDiagnostic()
+                    + "; snapshotRestore=" + WorldSnapshot.lastRestoreDiagnostic()
+                    + "; roomSnapshotReady=" + manager.isRoomSnapshotReady()
+                    + "; activeTransportMatchesHost=" + (readPrivateField(manager, "activeTransport") == readPrivateField(manager, "localLanHostTransport"))
                     + "; heroPosition=" + localHero.pos
                     + "; pendingHostMove=" + readPrivateField(manager, "pendingLocalLanHostNativeMove")
                     + "; mailboxPending=" + mailbox.pendingCount()
