@@ -889,7 +889,6 @@ public class NativeCombatRuntimeIntegrationTest {
 
             seedHeadlessTexture(com.shatteredpixel.shatteredpixeldungeon.Assets.Sprites.ROGUE, 12, 15 * 8);
             seedHeadlessTexture(HeroClass.WARRIOR.spritesheet(), 12, 15 * 8);
-            seedHeadlessHeroAnimationFilm(localHero);
             com.watabou.noosa.Camera.main = new com.watabou.noosa.Camera(0, 0, 1, 1, 1f);
             com.shatteredpixel.shatteredpixeldungeon.items.potions.Potion.initColors();
             com.shatteredpixel.shatteredpixeldungeon.items.scrolls.Scroll.initLabels();
@@ -911,6 +910,7 @@ public class NativeCombatRuntimeIntegrationTest {
             Talent.initClassTalents(localHero);
             Dungeon.hero = localHero;
             refreshPreflightFieldOfView(localHero, level);
+            seedHeadlessHeroAnimationFilm(localHero);
             new Group().add(new HeroSprite(localHero));
             Actor.add(localHero);
 
