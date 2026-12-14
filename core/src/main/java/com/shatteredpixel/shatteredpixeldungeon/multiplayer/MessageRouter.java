@@ -21,6 +21,12 @@ public final class MessageRouter {
 
     private MessageRouter() {}
 
+    private static volatile String lastSnapshotRouteDiagnostic = "not-routed";
+
+    static String lastSnapshotRouteDiagnostic() {
+        return lastSnapshotRouteDiagnostic;
+    }
+
     private static void runOnCurrentSessionRenderThread(MultiplayerManager manager, Runnable action) {
         final long generation = manager.getSessionGeneration();
         Game.runOnRenderThread(() -> Game.runWithRenderThreadGuard(
@@ -63,6 +69,9 @@ public final class MessageRouter {
                 // The session baseline is installed by MultiplayerManager before routing.
                 break;
             case SNAPSHOT:
+                lastSnapshotRouteDiagnostic = "routed sequence=" + message.sequence
+                        + " active=" + manager.isMultiplayerActive()
+                        + " generation=" + manager.getSessionGeneration();
                 handleSnapshotMessage(message);
                 break;
             case EVENT_BATCH:
@@ -970,7 +979,10 @@ public final class MessageRouter {
 
     private static void handleSnapshotMessage(NetworkMessage message) {
         MultiplayerManager manager = MultiplayerManager.getInstance();
+        lastSnapshotRouteDiagnostic = "handler-entered sequence=" + message.sequence
+                + " active=" + manager.isMultiplayerActive();
         if (message.payloadJson == null) {
+            lastSnapshotRouteDiagnostic = "missing-payload sequence=" + message.sequence;
             manager.requestResync(message.sequence);
             return;
         }
@@ -1133,9 +1145,14 @@ public final class MessageRouter {
             final String ownRespawnId = stringValue(root.get("ownRespawnId"), null);
             // All live-world mutations must run on the game/render thread. Parsing and
             // structural preflight above are safe on the transport thread.
+            lastSnapshotRouteDiagnostic = "parsed sequence=" + snapshot.sequence
+                    + " generation=" + manager.getSessionGeneration();
             runOnCurrentSessionRenderThread(manager, () -> {
+                lastSnapshotRouteDiagnostic = "render-entered sequence=" + snapshot.sequence
+                        + " currentGeneration=" + manager.getSessionGeneration();
                 try {
                     if (WorldSnapshot.restoreWorld(snapshot)) {
+                        lastSnapshotRouteDiagnostic = "world-restored sequence=" + snapshot.sequence;
                         if (!manager.applyAuthoritativeGameMode(snapshotMode)) {
                             WorldSnapshot.rollbackToLastApplied();
                             manager.requestResync(snapshot.sequence);
@@ -1148,6 +1165,7 @@ public final class MessageRouter {
                         }
                         applySnapshotPlayerReadiness(root.get("players"));
                         manager.markSnapshotApplied(snapshot.sequence);
+                        lastSnapshotRouteDiagnostic = "snapshot-marked sequence=" + snapshot.sequence;
                         manager.markWorldSynchronized();
                         manager.synchronizeNativeWorldTurnCounter(snapshot.nativeWorldTurnCounter);
                         if (manager.isFloorTransitionPending()) {
@@ -1164,15 +1182,23 @@ public final class MessageRouter {
                         // update in this authoritative Snapshot has completed on Render.
                         manager.onLocalLanNativeMoveSnapshotApplied(snapshot.sequence);
                     } else {
+                        lastSnapshotRouteDiagnostic = "world-restore-rejected sequence=" + snapshot.sequence
+                                + " detail=" + WorldSnapshot.lastRestoreDiagnostic();
                         WorldSnapshot.rollbackToLastApplied();
                         manager.requestResync(snapshot.sequence);
                     }
                 } catch (RuntimeException restoreError) {
+                    lastSnapshotRouteDiagnostic = "world-restore-exception sequence=" + snapshot.sequence
+                            + " type=" + restoreError.getClass().getSimpleName()
+                            + " message=" + String.valueOf(restoreError.getMessage());
                     WorldSnapshot.rollbackToLastApplied();
                     manager.requestResync(snapshot.sequence);
                 }
             });
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException parseError) {
+            lastSnapshotRouteDiagnostic = "snapshot-parse-exception sequence=" + message.sequence
+                    + " type=" + parseError.getClass().getSimpleName()
+                    + " message=" + String.valueOf(parseError.getMessage());
             // A malformed envelope is never acknowledged; request a clean authoritative snapshot.
             manager.requestResync(message.sequence);
         }
